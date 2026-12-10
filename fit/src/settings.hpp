@@ -28,14 +28,14 @@ namespace fit {
 // pointing it back at the middle. Then the simulated Balance Board's: leaning
 // (the centre of balance all the way over: the left stick leans by as far as
 // it's pushed), stepping off (lightens it: the left trigger by as far as it's
-// pressed) and pushing down (heavier, as landing from a jump: the right
-// trigger).
+// pressed), pushing down (heavier, as landing from a jump: the right
+// trigger) and its power button (the games take it as A).
 enum Control : unsigned {
     kCtlUp, kCtlDown, kCtlLeft, kCtlRight, kCtlOne, kCtlTwo, kCtlA, kCtlPlus, kCtlMinus, kCtlHome,
     kCtlB, kCtlC, kCtlZ, kCtlStickUp, kCtlStickDown, kCtlStickLeft, kCtlStickRight,
     kCtlSwingLeft, kCtlSwingRight, kCtlSwingUp, kCtlSwingDown, kCtlThrust, kCtlNunchukThrust, kCtlFlick, kCtlShake,
     kCtlTwistLeft, kCtlTwistRight, kCtlTiltForward, kCtlTiltBack, kCtlSideways, kCtlRecentre,
-    kCtlLeanLeft, kCtlLeanRight, kCtlLeanForward, kCtlLeanBack, kCtlStepOff, kCtlPushDown,
+    kCtlLeanLeft, kCtlLeanRight, kCtlLeanForward, kCtlLeanBack, kCtlStepOff, kCtlPushDown, kCtlBoardButton,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"

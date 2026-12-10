@@ -369,6 +369,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             const float off = on(kCtlStepOff) ? 1.0f : analog(kCtlStepOff, 0);
             const float push = on(kCtlPushDown) ? 1.0f : analog(kCtlPushDown, 0);
             board_out.weight = s.board_weight * (1.0 - off) * (1.0 + 0.5 * push);
+            board_out.button = on(kCtlBoardButton);
         }
 
         // The strokes: swings and thrusts drawn back while held, struck when let go; a flick and a shake at once.

@@ -26,7 +26,7 @@ constexpr const char* kControlNames[kControlCount] = {
     "b", "c", "z", "stick_up", "stick_down", "stick_left", "stick_right",
     "swing_left", "swing_right", "swing_up", "swing_down", "thrust", "nunchuk_thrust", "flick", "shake",
     "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre",
-    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down"};
+    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
@@ -35,7 +35,7 @@ constexpr const char* kControlLabels[kControlCount] = {
     "Tilt forward (lean on)", "Tilt back (guard up)",
     "Hold sideways (switch)", "Point at the middle",
     "Board: lean left", "Board: lean right", "Board: lean forward", "Board: lean back",
-    "Board: step off", "Board: push down (land, stand up fast)"};
+    "Board: step off", "Board: push down (land, stand up fast)", "Board: power button"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
@@ -208,6 +208,7 @@ Settings default_settings() {
     s.controls[kCtlLeanBack] = {key("S")};
     s.controls[kCtlStepOff] = {pad(host::kPadLT), key("X")};
     s.controls[kCtlPushDown] = {pad(host::kPadRT), key("Left Ctrl")};
+    s.controls[kCtlBoardButton] = {key("B")};
     return s;
 }
 

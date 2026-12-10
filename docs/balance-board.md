@@ -51,6 +51,7 @@ each sensor) and a correct checksum. Player one stands on it:
   part way, part of the weight is off it;
 - the **right trigger** (Left Ctrl) pushes down, up to half as much again
   (landing from a jump, standing up fast);
+- **B** on the keyboard (`board_button`) presses the board's power button;
 - the weight is `board_weight` (kg, 20-150), on the Controls page as *Your
   weight*.
 
@@ -70,6 +71,20 @@ The host keeps the board out of the players' controllers
 (`Display::balance_board`). Once its calibration is read, it takes the
 simulated board's place on channel 3, with its own memory: the games check
 its checksum and convert its readings as on a console.
+
+## The Body Test with the simulated board
+
+Both games zero the board before weighing: they ask you to step off and
+press A, read the empty board for a moment (Wii Fit's tare, `80273D98`),
+then say "Step on now" and wait up to ten seconds for a steady weight
+(Wii Fit `80275918`: over 2 kg, steady within 0.3 kg for a second). So:
+hold the left trigger (or X) when asked to step off, press A, and let go
+when told to step on. Stepping on too soon or too late makes the game try
+again, and after three tries it "reboots" the board and starts over.
+
+Known: Wii Fit Plus weighs the simulated board about a quarter light (a
+BMI of 14.95 for 60 kg at 1.70 m, as if one sensor counted nothing);
+Wii Fit weighs it right.
 
 ## Testing a real board
 

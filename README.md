@@ -13,14 +13,14 @@ Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Window
 
 ## Status
 
-Early: both games boot and run their first-time set-up with the simulated board. Nothing has been played end to end, and a real board has not been tried yet.
+Early: both games boot and run their whole first-time set-up and Body Test with the simulated board. Training hasn't been reached yet, and a real board has not been tried.
 
 | Part | State |
 |---|---|
 | Recompiler: Broadway decoder, function discovery, lifter and its differential test | ✅ the family's Wii tools |
 | GX front end and Vulkan renderer, OS, DVD, NAND, VI, AX/DSP sound, input, settings menu | ✅ in the runtime, from the family's Wii recompilations |
-| Wii Fit (`RFNE01`) | Boots, creates its save, and goes through the board's welcome, the date check, choosing a Mii, the talk on balance and the height entry. 🔧 the body test and the training next |
-| Wii Fit Plus (`RFPE01`) | Boots, creates its save, and reaches the board's welcome and the date check. 🔧 the rest of the first-time set-up |
+| Wii Fit (`RFNE01`) | Boots, creates its save, and goes through the first-time set-up (Mii, height, birth year) and the Body Test with the simulated board (the board zeroed when you step off, weighed, centre of balance, BMI, the balance test, Wii Fit Age, the calendar stamp, a goal) to the player's page. 🔧 training next |
+| Wii Fit Plus (`RFPE01`) | Boots, creates its save, and goes through the first-time set-up and the Body Test (weighed, centre of balance, BMI, the balance test, Wii Fit Age) to the calendar stamp. 🔧 its weight reads about a quarter low (WBC, under study); the stamp; training |
 | Balance Board, simulated | ✅ the games' WPAD calls, calibration and checksum; weight and balance from the controls (unit-tested through Wii Fit's own conversion) |
 | Balance Board, real (Bluetooth) | 🔧 written and unit-tested (SDL's Wii driver extended, the report and calibration passed on as a console does); **not yet tried with a board**: [how to test](docs/balance-board.md#testing-a-real-board) |
 | Wii Remote: pointer, buttons, a real remote | ✅ in the runtime (the games use it for their menus) |
@@ -57,7 +57,7 @@ What the runtime offers, for every game in the project:
 
 ## Playing
 
-**The simulated board:** player one stands on it. The left stick (or W, A, S, D) moves your centre of balance as far as it's pushed; the left trigger (X) steps off the board, part way or all the way; the right trigger (Left Ctrl) pushes down, as when landing from a jump. Your weight is set on the settings menu's Controls page (F1), where the board can be turned off too. The games ask you to step off the board before weighing you: hold the left trigger until they say to step on.
+**The simulated board:** player one stands on it. The left stick (or W, A, S, D) moves your centre of balance as far as it's pushed; the left trigger (X) steps off the board, part way or all the way; the right trigger (Left Ctrl) pushes down, as when landing from a jump; B on the keyboard is the board's power button. Your weight is set on the settings menu's Controls page (F1), where the board can be turned off too. The games ask you to step off the board before weighing you: hold the left trigger until they say to step on.
 
 **A real board:** pair it in your system's Bluetooth settings, pressing the red SYNC button under its battery cover; it takes the simulated board's place once connected. See [docs/balance-board.md](docs/balance-board.md#testing-a-real-board): this is new and untested on hardware.
 
