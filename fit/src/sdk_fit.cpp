@@ -2,9 +2,10 @@
 // in each main.dol: what the lifted game calls in libraries the plan
 // replaces, with no name the family's matching finds. Most are the console's
 // side of the Wii Fit Channel (the games tell a start from the channel by
-// the reset code and a launch code in low memory, and can hand over to it);
-// a start from the disc never reaches them, and if one is reached the run
-// stops with its name rather than go on wrongly.
+// the reset code and a launch code in low memory, and can hand over to it).
+// Its data, read when a profile begins, is missing, as on a Wii without the
+// channel; the rest a start from the disc doesn't reach, and if one is
+// reached the run stops with its name rather than go on wrongly.
 #include "sdk_fit.hpp"
 
 #include <cstdint>
@@ -36,7 +37,14 @@ void save_space_check(Cpu& c) {
 // of the channel's data (Wii Fit 8013F564, from 80286480 and 80286534; Wii Fit Plus 80150C10).
 void nand_content_open(Cpu& c) { rt::fatal(&c, "the Wii Fit Channel's content on the NAND is not part of this port"); }
 void launch_title(Cpu& c) { rt::fatal(&c, "starting another title (the Wii Fit Channel) is not part of this port"); }
-void channel_data(Cpu& c) { rt::fatal(&c, "the Wii Fit Channel's data is not part of this port"); }
+// The channel's data: none, as on a Wii without the channel installed (NAND's "no such file", -106).
+// Wii Fit takes any failure as "no channel" (80286484: state 2; 80286538: r13-30375 = 0, and the
+// profile's Begin goes on).
+void channel_data(Cpu& c) {
+    static bool told = false;
+    if (!told) told = true, rt::log("the Wii Fit Channel isn't installed: its data is read as missing");
+    c.r[3] = static_cast<uint32_t>(-106);
+}
 
 const rt::Provided kFit[] = {
     {0x801302B4u, "NAND content open (801302B4)", nand_content_open},
