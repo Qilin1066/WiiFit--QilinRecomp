@@ -210,6 +210,7 @@ if(QILIN_HOST)
                          SOURCE_SUBDIR no-cmake)
     FetchContent_MakeAvailable(SDL3 VulkanHeaders volk)
     include(cmake/wii-remote.cmake)
+    include(cmake/wii-balance-board.cmake)
     target_include_directories(SDL3-static PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/host/include")
     # SDL's Wayland protocol headers, made from its own XML, before the
     # system's (as Toy Commander's): SDL adds them as a system folder, and
@@ -817,6 +818,10 @@ qilin_tool(fit_gesture_test)
 add_test(NAME fit_gesture_test COMMAND fit_gesture_test)
 
 add_executable(qilin_analog_test host/tests/analog_test.cpp)
+add_executable(qilin_wii_board_test host/tests/wii_board_test.cpp)
+target_include_directories(qilin_wii_board_test PRIVATE host/include)
+target_link_libraries(qilin_wii_board_test PRIVATE qilin_warnings)
+add_test(NAME qilin_wii_board_test COMMAND qilin_wii_board_test)
 add_executable(qilin_wii_ir_test host/tests/wii_ir_test.cpp)
 target_include_directories(qilin_wii_ir_test PRIVATE host/include)
 target_link_libraries(qilin_wii_ir_test PRIVATE qilin_warnings)

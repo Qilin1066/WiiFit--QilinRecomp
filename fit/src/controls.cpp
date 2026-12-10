@@ -394,11 +394,20 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         pl.held_before = held;
     }
     if (wait_release_ && !any_held) wait_release_ = false;
+    // A real Balance Board, once its calibration is read, takes the simulated one's place (board.hpp).
+    if (display) {
+        const host::BalanceBoardState rb = display->balance_board();
+        if (rb.present) {
+            board_out.present = board_out.real = board_out.real_memory = true;
+            std::copy(rb.memory.begin(), rb.memory.end(), board_out.memory.begin());
+            board_out.reading = {rb.press, rb.temperature, rb.battery};
+            board_out.button = rb.button && !wait_release_;
+        }
+    }
     {
         std::lock_guard lock(g_input_lock);
         g_remote_input = out;
-        // (A real board's reports, when one is connected, are the host's: kept as they are.)
-        if (!g_board_input.real) g_board_input = board_out;
+        g_board_input = board_out;
         for (size_t i = 0; i < kRemotes; ++i)
             for (const RealSample& r : real_out[i]) g_real_samples[i].push_back(r);
     }

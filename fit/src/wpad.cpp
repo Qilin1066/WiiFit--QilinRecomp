@@ -102,12 +102,19 @@ struct Channel {
     m::Sample sample;
     uint16_t buttons = 0;  // with the sample
     bool is_board = false;       // the Balance Board (channel 3), as connected
+    bool board_real = false;     // ... a real one
     board::Reading board_reading;
 };
 Channel g_ch[kRemotes];
 bool g_motor_enabled = true;      // (WPADInit: the console's setting)
 uint8_t g_speaker_volume = 0x58;  // (WPADInit: the console's setting)
 uint64_t g_next_look = 0;  // when to look again for players coming or going
+// The first connections: a console's remotes (and board) link a moment after WPAD starts, once the
+// Bluetooth stack is up, and Wii Fit's RP engine sets its connect callback before the controller
+// manager its handler uses (801B4218 reads it from r13-25224) exists.
+constexpr uint64_t kFirstConnect = kTimerHz * 3 / 2;
+uint64_t g_connect_from = UINT64_MAX;
+bool may_connect() { return time_base() >= g_connect_from; }
 bool g_resort = false;     // the 2009 SDK, and a MotionPlus on every remote (its status in WPADRead's)
 board::Memory g_board_memory = board::simulated_memory();  // the connected board's extension memory
 
@@ -146,6 +153,10 @@ bool board_present() {
     std::lock_guard lock(g_input_lock);
     return g_board_input.present;
 }
+bool board_real() {
+    std::lock_guard lock(g_input_lock);
+    return g_board_input.real;
+}
 bool present(uint32_t ch) {
     if (ch == 0) return true;
     std::lock_guard lock(g_input_lock);
@@ -162,6 +173,7 @@ void connect(uint32_t ch) {
             p.next_sample = 0;
             std::lock_guard lock(g_input_lock);
             p.is_board = ch == board::kChannel && g_board_input.present;
+            p.board_real = p.is_board && g_board_input.real;
             if (p.is_board) g_board_memory = g_board_input.real && g_board_input.real_memory ? g_board_input.memory : board::simulated_memory();
             p.nunchuk = g_remote_input[ch].nunchuk;
             p.motion_plus_available = !g_remote_input[ch].native || g_remote_input[ch].motion_plus;
@@ -178,7 +190,7 @@ void disconnect(uint32_t ch) {
         if (!p.connected) return;
         const uint32_t mpls_cb = p.mpls_cb;
         p.connected = false;
-        p.is_board = false;
+        p.is_board = p.board_real = false;
         p.board_reading = {};
         p.dpd = 0, p.speaker = false, p.mpls = kMplsOff, p.mpls_cb = 0, p.mpls_due = 0;
         // A new controller on this channel starts without the previous one's input or motion.
@@ -293,10 +305,12 @@ void poll_remotes() {
     // Players coming or going (looked for 20 times a second).
     if (now >= g_next_look) {
         g_next_look = now + kTimerHz / 20;
-        for (uint32_t ch = 1; ch < kRemotes; ++ch) {
+        for (uint32_t ch = may_connect() ? 0 : kRemotes; ch < kRemotes; ++ch) {
             const bool there = present(ch);
             // A board taking the channel from a fourth remote, or giving it back: a new device.
-            if (there && g_ch[ch].connected && ch == board::kChannel && g_ch[ch].is_board != board_present()) {
+            // (Likewise a real board in place of the simulated one, or the other way: its own calibration.)
+            if (there && g_ch[ch].connected && ch == board::kChannel &&
+                (g_ch[ch].is_board != board_present() || (g_ch[ch].is_board && g_ch[ch].board_real != board_real()))) {
                 disconnect(ch);
                 continue;
             }
@@ -351,6 +365,7 @@ void WPADInit(Cpu&) {
     g_motor_enabled = sc.rumble;
     g_speaker_volume = sc.speaker_volume;
     for (Speaker& s : g_speakers) s.set_volume(g_speaker_volume);
+    g_connect_from = time_base() + kFirstConnect;
     add_timer_source(poll_remotes, remotes_deadline);
 }
 void WPADGetStatus(Cpu& c) { c.r[3] = kStateSetup; }
@@ -381,7 +396,7 @@ void WPADSetConnectCallback(Cpu& c) {  // (chan, cb) -> the previous one
     const uint32_t ch = c.r[3] & 3, was = g_ch[ch].connect_cb;
     g_ch[ch].connect_cb = c.r[4];
     c.r[3] = was;
-    if (g_ch[ch].connect_cb && present(ch)) connect(ch);
+    if (g_ch[ch].connect_cb && present(ch) && may_connect()) connect(ch);
 }
 void WPADSetExtensionCallback(Cpu& c) {
     const uint32_t ch = c.r[3] & 3, was = g_ch[ch].extension_cb;

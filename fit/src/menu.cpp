@@ -656,7 +656,7 @@ void Menu::controls_page() {
     if (s_.nunchuk != 0 && !real_remote.present) {  // back to the game's usual (the file's nunchuk = game)
         ImGui::SameLine();
         if (ImGui::SmallButton("As the game has it")) s_.nunchuk = 0;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wii Sports: plugged in for Boxing; Resort: for the sports that use it; Wii Play: never.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wii Fit and Wii Fit Plus don't use the Nunchuk: unplugged.");
     }
     if (real_remote.present)
         ImGui::TextDisabled("Real Wii Remote connected. Its physical Nunchuk is used automatically. MotionPlus %s.",
@@ -665,6 +665,26 @@ void Menu::controls_page() {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con) is the Wii Remote's "
                           "accelerometer and MotionPlus, and points where it's turned.");
+
+    ImGui::SeparatorText("The Wii Balance Board");
+    {
+        const auto real_board = display_.balance_board();
+        if (real_board.present) {
+            ImGui::TextDisabled("Real Wii Balance Board connected (battery %u, %u reports). The simulated board is off while it is.",
+                                unsigned(real_board.battery), unsigned(real_board.reports));
+        } else {
+            bool simulated = s_.board == 1;
+            if (ImGui::Checkbox("Simulated board", &simulated)) s_.board = simulated ? 1u : 0u;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A Balance Board the controls stand on: the left stick (or the lean keys) moves your centre of "
+                                  "balance, the left trigger steps off, the right trigger pushes down. A real board connected "
+                                  "over Bluetooth takes its place.");
+        }
+        int weight = static_cast<int>(s_.board_weight);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::SliderInt("Your weight (kg)", &weight, 20, 150)) s_.board_weight = static_cast<unsigned>(weight);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the simulated board weighs you at (%.0f lb).", weight * 2.20462);
+    }
 
     ImGui::SeparatorText("The Wii Remote and Nunchuk");
     ImGuiIO& io = ImGui::GetIO();

@@ -75,6 +75,8 @@ public:
     PadState pad_state(int place) const;
     // -1: the real Wii Remote used last, if there's one (merge_controllers).
     WiiRemoteState wii_remote(int place) const;
+    // A real Wii Balance Board, when one is connected (not one of the players' controllers).
+    BalanceBoardState balance_board() const;
     // Every controller together (-1): whether that remote is the one played (its buttons, pointer, stick
     // and motion; the others' buttons count too), or lies idle while the others and the mouse play.
     bool wii_remote_leads() const;

@@ -28,6 +28,7 @@
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/paths.hpp"
 #include "qilin/host/vulkan.hpp"
+#include "qilin/host/wii_board.h"
 #include "qilin/program_name.hpp"
 #include "shaders.inc"
 
@@ -205,6 +206,8 @@ struct Display::Impl {
         WiiRemoteState::Dot aimed;  // and where it last pointed
     };
     std::vector<Pad> pads;                // every controller, as opened
+    SDL_Gamepad* board = nullptr;         // a Wii Balance Board: the game's, not a player's controller
+    SDL_JoystickID board_id = 0;
     uint64_t others_used = 0;  // the keyboard and mouse: when last in use
     uint64_t polled = 0;       // the last poll (SDL_GetTicksNS)
     // Every controller together: which real Wii Remote is played, and whose motion is read (pad indices; -1: none).
@@ -224,9 +227,16 @@ struct Display::Impl {
     void open_pad(SDL_JoystickID id) {
         for (const Pad& p : pads)
             if (p.id == id) return;
+        if (board && board_id == id) return;
         SDL_Gamepad* pad = SDL_OpenGamepad(id);
         if (!pad) {
             say("controllers: can't open \"%s\": %s", SDL_GetGamepadNameForID(id) ? SDL_GetGamepadNameForID(id) : "?", SDL_GetError());
+            return;
+        }
+        if (const char* n = SDL_GetGamepadName(pad); n && std::strcmp(n, QILIN_WII_BOARD_NAME) == 0) {
+            if (board) SDL_CloseGamepad(board);
+            board = pad, board_id = id;
+            say("controllers: a Wii Balance Board connected");
             return;
         }
         char guid[33]{};
@@ -270,6 +280,12 @@ struct Display::Impl {
         say("controllers: \"%s\" connected (press a button to check it)", name ? name : "a controller");
     }
     void close_pad(SDL_JoystickID id) {
+        if (board && id == board_id) {
+            say("controllers: the Wii Balance Board disconnected");
+            SDL_CloseGamepad(board);
+            board = nullptr, board_id = 0;
+            return;
+        }
         for (size_t i = 0; i < pads.size(); ++i)
             if (pads[i].id == id) {
                 const char* name = SDL_GetGamepadName(pads[i].pad);
@@ -1171,6 +1187,22 @@ WiiRemoteState Display::wii_remote(int place) const {
     return remote >= 0 ? impl_->pads[size_t(remote)].wii : WiiRemoteState{};
 }
 bool Display::wii_remote_leads() const { return impl_->merged().leads; }
+BalanceBoardState Display::balance_board() const {
+    BalanceBoardState b;
+    if (!impl_->board) return b;
+    const SDL_PropertiesID props = SDL_GetJoystickProperties(SDL_GetGamepadJoystick(impl_->board));
+    const char* hex = props ? SDL_GetStringProperty(props, QILIN_WII_BOARD_PROP_MEMORY, nullptr) : nullptr;
+    if (!hex || !qilin_wii_board_unhex(hex, b.memory.data())) return b;  // (not until its calibration is read)
+    const auto press = static_cast<uint64_t>(SDL_GetNumberProperty(props, QILIN_WII_BOARD_PROP_PRESS, 0));
+    const auto status = static_cast<uint64_t>(SDL_GetNumberProperty(props, QILIN_WII_BOARD_PROP_STATUS, 0));
+    for (size_t i = 0; i < 4; ++i) b.press[i] = static_cast<uint16_t>(press >> (48 - 16 * i));
+    b.temperature = static_cast<int8_t>(status & 0xFF);
+    b.battery = static_cast<uint8_t>(status >> 8);
+    b.button = ((status >> 24) & 0x08) != 0;  // the second core button byte's A
+    b.reports = static_cast<uint32_t>(status >> 32);
+    b.present = true;
+    return b;
+}
 float Display::take_wheel() {
     const float w = impl_->wheel;
     impl_->wheel = 0;
