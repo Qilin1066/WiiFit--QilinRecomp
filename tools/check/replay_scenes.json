@@ -1,0 +1,9 @@
+{
+  "_comment": "Scenes for replay_check.py run: each from a fresh copy of --save, ended at its retrace. input/pointer as FIT_INPUT/FIT_POINTER (docs/runtime.md): seconds of game time. Each names its game (\"game\"); with no save they start as a new console does: the wrist-strap screen, the save made, the board's welcome, the date check, choosing a Mii.",
+  "fit_first_run": {
+    "game": "wiifit",
+    "retraces": 6000,
+    "input": "A@20,A@24,A@28,A@32,A@37,A@40,A@43,A@46,A@49,A@52,A@55,A@58,A@61,A@64,A@67,A@70,A@73,A@76,A@79,A@82,A@85,A@88,A@91,A@94,A@97",
+    "pointer": "0,0;-0.47,0.42@50;0,0@60"
+  }
+}

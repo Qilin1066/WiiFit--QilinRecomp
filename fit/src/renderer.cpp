@@ -1188,6 +1188,8 @@ struct Renderer::Impl {
     // and ignores it otherwise), the workers and the saver.
     void start_specialization() {
         if (const char* u = std::getenv("FIT_UBERSHADER"); u && *u && *u != '0') specialize = Specialize::kOff;
+        // FIT_REPLAY (os.hpp's replay): nothing compiled meanwhile to change a picture.
+        if (const char* r = std::getenv("FIT_REPLAY"); r && *r && *r != '0') specialize = Specialize::kOff;
         if (const char* s = std::getenv("FIT_SPECIALIZE_SYNC"); s && *s && *s != '0') specialize = Specialize::kSync;
         std::vector<char> data;
         if (specialize != Specialize::kOff) {

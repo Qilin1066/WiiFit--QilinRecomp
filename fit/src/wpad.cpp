@@ -491,6 +491,12 @@ void WPADRead(Cpu& c) {
                         rt::peek16(0x80810834), rt::peek16(0x80810836), rt::peek16(0x80810838), rt::peek16(0x8081083A),
                         rt::peek16(0x8081083C), rt::peek16(0x8081083E), rt::peek16(0x80810840), rt::peek16(0x80810842),
                         rt::peek16(0x80810844), rt::peek16(0x80810846));
+                // KPAD's weighing (80139388): the smoothed weights (80801E30), the averaged ones (80801E50),
+                // its state (r13-20915), count (r13-20920) and the corrected total (r13-20928).
+                rt::log("board: KPAD smoothed %.2f %.2f %.2f %.2f, averaged %.2f %.2f %.2f %.2f, state %d, count %u, total %.2f",
+                        d(0x80801E30), d(0x80801E38), d(0x80801E40), d(0x80801E48), d(0x80801E50), d(0x80801E58),
+                        d(0x80801E60), d(0x80801E68), int(int8_t(*rt::guest_ptr(0x8081BAA0 - 20915))),
+                        unsigned(rt::peek16(0x8081BAA0 - 20920)), d(0x8081BAA0 - 20928));
             } else {
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
                         r.press[2], r.press[3], r.temperature);
