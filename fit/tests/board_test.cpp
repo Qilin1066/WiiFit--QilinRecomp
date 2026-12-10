@@ -63,6 +63,7 @@ int main() {
     }
     check(std::memcmp(m.data() + 0xFA, kExtensionId, 6) == 0, "the extension's ID is the board's (00 00 A4 20 04 02)");
     check(m[0x60] == kReferenceTemperature && kBatteryFull > 0x69, "reference temperature, and a battery above Wii Fit's low mark");
+    check(m[0x61] == 0x01, "A40061 says 17 and 34 kg (WBC, 80187E18, otherwise reads 12.5 and 25 kg)");
 
     const Calibration cal = calibration(m);
     bool ordered = true;

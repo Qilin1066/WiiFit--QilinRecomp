@@ -22,7 +22,8 @@ channel 3. The games find it there by `WPADProbe(3)` returning device type 3
 | Calibration | extension memory A40024-A4003B: for 0, 17 and 34 kg, the four sensors' readings (u16 big-endian, the same order) | `WPADGetBLCalibration(3, buf, 0x24, 16)` and `(0x34, 8)` (Wii Fit `802746F4`, `802745E4`, `80274544`) |
 | Checksum | A4003C-A4003F: CRC-32 of A40024-A4003B, then A40020, A40021, A40060, A40061 | Wii Fit `802742C8` (table `802741FC`); the board's set-up stops until it matches |
 | Registers | A40020, A40021 (one byte each) | `WPADGetBLReg` (Wii Fit `80274BCC`, `80274C18`) |
-| Reference temperature | A40060 (A40061 is in the checksum) | `WPADGetBLCalibration(3, buf, 0x60, 16)` (its callback `80274494`) |
+| Reference temperature | A40060 | `WPADGetBLCalibration(3, buf, 0x60, 16)` (its callback `80274494`) |
+| Calibration weights | A40061: 1 when the readings are for 0, 17 and 34 kg | Wii Fit Plus's WBC keeps it (`80187FD0`) and at `80187E18` takes any other value for 0, 12.5 and 25 kg; Wii Fit doesn't read it |
 | A board registered | `WPADIsRegisteredBLC` (WUD's search for a linked "Nintendo RVL-WBC") | Wii Fit's calls at `8028FCA4` and `8028FED0` |
 
 The weight is each sensor's reading put through its calibration: linear
@@ -82,11 +83,13 @@ hold the left trigger (or X) when asked to step off, press A, and let go
 when told to step on. Stepping on too soon or too late makes the game try
 again, and after three tries it "reboots" the board and starts over.
 
-Known: Wii Fit Plus shows a BMI of 14.95 for a 60 kg simulated board at
-5'7" (Wii Fit shows 20.1, right). Its WBC library reads the calibration
-and takes the zero points right (`FIT_BOARD_LOG=1` shows both), and its
-temperature and gravity corrections are within a fraction of a percent
-(`801885D0`, `801882D8`), so the cause is elsewhere: not found yet.
+Wii Fit Plus weighs through its WBC library: `WBCRead` (`80188430`) turns
+each reading into grams with slopes and offsets `80187D90` makes from the
+calibration (doubles at `80810860`, 56 bytes a sensor, the zero point at
++48), against the weights A40061 names. The simulated board says 17 and
+34 kg there (it once said 0, and Plus read every load 12.5/17 light: a BMI
+of 14.95 for 60 kg at 5'7"). With `FIT_BOARD_LOG=1` Plus's own per-sensor
+weights and the means it sums for the Body Test (`802B4844`) are logged.
 
 ## Testing a real board
 

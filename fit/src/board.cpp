@@ -42,7 +42,9 @@ Memory simulated_memory() {
             m[0x24 + 8 * p + 2 * s + 1] = static_cast<uint8_t>(v);
         }
     m[0x60] = kReferenceTemperature;
-    m[0x61] = 0x00;
+    // The weights the readings were taken at: 1 is 17 and 34 kg. Wii Fit Plus's WBC keeps A40061 (80187FD0)
+    // and, at 80187E18, takes any other value for 12.5 and 25 kg, reading every load 12.5/17 light.
+    m[0x61] = 0x01;
     const uint32_t sum = calibration_checksum(m);
     for (size_t i = 0; i < 4; ++i) m[0x3C + i] = static_cast<uint8_t>(sum >> (24 - 8 * i));
     std::copy(std::begin(kExtensionId), std::end(kExtensionId), m.begin() + 0xFA);

@@ -469,6 +469,29 @@ void WPADRead(Cpu& c) {
         std::memcpy(rt::guest_ptr(s), out, g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A});
         // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
         // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
+        if (board_log() && game().id == std::string_view{"RFPE01"}) {
+            // The game's own weighing (WPADRead(3, board + 19232) at 802B42D0 and 802B44E0, WBCRead at 802B415C): each
+            // sensor's weight now (+19284, floats) and the mean of its last 60 (rings of 300 at +2400 + 4808 a
+            // sensor, the next place at +4800), as 802B4844 sums them for the Body Test.
+            const uint32_t o = s - 19232;
+            const auto d = [](uint32_t a) { return std::bit_cast<double>(uint64_t{rt::peek32(a)} << 32 | rt::peek32(a + 4)); };
+            const auto f = [](uint32_t a) { return double(std::bit_cast<float>(rt::peek32(a))); };
+            // (KPAD reads the board too, into its own buffers: only the game's object, in MEM2, with its rings' places in range.)
+            bool game_object = o >= 0x90000000u && o + 4 * 4808 < 0x94000000u;
+            for (uint32_t k = 0; game_object && k < 4; ++k) game_object = rt::peek32(o + k * 4808 + 4800) < 300;
+            static unsigned game_reads = 0;
+            if (game_object && ++game_reads % 60 == 0) {
+                double mean[4];
+                for (uint32_t k = 0; k < 4; ++k) {
+                    const uint32_t ring = o + k * 4808, next = rt::peek32(ring + 4800);
+                    double sum = 0;
+                    for (uint32_t i = 1; i <= 60; ++i) sum += d(ring + 2400 + ((next + 300 - i) % 300) * 8);
+                    mean[k] = sum / 60;
+                }
+                rt::log("board: Wii Fit Plus's weights %.2f %.2f %.2f %.2f, the last 60's means %.2f %.2f %.2f %.2f",
+                        f(o + 19284), f(o + 19288), f(o + 19292), f(o + 19296), mean[0], mean[1], mean[2], mean[3]);
+            }
+        }
         static unsigned reads = 0;
         if (board_log() && ++reads % 60 == 0) {
             const board::Reading& r = g_ch[ch].board_reading;
@@ -491,12 +514,6 @@ void WPADRead(Cpu& c) {
                         rt::peek16(0x80810834), rt::peek16(0x80810836), rt::peek16(0x80810838), rt::peek16(0x8081083A),
                         rt::peek16(0x8081083C), rt::peek16(0x8081083E), rt::peek16(0x80810840), rt::peek16(0x80810842),
                         rt::peek16(0x80810844), rt::peek16(0x80810846));
-                // KPAD's weighing (80139388): the smoothed weights (80801E30), the averaged ones (80801E50),
-                // its state (r13-20915), count (r13-20920) and the corrected total (r13-20928).
-                rt::log("board: KPAD smoothed %.2f %.2f %.2f %.2f, averaged %.2f %.2f %.2f %.2f, state %d, count %u, total %.2f",
-                        d(0x80801E30), d(0x80801E38), d(0x80801E40), d(0x80801E48), d(0x80801E50), d(0x80801E58),
-                        d(0x80801E60), d(0x80801E68), int(int8_t(*rt::guest_ptr(0x8081BAA0 - 20915))),
-                        unsigned(rt::peek16(0x8081BAA0 - 20920)), d(0x8081BAA0 - 20928));
             } else {
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
                         r.press[2], r.press[3], r.temperature);

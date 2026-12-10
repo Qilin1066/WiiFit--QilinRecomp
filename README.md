@@ -20,7 +20,7 @@ Early: both games boot and run their whole first-time set-up and Body Test with 
 | Recompiler: Broadway decoder, function discovery, lifter and its differential test | ✅ the family's Wii tools |
 | GX front end and Vulkan renderer, OS, DVD, NAND, VI, AX/DSP sound, input, settings menu | ✅ in the runtime, from the family's Wii recompilations |
 | Wii Fit (`RFNE01`) | Boots, creates its save, and goes through the first-time set-up (Mii, height, birth year) and the Body Test with the simulated board (the board zeroed when you step off, weighed, centre of balance, BMI, the balance test, Wii Fit Age, the calendar stamp, a goal) to the player's page. 🔧 training next |
-| Wii Fit Plus (`RFPE01`) | Boots, creates its save, and goes through the first-time set-up and the Body Test (weighed, centre of balance, BMI, the balance test, Wii Fit Age) to the calendar stamp. 🔧 its BMI comes out low (cause not found); the calendar stamp doesn't take A; training |
+| Wii Fit Plus (`RFPE01`) | Boots, creates its save, and goes through the first-time set-up and the Body Test (weighed, centre of balance, BMI, the balance test, Wii Fit Age) to the calendar stamp. 🔧 the calendar stamp doesn't take A; training |
 | Balance Board, simulated | ✅ the games' WPAD calls, calibration and checksum; weight and balance from the controls (unit-tested through Wii Fit's own conversion) |
 | Balance Board, real (Bluetooth) | 🔧 written and unit-tested (SDL's Wii driver extended, the report and calibration passed on as a console does); **not yet tried with a board**: [how to test](docs/balance-board.md#testing-a-real-board) |
 | Wii Remote: pointer, buttons, a real remote | ✅ in the runtime (the games use it for their menus) |
