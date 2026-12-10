@@ -1,0 +1,103 @@
+# The Wii Balance Board
+
+Wii Fit and Wii Fit Plus are played standing on the Wii Balance Board. This
+page says how the console presents the board to the games, how the runtime
+does the same (simulated, or a real board over the PC's Bluetooth), and how
+to test a real board.
+
+## What the games see
+
+On a console the board is a Bluetooth HID device like a Wii Remote (it calls
+itself `Nintendo RVL-WBC-01`, vendor 057E, product 0306) with an extension
+that identifies as `00 00 A4 20 04 02`. WPAD keeps it in the fourth slot:
+channel 3. The games find it there by `WPADProbe(3)` returning device type 3
+(`WPAD_DEV_BALANCE_CHECKER`), and read it with what WPAD hands them:
+
+| What | Where | Read by |
+|---|---|---|
+| The four sensors | `WPADBLStatus` (after `WPADStatus`'s 0x2A bytes): `press[4]` at +0x2A, u16, raw counts, in the report's order: top right, bottom right, top left, bottom left | Wii Fit `80273D98` (`WPADRead(3, ...)` each frame) |
+| Temperature | +0x32, s8 | Wii Fit `80274D5C` corrects the weight by its difference from the calibration's |
+| Battery | +0x33, u8 | Wii Fit `80276294`: low below 0x69 |
+| Data format | 12 (`WPAD_FMT_BALANCE_CHECKER`) | RP `801A1280` sets it on the board's connection, then `WPADControlBLC(3, 0xAA)` |
+| Calibration | extension memory A40024-A4003B: for 0, 17 and 34 kg, the four sensors' readings (u16 big-endian, the same order) | `WPADGetBLCalibration(3, buf, 0x24, 16)` and `(0x34, 8)` (Wii Fit `802746F4`, `802745E4`, `80274544`) |
+| Checksum | A4003C-A4003F: CRC-32 of A40024-A4003B, then A40020, A40021, A40060, A40061 | Wii Fit `802742C8` (table `802741FC`); the board's set-up stops until it matches |
+| Registers | A40020, A40021 (one byte each) | `WPADGetBLReg` (Wii Fit `80274BCC`, `80274C18`) |
+| Reference temperature | A40060 (A40061 is in the checksum) | `WPADGetBLCalibration(3, buf, 0x60, 16)` (its callback `80274494`) |
+| A board registered | `WPADIsRegisteredBLC` (WUD's search for a linked "Nintendo RVL-WBC") | Wii Fit's calls at `8028FCA4` and `8028FED0` |
+
+The weight is each sensor's reading put through its calibration: linear
+between the 0 and 17 kg readings, and from 17 kg on along the 17-34 kg line
+(past 34 kg too), summed over the four. The centre of balance is the right
+side's share less the left's, and the front's less the back's.
+
+Wii Fit Plus links Nintendo's WBC library for the same sums, and KPR; both
+are lifted and read the board through the same WPAD calls. `WPADGetBLReg` and `WPADGetBLCalibration` are
+the SDK's small wrappers over WPAD's register read (address `04A400xx`):
+Wii Fit `801537DC` and `80153814`, Wii Fit Plus `80161660` and `801616F8`.
+
+## In the runtime
+
+`fit/src/board.hpp` has the board's memory, reports and conversions;
+`fit/src/wpad.cpp` serves the WPAD calls above from it, as channel 3's
+device while a board is there (in place of a fourth Wii Remote).
+
+**Simulated** (`[controls] board = simulated`, the default): the board's
+memory is made with a plausible calibration (about 100 counts a kilogram on
+each sensor) and a correct checksum. Player one stands on it:
+
+- the **left stick** (as far as it's pushed) or the **lean keys** (W, A, S,
+  D by default) move the centre of balance;
+- the **left trigger** (X) steps off: all the way, nobody is on the board;
+  part way, part of the weight is off it;
+- the **right trigger** (Left Ctrl) pushes down, up to half as much again
+  (landing from a jump, standing up fast);
+- the weight is `board_weight` (kg, 20-150), on the Controls page as *Your
+  weight*.
+
+The sensors are the loads a rigid plate puts on its corners for that weight
+and centre, converted back through the calibration, so the games read the
+weight and balance asked for. The temperature is the calibration's own (no
+correction) and the battery full.
+
+**Real** board: SDL's Wii driver (pinned SDL 3) is extended by
+`cmake/wii-balance-board.cmake`. When a Wii Remote-like device's extension
+identifies as 0402 it is named *Nintendo Wii Balance Board*; its calibration
+(A40020-A4003F, A40060-A4006F) is read once; reports are asked for in format
+0x34 (the board's 11 extension bytes need more than 0x32's 8); and each
+report's sensors, temperature, battery and buttons are put in the joystick's
+properties (`qilin/host/wii_board.h`), so the device is opened only once.
+The host keeps the board out of the players' controllers
+(`Display::balance_board`). Once its calibration is read, it takes the
+simulated board's place on channel 3, with its own memory: the games check
+its checksum and convert its readings as on a console.
+
+## Testing a real board
+
+Status: the report format and the packing are unit-tested
+(`fit_board_test`, `qilin_wii_board_test`); the runtime has **not yet been
+tried with a real board**.
+
+1. **Windows:** Settings, Bluetooth & devices, Add device, Bluetooth. Open
+   the board's battery cover and press the red **SYNC** button; when
+   "Nintendo RVL-WBC-01" appears, choose it. If a PIN is asked for, skip it
+   (or leave it empty). **Linux:** `bluetoothctl`, `scan on`, press SYNC,
+   then `pair`, `trust` and `connect` its address (if the log never says the
+   board connected, the kernel's `hid-wiimote` driver may have it: try
+   `sudo rmmod hid_wiimote` while testing). **macOS:** System Settings, Bluetooth,
+   press SYNC, Connect.
+2. Start `wiifit` (or `wiifitplus`). The log (`wiifit.log` in the data
+   folder) says `controllers: a Wii Balance Board connected`. Press F1:
+   the Controls page says *Real Wii Balance Board connected* with its
+   battery and a count of reports that rises while you watch.
+3. In Wii Fit, the board's set-up passes only if its calibration's checksum
+   matches: the game's Balance Board check (step off, then on) and the
+   body test should show your weight. If the board is found but the game
+   waits forever at the board check, send the log: the calibration read
+   (`Wii Balance Board: reading its calibration ... failed` in the log) or
+   the report format may differ.
+4. Check the weight against a scale, and lean each way: the centre of
+   balance should follow (Wii Fit's balance test, or the Yoga poses' red
+   dot).
+
+If the board was paired to a Wii before, it pairs with the PC afresh with
+SYNC; it then has to be synced to the Wii again to use it there.

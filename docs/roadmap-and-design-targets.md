@@ -1,5 +1,7 @@
 # Wii Sports, Wii Play and Wii Sports Resort (Wii) — Recomp Roadmap & Design Targets
 
+> **Inherited.** This page comes from the project this one started from (WiiSports-WiiPlay--QilinRecomp) and describes Wii Sports, Wii Play and Wii Sports Resort. The runtime and tools it describes are the same here; Wii Fit's and Wii Fit Plus's own findings are in [wii-fit.md](wii-fit.md) and [balance-board.md](balance-board.md).
+
 **Guiding principle: efficiency and reliability come first.** Every design choice is judged on whether it makes the game cheaper to run on low-end hardware and whether it fails loudly and predictably instead of silently misbehaving.
 
 The requirements and scope are the same as GBTGhoulies--QilinRecomp's (Grabbed by the Ghoulies), applied to the Wii the way RhythmHeavenFever--QilinRecomp applies them. Where the Wii differs from the Xbox, this document says how the same rule applies.

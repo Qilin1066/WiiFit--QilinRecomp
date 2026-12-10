@@ -1,5 +1,7 @@
 # main.dol: analysis
 
+> **Inherited.** This page comes from the project this one started from (WiiSports-WiiPlay--QilinRecomp) and describes Wii Sports, Wii Play and Wii Sports Resort. The runtime and tools it describes are the same here; Wii Fit's and Wii Fit Plus's own findings are in [wii-fit.md](wii-fit.md) and [balance-board.md](balance-board.md).
+
 The three games' `main.dol`s run through every tool: hash, sections, what's linked in, instructions, functions and coverage. Where each library starts and ends, and what happens to it, is in `code-analysis.md`.
 
 ## Getting main.dol

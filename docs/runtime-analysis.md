@@ -1,5 +1,7 @@
 # Runtime analysis: hardware access, exceptions, timing (roadmap step 1)
 
+> **Inherited.** This page comes from the project this one started from (WiiSports-WiiPlay--QilinRecomp) and describes Wii Sports, Wii Play and Wii Sports Resort. The runtime and tools it describes are the same here; Wii Fit's and Wii Fit Plus's own findings are in [wii-fit.md](wii-fit.md) and [balance-board.md](balance-board.md).
+
 What the runtime has to provide beyond the replaced libraries' APIs, found in each game's code before any of it runs. Each of the three games (`RSPE01`, `RHAE01`, `RZTE01`) is analysed on its own `main.dol`; what is found becomes that game's description (`fit/games/<id>.cpp`, `docs/runtime.md`) and library plan (`data/<id>/plan.tsv`).
 
 ## Hardware access

@@ -1,5 +1,7 @@
 # Code analysis: libraries and the lifted/replaced boundary
 
+> **Inherited.** This page comes from the project this one started from (WiiSports-WiiPlay--QilinRecomp) and describes Wii Sports, Wii Play and Wii Sports Resort. The runtime and tools it describes are the same here; Wii Fit's and Wii Fit Plus's own findings are in [wii-fit.md](wii-fit.md) and [balance-board.md](balance-board.md).
+
 Which library every function of the three games belongs to, and whether it is lifted (recompiled with the game), replaced (native at the library's API, `fit/src`) or dropped (never runs). The plans are `data/RSPE01/plan.tsv` (Wii Sports), `data/RHAE01/plan.tsv` (Wii Play) and `data/RZTE01/plan.tsv` (Wii Sports Resort), read by `qilin lift --plan`; the narrowest range holding a function decides it.
 
 ## How the libraries are found

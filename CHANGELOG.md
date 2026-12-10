@@ -5,11 +5,21 @@ All notable changes to this project are recorded here, newest first. Past entrie
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 - **0.x.y** while the recompilation is being built. A **minor** bump (0.**x**) is a milestone, for example a game starting. A **patch** bump (0.x.**y**) is a fix.
-- **1.0.0** will be the first build that plays all three games end to end.
+- **1.0.0** will be the first build that plays Wii Fit and Wii Fit Plus end to end, on a real Balance Board and a simulated one.
 
-Each release is a git tag (`vX.Y.Z`) with a matching GitHub release, which carries the downloads of all three games. The version is set once, in `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it.
+Each release is a git tag (`vX.Y.Z`) with a matching GitHub release, which carries the downloads of both games.
+
+This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinRecomp, its `main` of 2026-12-10). The entries below the `Wii Fit` heading of `[Unreleased]` are that project's history, kept for the runtime they describe. The version is set once, in `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it.
 
 ## [Unreleased]
+
+### Wii Fit
+
+- **Two games: Wii Fit (USA, `RFNE01`, revision 1) and Wii Fit Plus (USA, `RFPE01`, revision 0)**, `wiifit` and `wiifitplus`, their data in `qilin/wiifit` and `qilin/wiifitplus`. Both are on Nintendo's RP engine, so the family's runtime fits: it is `fit/` (namespace `fit`, variables `FIT_*`). Wii Sports's, Wii Play's and Wii Sports Resort's descriptions, plans and game-specific input are gone.
+- **Library plans and SDK symbols** (`data/RFNE01/plan.tsv`, `data/RFPE01/plan.tsv`, `fit/src/sdk_symbols.inc`, two columns): Wii Fit's SDK is close to Wii Sports's, Wii Fit Plus's to Wii Sports Resort's, with the WBC and KPR libraries. `tools/analysis/sdk_symbols.py` matches Wii Sports's and Resort's functions against both; the rest are read from each build's code and cited in its READ table. The content library (CNT) is lifted; a plan row crossing a library's edge is split there by `identify_libraries.py`.
+- **The Wii Balance Board** ([docs/balance-board.md](docs/balance-board.md)): WPAD's channel 3 device (type 3), with its WPADBLStatus (four sensors, temperature, battery), its extension memory and calibration (`WPADGetBLReg`, `WPADGetBLCalibration`), `WPADControlBLC` and `WPADIsRegisteredBLC`, as the games read them (Wii Fit checks the calibration's CRC at `802742C8`). Simulated from player one's controls: the left stick or the lean keys move the centre of balance, the left trigger steps off, the right pushes down; the player's weight is a setting (`[controls] board`, `board_weight`, and the Controls page). A real board connected over Bluetooth takes its place: SDL's Wii driver is extended to recognise it (`cmake/wii-balance-board.cmake`), read its calibration and pass its reports on. `fit_board_test`, `qilin_wii_board_test`.
+- **The Wii Fit Channel's side** (`fit/src/sdk_fit.cpp`): the save-space check answers with room enough; opening the channel's content, launching it and reading its data stop the run with their names (a start from the disc doesn't reach them). `DVDPrepareDiskAsync`, `DVDSetAutoFatalMessaging`, `OSGetResetCode` (a cold start) and the disc's file table in guest memory as the apploader leaves it (Wii Fit Plus's CNT walks it).
+- **The first connections wait a moment** after `WPADInit` (1.5 s), as a console's remotes link once the Bluetooth stack is up: Wii Fit's connect handler reads its controller manager, made after the callback is set.
 
 ### Added
 
