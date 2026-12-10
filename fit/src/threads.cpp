@@ -18,9 +18,9 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
-#include <format>
 #include <functional>
 #include <map>
 #include <set>
@@ -973,12 +973,17 @@ std::string describe_running_thread() {
     const Thread* t = g_current;
     if (!t || !t->cpu) return "no guest thread running";
     const Cpu& c = *t->cpu;
-    std::string s = std::format("thread {:08X}, LR {:08X}, r1 {:08X}; back chain:", t->guest, c.lr, c.r[1]);
+    // snprintf, not std::format: the runtime is built for macOS 10.15, and Apple's libc++ has
+    // std::format only from 13.3.
+    char text[96];
+    std::snprintf(text, sizeof text, "thread %08X, LR %08X, r1 %08X; back chain:", t->guest, c.lr, c.r[1]);
+    std::string s = text;
     uint32_t sp = c.r[1];
     for (int i = 0; i < 24 && sp >= 0x80000000u && sp < 0x94000000u && (sp & 3) == 0; ++i) {
         const uint32_t next = rt::peek32(sp);
         if (next <= sp) break;
-        s += std::format(" {:08X}", rt::peek32(next + 4));
+        std::snprintf(text, sizeof text, " %08X", rt::peek32(next + 4));
+        s += text;
         sp = next;
     }
     return s;

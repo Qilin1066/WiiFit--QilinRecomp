@@ -31,6 +31,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - **Scenes for each game's training**: `fit_setup`/`plus_setup` (the first runs) and, starting from their saves (`"after"`, new in `replay_check.py`), Soccer Heading, a yoga pose, a strength exercise and Hula Hoop in each game, played on the simulated board.
 - **The board's power button** (`board_button`, keyboard B), as a simulated board's control.
 - **The first connections wait a moment** after `WPADInit` (1.5 s), as a console's remotes link once the Bluetooth stack is up: Wii Fit's connect handler reads its controller manager, made after the callback is set.
+- **CI builds again**: the release scripts (`tools/player-kit/*.sh`) are executable in git, as in the base (the repo was made on Windows); the thread report's back chain (`describe_running_thread`) is written with `snprintf`, as the runtime's other code, since the macOS (10.15) and iOS (16.0) builds have no `std::format` of numbers; and `qilin_dvd_fst_test`'s guest memory is on the heap, so GCC 14 no longer sees the boot information's addresses (`place_fst`) past a 4096-byte array.
 
 ### Added
 

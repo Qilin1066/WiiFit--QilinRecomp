@@ -8,7 +8,11 @@ namespace { fs::path folder; unsigned failures = 0; }
 namespace qilin::rt {
 [[noreturn]] void fatal(Cpu*, const char*, ...) { throw std::runtime_error("invalid disc table"); }
 void log(const char*, ...) {}
-uint8_t* guest_base() { static uint8_t memory[4096]; return memory; }
+// The test's guest memory, from the heap: as a static array GCC 14 (-O2, fortified memcpy) would
+// see place_fst's and DVDGetFSTLocation's boot-information addresses (0x80000034-0x8000003C,
+// 0x80003110) land past its 4096 bytes and fail -Werror=array-bounds, though the test never
+// calls them. The test's own addresses are all under 4096.
+uint8_t* guest_base() { static uint8_t* const memory = new uint8_t[4096](); return memory; }
 }
 namespace fit {
 // A game no SDK column names (its addresses 0), with its strings set: sdk_address reads the ID.
