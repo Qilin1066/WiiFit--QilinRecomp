@@ -34,7 +34,8 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
-        a.texture_dump != b.texture_dump || a.texture_load != b.texture_load)
+        a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
+        a.board_weight != b.board_weight || a.board_motion != b.board_motion)
         return false;
     for (unsigned c = 0; c < fit::kControlCount; ++c) {
         if (a.controls[c].size() != b.controls[c].size()) return false;
@@ -199,6 +200,7 @@ int main() {
         s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
         s.texture_dump = true, s.texture_load = false, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
+        s.board = 0, s.board_weight = 75, s.board_motion = true;
         for (unsigned c = 0; c < fit::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
         s.controls[fit::kCtlOne] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
         fit::Settings back;
@@ -299,7 +301,7 @@ int main() {
     check(error_of("[audio]\n").rfind("line 1: there's no section [audio]", 0) == 0, "an unknown section");
     {
         // The data folder's file: written with the defaults, from v0.17.0's when that's there.
-        std::filesystem::path dir = std::filesystem::temp_directory_path() / "wiiplay_settings_test";
+        std::filesystem::path dir = std::filesystem::temp_directory_path() / "wiifit_settings_test";
         dir += "-" + std::to_string(std::random_device{}());  // this run's own: runs at once can't share it
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
@@ -308,9 +310,9 @@ int main() {
             old << "[video]\nscale = 2\n[controls]\nhome = key:Escape\n";
         }
         const fit::Settings s = fit::load_settings(dir);
-        check(s.scale == 2 && std::filesystem::exists(dir / "wiiplay.ini") && std::filesystem::exists(dir / "settings.ini.old") &&
+        check(s.scale == 2 && std::filesystem::exists(dir / "wiifit.ini") && std::filesystem::exists(dir / "settings.ini.old") &&
                   !std::filesystem::exists(dir / "settings.ini"),
-              "v0.17.0's settings.ini becomes wiiplay.ini");
+              "v0.17.0's settings.ini becomes wiifit.ini");
         fit::Settings changed = s;
         changed.look = qilin::host::Look::crt;
         check(fit::save_settings(dir, changed) && fit::load_settings(dir).look == qilin::host::Look::crt,
@@ -320,22 +322,22 @@ int main() {
     {
         // A data folder named outside the system's code page, as a Japanese or
         // accented user name makes %LOCALAPPDATA%: the file is written and read there.
-        std::filesystem::path dir = std::filesystem::temp_directory_path() / u8"wiiplay_settings_test_設定_Ærø";
+        std::filesystem::path dir = std::filesystem::temp_directory_path() / u8"wiifit_settings_test_設定_Ærø";
         dir += "-" + std::to_string(std::random_device{}());  // this run's own: runs at once can't share it
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         fit::Settings changed = fit::load_settings(dir);
-        check(std::filesystem::exists(dir / "wiiplay.ini"), "the defaults are written in a Unicode-named folder");
+        check(std::filesystem::exists(dir / "wiifit.ini"), "the defaults are written in a Unicode-named folder");
         changed.look = qilin::host::Look::crt;
         check(fit::save_settings(dir, changed) && fit::load_settings(dir).look == qilin::host::Look::crt &&
-                  !std::filesystem::exists(dir / "wiiplay.ini.tmp"),
+                  !std::filesystem::exists(dir / "wiifit.ini.tmp"),
               "saving, then loading, in a Unicode-named folder");
         {
-            // wiiplay.ini held for a moment while it's replaced (a virus scanner or the search indexer reading
+            // wiifit.ini held for a moment while it's replaced (a virus scanner or the search indexer reading
             // it, as they do a file just written; the C runtime's open doesn't share deletion, as theirs
             // don't): the save waits for it. (It failed at once.)
-            auto held = std::make_unique<std::ifstream>(dir / "wiiplay.ini", std::ios::binary);
-            check(held->is_open(), "wiiplay.ini is opened as a scanner would");
+            auto held = std::make_unique<std::ifstream>(dir / "wiifit.ini", std::ios::binary);
+            check(held->is_open(), "wiifit.ini is opened as a scanner would");
             std::thread release([&held] {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 held.reset();
@@ -344,8 +346,8 @@ int main() {
             held_change.volume = 37;
             const bool saved = fit::save_settings(dir, held_change);
             release.join();
-            check(saved && fit::load_settings(dir).volume == 37 && !std::filesystem::exists(dir / "wiiplay.ini.tmp"),
-                  "a save over wiiplay.ini held for a moment waits for it and is written");
+            check(saved && fit::load_settings(dir).volume == 37 && !std::filesystem::exists(dir / "wiifit.ini.tmp"),
+                  "a save over wiifit.ini held for a moment waits for it and is written");
         }
         std::filesystem::remove_all(dir);
     }
@@ -424,31 +426,31 @@ int main() {
     }
     {
         // The file with mistakes: the game starts, the file as it was is kept beside it, and a clean one written.
-        std::filesystem::path dir = std::filesystem::temp_directory_path() / u8"wiiplay_settings_test_設定_bad";
+        std::filesystem::path dir = std::filesystem::temp_directory_path() / u8"wiifit_settings_test_設定_bad";
         dir += "-" + std::to_string(std::random_device{}());  // this run's own: runs at once can't share it
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         const std::string broken = "[display]\nlook = crt\nvsync = maybe\n[controls]\nvolume = 40\nplus = key:F1\n";
-        { std::ofstream(dir / "wiiplay.ini", std::ios::binary) << broken; }
+        { std::ofstream(dir / "wiifit.ini", std::ios::binary) << broken; }
         std::vector<std::string> problems;
         const fit::Settings kept = fit::load_settings(dir, &problems);
         check(kept.look == qilin::host::Look::crt && kept.vsync == d.vsync && kept.volume == 40 &&
                   kept.controls[fit::kCtlPlus].size() == d.controls[fit::kCtlPlus].size(),
               "a file with mistakes doesn't stop the start: its good lines are kept");
-        check(!problems.empty() && problems[0].find("2 lines") != std::string::npos && problems[0].find("wiiplay.ini.bad") != std::string::npos,
+        check(!problems.empty() && problems[0].find("2 lines") != std::string::npos && problems[0].find("wiifit.ini.bad") != std::string::npos,
               "and the problems are told: two of them");
-        check(std::filesystem::exists(dir / "wiiplay.ini.bad") && [&] {
-                  std::ifstream in(dir / "wiiplay.ini.bad", std::ios::binary);
+        check(std::filesystem::exists(dir / "wiifit.ini.bad") && [&] {
+                  std::ifstream in(dir / "wiifit.ini.bad", std::ios::binary);
                   return std::string(std::istreambuf_iterator<char>(in), {}) == broken;
               }(),
-              "the file as it was is kept as wiiplay.ini.bad");
+              "the file as it was is kept as wiifit.ini.bad");
         std::string e;
         fit::Settings reread;
         check([&] {
-                  std::ifstream in(dir / "wiiplay.ini", std::ios::binary);
+                  std::ifstream in(dir / "wiifit.ini", std::ios::binary);
                   return fit::parse_settings(std::string(std::istreambuf_iterator<char>(in), {}), reread, e) && same(reread, kept);
               }(),
-              "and wiiplay.ini is written back clean");
+              "and wiifit.ini is written back clean");
         // A folder nothing can be written in (here: "inside" a file): the defaults, and the game goes on.
         { std::ofstream(dir / "not-a-folder") << "x"; }
         problems.clear();

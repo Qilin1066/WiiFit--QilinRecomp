@@ -72,6 +72,10 @@ private:
         motion::Vec3 real_force{0, 0, 1}, real_rate;
         float real_roll = 0;
         bool real = false;
+        // The mouse (where it was last, and where it was when the board's mouse lean was pressed)
+        // and a motion controller's gravity, in SDL's axes, for leaning the simulated board.
+        float mouse_x = 0, mouse_y = 0, lean_x0 = 0, lean_y0 = 0;
+        motion::Vec3 pad_gravity{0, 1, 0};
     };
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];

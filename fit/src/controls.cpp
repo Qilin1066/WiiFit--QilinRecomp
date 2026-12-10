@@ -297,6 +297,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 const double step = pl.real_ns ? std::clamp((m.ns - pl.real_ns) * 1e-9, 0.0, 0.05) : 0.0;
                 pl.real_ns = m.ns;
                 pl.real_force = remote(a) * (1 / motion::kGravity);
+                pl.pad_gravity = a * (1 / motion::kGravity);
                 pl.real_rate = remote(g);
                 pl.real_due += step;
                 while (pl.real_due >= 1 / motion::kSampleHz) {
@@ -318,7 +319,11 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         r.real = pl.real;
 
         // The mouse aims directly. The right stick turns the virtual remote at up to 180 degrees/s.
-        if (keyboard && mouse_moved) pl.point_x = mx, pl.point_y = my;
+        // (Not while the mouse leans the board: the pointer stays where it was.)
+        if (keyboard && mouse_moved) pl.mouse_x = mx, pl.mouse_y = my;
+        const bool mouse_leans = keyboard && board && on(kCtlBoardMouse);
+        if (mouse_leans && (pressed & bit(kCtlBoardMouse))) pl.lean_x0 = pl.mouse_x, pl.lean_y0 = pl.mouse_y;
+        if (keyboard && mouse_moved && !mouse_leans) pl.point_x = mx, pl.point_y = my;
         if (i < 2)
             for (const Point& p : points_[i])
                 if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
@@ -364,6 +369,22 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             if (on(kCtlLeanRight)) bx = 1;
             if (on(kCtlLeanForward)) by = 1;
             if (on(kCtlLeanBack)) by = -1;
+            // The mouse, held: half the window from where it was pressed is all the way.
+            if (mouse_leans) bx = 2 * (pl.mouse_x - pl.lean_x0), by = 2 * (pl.mouse_y - pl.lean_y0);
+            // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
+            // all the way. Right side down leans right, the far edge down leans forward.
+            if (s.board_motion && ps.motion && display && at != -2 && (!display->sdl_window() || display->focused())) {
+                if (!pl.real)  // (the remote's motion didn't take them)
+                    for (const host::MotionReading& m : display->take_motion(at))
+                        pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                const motion::Vec3 g = pl.pad_gravity;
+                const double n = g.length();
+                constexpr double kFull = 0.34202014332566873;  // sin 20 degrees
+                if (n > 0.7 && n < 1.3 && g.y > 0.5) {
+                    bx += static_cast<float>(-g.x / n / kFull);
+                    by += static_cast<float>(g.z / n / kFull);
+                }
+            }
             board_out.present = true;
             board_out.x = std::clamp(bx, -1.0f, 1.0f), board_out.y = std::clamp(by, -1.0f, 1.0f);
             const float off = on(kCtlStepOff) ? 1.0f : analog(kCtlStepOff, 0);

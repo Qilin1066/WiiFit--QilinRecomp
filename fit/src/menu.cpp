@@ -687,6 +687,11 @@ void Menu::controls_page() {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
         if (ImGui::SliderInt("Your weight (kg)", &weight, 20, 150)) s_.board_weight = static_cast<unsigned>(weight);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the simulated board weighs you at (%.0f lb).", weight * 2.20462);
+        ImGui::Checkbox("Lean with a motion controller", &s_.board_motion);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Player one's controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con), held flat, "
+                              "leans the simulated board as you tilt it: 20 degrees is all the way. With the mouse, hold "
+                              "\"Board: lean with the mouse\" (M) and move it: half the window is all the way.");
     }
 
     ImGui::SeparatorText("The Wii Remote and Nunchuk");

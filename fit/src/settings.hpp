@@ -29,13 +29,14 @@ namespace fit {
 // (the centre of balance all the way over: the left stick leans by as far as
 // it's pushed), stepping off (lightens it: the left trigger by as far as it's
 // pressed), pushing down (heavier, as landing from a jump: the right
-// trigger) and its power button (the games take it as A).
+// trigger) and its power button (the games take it as A); held, the mouse
+// leans it (from where it was when pressed: half the window is all the way).
 enum Control : unsigned {
     kCtlUp, kCtlDown, kCtlLeft, kCtlRight, kCtlOne, kCtlTwo, kCtlA, kCtlPlus, kCtlMinus, kCtlHome,
     kCtlB, kCtlC, kCtlZ, kCtlStickUp, kCtlStickDown, kCtlStickLeft, kCtlStickRight,
     kCtlSwingLeft, kCtlSwingRight, kCtlSwingUp, kCtlSwingDown, kCtlThrust, kCtlNunchukThrust, kCtlFlick, kCtlShake,
     kCtlTwistLeft, kCtlTwistRight, kCtlTiltForward, kCtlTiltBack, kCtlSideways, kCtlRecentre,
-    kCtlLeanLeft, kCtlLeanRight, kCtlLeanForward, kCtlLeanBack, kCtlStepOff, kCtlPushDown, kCtlBoardButton,
+    kCtlLeanLeft, kCtlLeanRight, kCtlLeanForward, kCtlLeanBack, kCtlStepOff, kCtlPushDown, kCtlBoardButton, kCtlBoardMouse,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"
@@ -128,6 +129,9 @@ struct Settings {
     // connected over Bluetooth, takes the simulated one's place either way.
     unsigned board = 1;
     unsigned board_weight = 60;  // the simulated board's player, kg (20-150)
+    // Player one's motion controller, held flat, leans the simulated board as it's tilted
+    // (20 degrees all the way).
+    bool board_motion = false;
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Wii's own settings
     unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)

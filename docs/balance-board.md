@@ -48,6 +48,14 @@ each sensor) and a correct checksum. Player one stands on it:
 
 - the **left stick** (as far as it's pushed) or the **lean keys** (W, A, S,
   D by default) move the centre of balance;
+- the **mouse**, while **M** (`board_mouse`) is held: from where it was when
+  M went down, half the window is all the way (the pointer stays put
+  meanwhile);
+- a **motion controller** held flat (DualSense, DualShock 4, Switch Pro,
+  Joy-Con), with `board_motion = true` (*Lean with a motion controller*):
+  tilted 20 degrees is all the way, right side down leaning right and the
+  far edge down leaning forward (read from gravity while it's fairly
+  still);
 - the **left trigger** (X) steps off: all the way, nobody is on the board;
   part way, part of the weight is off it;
 - the **right trigger** (Left Ctrl) pushes down, up to half as much again

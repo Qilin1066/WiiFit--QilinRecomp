@@ -26,7 +26,7 @@ constexpr const char* kControlNames[kControlCount] = {
     "b", "c", "z", "stick_up", "stick_down", "stick_left", "stick_right",
     "swing_left", "swing_right", "swing_up", "swing_down", "thrust", "nunchuk_thrust", "flick", "shake",
     "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre",
-    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button"};
+    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button", "board_mouse"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
@@ -35,7 +35,8 @@ constexpr const char* kControlLabels[kControlCount] = {
     "Tilt forward (lean on)", "Tilt back (guard up)",
     "Hold sideways (switch)", "Point at the middle",
     "Board: lean left", "Board: lean right", "Board: lean forward", "Board: lean back",
-    "Board: step off", "Board: push down (land, stand up fast)", "Board: power button"};
+    "Board: step off", "Board: push down (land, stand up fast)", "Board: power button",
+    "Board: lean with the mouse (hold)"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
@@ -209,6 +210,7 @@ Settings default_settings() {
     s.controls[kCtlStepOff] = {pad(host::kPadLT), key("X")};
     s.controls[kCtlPushDown] = {pad(host::kPadRT), key("Left Ctrl")};
     s.controls[kCtlBoardButton] = {key("B")};
+    s.controls[kCtlBoardMouse] = {key("M")};
     return s;
 }
 
@@ -485,6 +487,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             return true;
         }
         if (name == "board_weight") { if (!number(s.board_weight, 20, 150)) return false; return true; }
+        if (name == "board_motion") { if (!boolean(s.board_motion)) return false; return true; }
         if (name == "nunchuk") {
             if (v == "game") s.nunchuk = 0;
             else if (v == "always") s.nunchuk = 1;
@@ -714,6 +717,8 @@ std::string settings_text(const Settings& s) {
         "board = " + std::string(s.board == 0 ? "off" : "simulated") + "\n"
         "# The simulated board's player: their weight, in kg (20-150).\n"
         "board_weight = " + std::to_string(s.board_weight) + "\n"
+        "# Player one's motion controller, held flat, leans the simulated board as it's tilted (20 degrees all the way).\n"
+        "board_motion = " + b(s.board_motion) + "\n"
         "# The Wii Remote. Each of its controls takes a list of inputs, separated by commas; an empty list leaves\n"
         "# it unused. The settings menu's Controls page sets them by pressing them.\n"
         "#   pad:<button>  a gamepad's button by an Xbox pad's names: Up Down Left Right A B X Y Start Back Guide\n"

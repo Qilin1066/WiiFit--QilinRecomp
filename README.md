@@ -57,7 +57,7 @@ What the runtime offers, for every game in the project:
 
 ## Playing
 
-**The simulated board:** player one stands on it. The left stick (or W, A, S, D) moves your centre of balance as far as it's pushed; the left trigger (X) steps off the board, part way or all the way; the right trigger (Left Ctrl) pushes down, as when landing from a jump; B on the keyboard is the board's power button. Your weight is set on the settings menu's Controls page (F1), where the board can be turned off too. The games ask you to step off the board before weighing you: hold the left trigger until they say to step on.
+**The simulated board:** player one stands on it. The left stick (or W, A, S, D) moves your centre of balance as far as it's pushed, as does the mouse while M is held, or a motion controller held flat and tilted (*Lean with a motion controller*); the left trigger (X) steps off the board, part way or all the way; the right trigger (Left Ctrl) pushes down, as when landing from a jump; B on the keyboard is the board's power button. Your weight is set on the settings menu's Controls page (F1), where the board can be turned off too. The games ask you to step off the board before weighing you: hold the left trigger until they say to step on.
 
 **A real board:** pair it in your system's Bluetooth settings, pressing the red SYNC button under its battery cover; it takes the simulated board's place once connected. See [docs/balance-board.md](docs/balance-board.md#testing-a-real-board): this is new and untested on hardware.
 
