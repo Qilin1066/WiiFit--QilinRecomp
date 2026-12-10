@@ -12,7 +12,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "oldest macOS the runtime runs on")
 endif()
 # The single source of the version number (see CHANGELOG.md for the scheme).
-project(WiiSportsWiiPlayQilinRecomp VERSION 0.2.4 LANGUAGES C CXX)
+project(WiiFitQilinRecomp VERSION 0.2.4 LANGUAGES C CXX)
 
 # ---- Language: C++23 everywhere (recompiler, runtime, generated code) ----
 set(CMAKE_CXX_STANDARD 23)
@@ -464,7 +464,7 @@ set_tests_properties(fit_threads_test_shutdown PROPERTIES TIMEOUT 30 ENVIRONMENT
 add_test(NAME fit_threads_test_restart COMMAND fit_threads_test)
 set_tests_properties(fit_threads_test_restart PROPERTIES TIMEOUT 30 ENVIRONMENT THREADS_TEST_LEAVE=restart
                      PASS_REGULAR_EXPRESSION "OSRestart started the program again(.|\n)*all passed")
-# The same with Wii Sports Resort's 2009 OS, which replaces OSDisableScheduler too.
+# The same with the 2009 OS (Wii Fit Plus, as Wii Sports Resort), which replaces OSDisableScheduler too.
 add_executable(fit_threads_test_plus fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp
                fit/src/priority.cpp fit/src/rom_font.cpp)
 target_include_directories(fit_threads_test_plus PRIVATE fit/src)
@@ -743,7 +743,7 @@ foreach(exe IN LISTS fit_games)
 endforeach()
 
 # ---- The player kit: everything the games' programs need but the code lifted from main.dol ----
-# For the downloads (tools/player-kit, kit.cmake), one for the three games:
+# For the downloads (tools/player-kit, kit.cmake), one for both games:
 # the shared runtime and every library it links (the host layer, SDL3, Dear
 # ImGui, volk) in one archive, wii_kit (kit/lib/libwii_kit.a), each game's
 # selector as its own (kit/lib/lib<exe>.a), with qilin, the games' library

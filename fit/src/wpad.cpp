@@ -26,7 +26,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 #include "board.hpp"
@@ -101,6 +103,7 @@ struct Channel {
     RealSample last_real = kStillRemote;
     m::Sample sample;
     uint16_t buttons = 0;  // with the sample
+    bool connecting = false;     // its connection posted, not yet delivered
     bool is_board = false;       // the Balance Board (channel 3), as connected
     bool board_real = false;     // ... a real one
     board::Reading board_reading;
@@ -163,12 +166,22 @@ bool present(uint32_t ch) {
     return g_remote_input[ch].present || (ch == board::kChannel && g_board_input.present);
 }
 
-// A remote comes on: its connect callback, then its extension callback. Also when a callback is set
-// on a remote that is already on: the console's remotes take seconds to connect, after everything
-// has set its callback, so each one set learns of the remote.
+// FIT_BOARD_LOG=1: the board's calls and, each second, what the game reads.
+bool board_log() {
+    static const bool on = [] { const char* e = std::getenv("FIT_BOARD_LOG"); return e && *e && *e != '0'; }();
+    return on;
+}
+
+// A remote comes on: its connect callback, then its extension callback (a moment after WPADInit,
+// kFirstConnect, once the game has set its callbacks, as a console's remotes take seconds to link).
 void connect(uint32_t ch) {
+    // (Once: the poll looks 20 times a second, and the game can keep interrupts off for longer.)
+    if (g_ch[ch].connecting) return;
+    g_ch[ch].connecting = true;
+    if (board_log() && ch == board::kChannel) rt::log("board: channel 3 connects");
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
+        p.connecting = false;
         if (!p.connected) {
             p.next_sample = 0;
             std::lock_guard lock(g_input_lock);
@@ -185,6 +198,7 @@ void connect(uint32_t ch) {
     });
 }
 void disconnect(uint32_t ch) {
+    if (board_log() && ch == board::kChannel) rt::log("board: channel 3 disconnects");
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
         if (!p.connected) return;
@@ -396,7 +410,9 @@ void WPADSetConnectCallback(Cpu& c) {  // (chan, cb) -> the previous one
     const uint32_t ch = c.r[3] & 3, was = g_ch[ch].connect_cb;
     g_ch[ch].connect_cb = c.r[4];
     c.r[3] = was;
-    if (g_ch[ch].connect_cb && present(ch) && may_connect()) connect(ch);
+    // A remote not yet on comes on now. (Not one already on: Wii Fit sets its callbacks again and again,
+    // and each connection starts the board's set-up over, 80274C5C, so it never finished.)
+    if (g_ch[ch].connect_cb && present(ch) && may_connect() && !g_ch[ch].connected) connect(ch);
 }
 void WPADSetExtensionCallback(Cpu& c) {
     const uint32_t ch = c.r[3] & 3, was = g_ch[ch].extension_cb;
@@ -451,6 +467,24 @@ void WPADRead(Cpu& c) {
         out[0x28] = board::kDevice;
         board::pack_status(g_ch[ch].board_reading, out);
         std::memcpy(rt::guest_ptr(s), out, g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A});
+        // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
+        // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
+        static unsigned reads = 0;
+        if (board_log() && ++reads % 60 == 0) {
+            const board::Reading& r = g_ch[ch].board_reading;
+            if (game().id == std::string_view{"RFNE01"}) {
+                const uint32_t o = s - 0x1340;
+                const auto f = [](uint32_t a) { return double(std::bit_cast<float>(rt::peek32(a))); };
+                rt::log("board: format %u, sensors %u %u %u %u, temperature %d; Wii Fit's state %u, ready %u, weight %.2f kg "
+                        "(%.2f %.2f %.2f %.2f, zero %.1f), calibration %u %u %u",
+                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, rt::peek32(o + 6020),
+                        rt::peek32(o + 6116), f(o + 6232), f(o + 4980), f(o + 4984), f(o + 4988), f(o + 4992), f(o + 1224),
+                        rt::peek16(0x806934C8), rt::peek16(0x806934CA), rt::peek16(0x806934CC));
+            } else {
+                rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
+                        r.press[2], r.press[3], r.temperature);
+            }
+        }
         return;
     }
     m::StatusInfo info;
@@ -604,6 +638,7 @@ void WPADGetBLReg(Cpu& c) {  // (chan, u8* out, addr, cb): one register, A40020-
         return;
     }
     rt::poke8(out, g_board_memory[addr]);
+    if (board_log()) rt::log("board: WPADGetBLReg %02X -> %02X", addr, g_board_memory[addr]);
     later(cb, ch, kErrNone);
     c.r[3] = kErrNone;
 }
@@ -619,6 +654,7 @@ void WPADGetBLCalibration(Cpu& c) {  // (chan, u8* out, addr, len, cb): within A
         return;
     }
     for (uint32_t i = 0; i < len; ++i) rt::poke8(out + i, g_board_memory[addr + i]);
+    if (board_log()) rt::log("board: WPADGetBLCalibration %02X, %u bytes", addr, len);
     later(cb, ch, kErrNone);
     c.r[3] = kErrNone;
 }
@@ -628,6 +664,7 @@ void WPADControlBLC(Cpu& c) {  // (chan, cmd, cb): the board's sensors on (0xAA)
         c.r[3] = kErrNoController;
         return;
     }
+    if (board_log()) rt::log("board: WPADControlBLC %02X", c.r[4]);
     later(c.r[5], ch, kErrNone);
     c.r[3] = kErrNone;
 }
