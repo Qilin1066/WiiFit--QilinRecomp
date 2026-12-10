@@ -49,7 +49,7 @@ private:
     struct Press {
         double at, length;
         uint32_t button;    // a pad button
-        uint32_t controls;  // or a Wii Remote control (bit(Control))
+        uint64_t controls;  // or a Wii Remote control (bit(Control))
     };
     struct Point {
         double at;
@@ -60,7 +60,7 @@ private:
         float point_x = 0, point_y = 0;
         float wheel_twist = 0;
         bool sideways = false;
-        uint32_t held_before = 0;     // the controls held at the last update
+        uint64_t held_before = 0;     // the controls held at the last update
         uint32_t recentre_seq = 0;
         motion::GestureCommand wind[2];
         uint32_t strike_seq[2] = {0, 0};
@@ -82,7 +82,7 @@ private:
     int scene_ = -1;       // the game's scene at the last update (logged as it changes)
     std::array<Player, 4> players_;
 
-    uint32_t controls_held(const std::vector<Input>* b, uint32_t pad_buttons, const qilin::host::Display* display, bool keys) const;
+    uint64_t controls_held(const std::vector<Input>* b, uint32_t pad_buttons, const qilin::host::Display* display, bool keys) const;
 };
 
 }  // namespace fit

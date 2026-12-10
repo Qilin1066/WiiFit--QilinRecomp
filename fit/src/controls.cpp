@@ -24,7 +24,8 @@ enum : uint16_t {
     kLeft = 0x0001, kRight = 0x0002, kDown = 0x0004, kUp = 0x0008, kPlus = 0x0010,
     kTwo = 0x0100, kOne = 0x0200, kB = 0x0400, kA = 0x0800, kMinus = 0x1000, kHome = 0x8000,
 };
-constexpr uint32_t bit(Control c) { return 1u << c; }
+constexpr uint64_t bit(Control c) { return uint64_t{1} << c; }  // (more than 32 controls)
+static_assert(kControlCount <= 64, "the controls held are a 64-bit mask");
 constexpr double kDeg = motion::kPi / 180;
 constexpr float kPointerPerRadian = 4.0f;  // a motion controller's turn to the pointer: the screen is half a radian across
 constexpr double kTiltFull = 85 * kDeg;   // a tilt control held: nose up nearly upright (Boxing's guard), or a deep lean
@@ -123,8 +124,8 @@ void Controls::look_up(const Settings& s, const host::Display* display) {
     }
 }
 
-uint32_t Controls::controls_held(const std::vector<Input>* b, uint32_t pad_buttons, const host::Display* display, bool keys) const {
-    uint32_t held = 0;
+uint64_t Controls::controls_held(const std::vector<Input>* b, uint32_t pad_buttons, const host::Display* display, bool keys) const {
+    uint64_t held = 0;
     int key_count = 0;  // (the keyboard looked at once, not once a key: each asks SDL for the window's focus)
     const bool* down = keys && display ? display->keys_down(key_count) : nullptr;
     for (unsigned c = 0; c < kControlCount; ++c)
@@ -132,7 +133,7 @@ uint32_t Controls::controls_held(const std::vector<Input>* b, uint32_t pad_butto
             const bool on = in.kind == Binding::kPad     ? (pad_buttons & in.pad) != 0
                             : in.kind == Binding::kMouse ? keys && (pad_buttons & (in.pad ? in.pad : host::kPadClick)) != 0
                                                          : down && in.key >= 0 && in.key < key_count && down[in.key];
-            if (on) held |= 1u << c;
+            if (on) held |= bit(static_cast<Control>(c));
         }
     return held;
 }
@@ -200,7 +201,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     BoardInput board_out;
     std::array<RemoteInput, kRemotes> out;
     std::array<std::vector<RealSample>, kRemotes> real_out;
-    uint32_t any_held = 0;
+    uint64_t any_held = 0;
     for (size_t i = 0; i < kRemotes; ++i) {
         Player& pl = players_[i];
         RemoteInput& r = out[i];
@@ -225,16 +226,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // (The left stick is the Nunchuk's; with none, held sideways, it turns and tilts the remote.)
         const bool stick_holds = !nunchuk && pl.sideways;
         if (nunchuk || stick_holds || (board && i == 0)) pad &= ~ps.stick_buttons;
-        uint32_t scripted = 0;
+        uint64_t scripted = 0;
         if (i < 2)
             for (const Press& p : presses_[i])
                 if (seconds >= p.at && seconds < p.at + p.length) pad |= p.button, scripted |= p.controls;
         if (keyboard) pad |= mouse;
-        uint32_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
+        uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
         any_held |= held;
         any_held |= wii.buttons;
         if (wait_release_) held = 0;
-        const uint32_t pressed = held & ~pl.held_before;  // (pressed since the last update)
+        const uint64_t pressed = held & ~pl.held_before;  // (pressed since the last update)
 
         // The buttons: the cross pad as the player sees it.
         const auto on = [&](Control c) { return (held & bit(c)) != 0; };
