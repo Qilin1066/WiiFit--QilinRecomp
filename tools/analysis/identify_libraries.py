@@ -67,7 +67,7 @@ SIZE_DECOMPS = [os.path.join(ROOT, "third_party", "rhf", "SOME01"),
                 os.path.join(ROOT, "third_party", "rhae", "RHAE01_01")]
 
 # What each library is and what happens to it. lift: recompiled with the game; replace: native at its
-# API (rp/src); drop: never runs. docs/code-analysis.md gives the reasons at length.
+# API (fit/src); drop: never runs. docs/code-analysis.md gives the reasons at length.
 LIBS = {
     ".init: OS start-up": ("replace", "the runtime starts the game"),
     ".init: EABI runtime (memcpy, __fill_mem, memset)": ("lift", ""),
@@ -110,10 +110,13 @@ LIBS = {
     "RVL/PAD": ("replace", "GameCube controller"),
     "RVL/SC": ("replace", "console settings"),
     "RVL/SI": ("replace", ""),
+    "RVL/THP": ("lift", "THP movie decoder (JPEG frames, pure code)"),
     "RVL/TPL": ("lift", "texture files"),
     "RVL/USB": ("replace", "under the Bluetooth stack: unused once WPAD is"),
     "RVL/VF": ("lift", "a FAT file system in NAND files: code over NAND, which is replaced"),
     "RVL/VI": ("replace", ""),
+    "RVL/WBC": ("lift", "Balance Board calibration and weight: arithmetic over WPAD's board data"),
+    "RVL/KPR": ("lift", "pure code over KPAD's data"),
     "RVL/WENC": ("lift", "Wii Remote speaker ADPCM encoder, pure code"),
     "RVL/WPAD": ("replace", "Wii Remote (with MotionPlus and the Nunchuk)"),
     "RVL/WUD": ("replace", "Wii Remote device management under WPAD: unused once WPAD is"),
@@ -160,22 +163,50 @@ EXCEPTIONS = [
     # Code with no hardware access whose exact behaviour matters more than a native version: the
     # heap allocator decides the game's memory layout.
     ("DLInsert", "OSAllocFromMEM1ArenaLo", "lift",
-     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access"),
+     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access", ("sports", "play", "resort", "fit", "fitplus")),
+    # Wii Party's December 2009 OS has a MEM2 twin after it.
+    ("DLInsert", "OSAllocFromMEM2ArenaLo", "lift",
+     "revolution/os: OSAlloc (heaps) and OSArena (arena bounds), no hardware access", ("party",)),
+    # Wii Party links the OS's debug UART after KPAD, where its plan would lift it: OSReport's
+    # output, native (os.cpp).
+    ("QueueLength", "InitializeUART", "replace", "revolution/os: the debug UART (QueueLength, InitializeUART), under OSReport",
+     ("party",)),
+    # Wii Party's OSReport is called by the game itself: lifted, its output reaches WriteUARTN (native).
+    ("OSReport", "OSReport", "lift", "revolution/os: OSReport (its output through vprintf to WriteUARTN)", ("party",)),
+    # What the evidence calls NWC24 here (80170E30-80174470, NWC24iRegister on) is the text
+    # encoding converter (revolution/enc: contexts, charsets by name, conversions through tables
+    # of converters), which mr011 and mr083 call. It reaches no IOS: only OSRegisterVersion,
+    # memset, strncmp and the register save helpers. Lifted, it converts as on a console.
+    # (In pieces no wider than the rows they override: the narrowest range decides. The last one
+    # sits where the plan's library boundary puts ARC's start.)
+    ("NWC24iRegister", "NWC24iRegister", "lift",
+     "RVL/ENC: NWC24iRegister (registers the library's version with OSRegisterVersion)", ("party",)),
+    ("ENC_80170E70", "ENC_80173880", "lift", "RVL/ENC (text encoding conversion: pure code)", ("party",)),
+    ("NWC24_801739A0", "NWC24_80174090", "lift", "RVL/ENC (text encoding conversion: pure code)", ("party",)),
+    # Wii Party's engine switches its processes' stacks with setjmp and longjmp: native, on fibers
+    # (fit/src/coroutines.cpp).
+    ("__setjmp", "longjmp", "replace", "Runtime: __setjmp and longjmp (processes' switches, on fibers: coroutines.cpp)",
+     ("party",)),
+    # Wii Fit and Wii Fit Plus: the e-ticket calls after WPAD (ESP: the OS, DVD and NAND's, replaced
+    # with them; CNT's content reads have replacements of their own). Their content library (CNT,
+    # which EGG's CntFile reads files through) is lifted by plan ranges (games.py).
+    ("ESP_8015AAFC", "ESP_8015B360", "replace", "RVL/ESP (e-ticket services (IOS))", ("fit",)),
+    ("ESP_801674E0", "ESP_80167D90", "replace", "RVL/ESP (e-ticket services (IOS))", ("fitplus",)),
     ("__init_user", "exit", "lift", "revolution/os: __init_user, __init_cpp and exit (the EABI's constructors and destructors)"),
     # MSL's console output goes to the debugger too, after the UART: that one MetroTRK function is
     # reached in normal running, so it's replaced (by nothing); stdin's read procedure likewise.
     ("__TRK_write_console", "__TRK_write_console", "replace", "MetroTRK: __TRK_write_console, called by MSL's __write_console"),
     ("__read_console", "__read_console", "replace", "MetroTRK: __read_console (stdin's read procedure)"),
     # GX is lifted whole but for its position-matrix loader: native, writing the same bytes, so the
-    # recorder knows who loaded each matrix (pictures between frames, rp/src/mtxtag.cpp).
+    # recorder knows who loaded each matrix (pictures between frames, fit/src/mtxtag.cpp).
     ("GXLoadPosMtxImm", "GXLoadPosMtxImm", "replace",
      "revolution/gx: GXLoadPosMtxImm, natively with a tag for pictures between frames (mtxtag.cpp)"),
     ("NETGetUniversalCalendar", "NETGetUniversalCalendar", "replace",
      "RVL/NET: NETGetUniversalCalendar uses the local calendar while offline", ("sports", "play")),
-    # Wii Sports Resort links the Balance Board library's dummy (each function `li r3,0; blr`: no
+    # Wii Sports Resort and Wii Party link the Balance Board library's dummy (each function `li r3,0; blr`: no
     # board) just after WPAD's first functions, as Punch-Out!! linked the real one: pure code, lifted.
     ("WBCSetupCalibration", "WBCGetTGCWeight", "lift", "revolution/wbc: the Balance Board library's dummy (every call answers 0)",
-     ("resort",)),
+     ("resort", "party")),
 ]
 
 PRIVILEGED = {"rfi", "mfmsr", "mtmsr", "mtsr", "mtsrin", "mfsr", "mfsrin", "tlbie", "tlbsync", "dcbi"}
@@ -603,14 +634,35 @@ def analyse(qilin, dol_path, game, refs=()):
             if lib in LIBS and labels[i] != lib:
                 print(f"CHECK: {funcs[i][0]:08X} loads {lib}'s banner but the decomp puts it in {labels[i]}")
 
+    # A game whose evidence names libraries it doesn't link (Wii Party's own engine, by NDcube,
+    # looks like RP and EGG by size and RTTI): those labels are the game's.
+    for i, lib in enumerate(labels):
+        if lib in g.get("not_linked", ()):
+            labels[i] = GAME
+    # Ranges the evidence labels wrongly in a game (a lone small function whose size and code happen
+    # to match a library's, among the game's own): the game's.
+    for i, (s, e) in enumerate(funcs):
+        if any(lo <= s < hi for lo, hi in g.get("game_ranges", ())):
+            labels[i] = GAME
+    # Names the code evidence gets wrong in a game (two functions with the same code).
+    for i, (s, e) in enumerate(funcs):
+        if s in g.get("names", {}):
+            names[i] = g["names"][s]
+
     # .init: the debugger stub's code, its name string and its interrupt vectors (each ends in
     # rfi), then the start-up code; and anywhere in it (at its very start in these games) the
     # EABI runtime's memcpy (a byte copy, forwards or backwards), __fill_mem and memset (0xB4 and
     # 0x30 bytes, in a row), which lifted code calls.
     vectors_end = max((e for s, e in funcs[:first_text]
                        if any(insns.get(a, (0, ""))[1] == "rfi" for a in range(s, e, 4))), default=0)
+    # (Wii Party's .init has the start-up code first, then the stub and the vectors: its
+    # description gives the start-up's range.)
+    startup = g.get("init_startup")
     for i in range(first_text):
-        labels[i] = ".init: debugger stub and interrupt vectors" if funcs[i][0] < vectors_end else ".init: OS start-up"
+        if startup:
+            labels[i] = ".init: OS start-up" if startup[0] <= funcs[i][0] < startup[1] else ".init: debugger stub and interrupt vectors"
+        else:
+            labels[i] = ".init: debugger stub and interrupt vectors" if funcs[i][0] < vectors_end else ".init: OS start-up"
     runtime = ".init: EABI runtime (memcpy, __fill_mem, memset)"
     for i in range(1, first_text - 1):
         if funcs[i][1] - funcs[i][0] == 0xB4 and funcs[i + 1][1] - funcs[i + 1][0] == 0x30:
@@ -665,6 +717,19 @@ def analyse(qilin, dol_path, game, refs=()):
             exceptions.append((funcs[a[0]][0], funcs[b[0]][1], plan, note))
         else:
             exceptions.append((None, None, plan, f"{note} (not found: {first} {len(a)}, {last} {len(b)})"))
+
+    # A game's own narrow ranges, by address: small helpers inside a replaced library that only
+    # read memory (lifted), or that lifted code calls where the library's own plan is the wrong one.
+    for lo, hi, plan, note in g.get("plan_ranges", ()):
+        exceptions.append((lo, hi, plan, note))
+
+    # The plan's rows nest or don't touch: one crossing a library's edge goes in pieces, one each side.
+    edges_ = sorted({s_["start"] for s_ in segs} | {s_["end"] for s_ in segs})
+    split = []
+    for lo, hi, plan, note in exceptions:
+        cuts = [lo] + [e for e in edges_ if lo is not None and lo < e < hi] + [hi]
+        split += [(a, b, plan, note) for a, b in zip(cuts, cuts[1:])] if lo is not None else [(lo, hi, plan, note)]
+    exceptions = split
 
     return dict(dol=dol, insns=insns, fdefs=fdefs, funcs=funcs, labels=labels, segs=segs, names=names, seeds=seeds,
                 unknown=unknown, boundaries=boundaries, refs=refs_, banner=banner, first_text=first_text, edges=edges,

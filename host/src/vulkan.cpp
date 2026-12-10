@@ -126,7 +126,7 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
 
     Gpu g;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Wii Play (WiiSports-WiiPlay--QilinRecomp)";
+    app.pApplicationName = "Wii Fit (WiiFit--QilinRecomp)";
     app.apiVersion = VK_API_VERSION_1_3;
     std::vector<const char*> ext(instance_extensions.begin(), instance_extensions.end());
 #if defined(QILIN_IOS)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A release tag's version must be the one CMakeLists.txt gives the project, or
 # the download's kit/VERSION (from the tag) and what the launcher's updater
-# compares (from CMake) would disagree. The three games share one version and
+# compares (from CMake) would disagree. The two games share one version and
 # one release, v<X.Y.Z>:
 #   tools/player-kit/check-tag.sh <version>
 set -eu

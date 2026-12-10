@@ -6,7 +6,7 @@ A static recompilation of three Wii games, in one project:
 - **Wii Play** (Nintendo, 2007), disc `RHAE01`
 - **Wii Sports Resort** (Nintendo, 2009), disc `RZTE01`, which needs **Wii MotionPlus**
 
-Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64, and for the iPad through the Mac download. The three games are built on the same in-house engine (RP, on EGG and the Revolution SDK), so they share one runtime (`rp/`) and come out as three executables: `wiisports`, `wiiplay` and `wiisportsresort`. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 and 5 at the games' native resolution (Mesa 24.3+). Macs run it through MoltenVK.
+Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64, and for the iPad through the Mac download. The three games are built on the same in-house engine (RP, on EGG and the Revolution SDK), so they share one runtime (`fit/`) and come out as three executables: `wiisports`, `wiiplay` and `wiisportsresort`. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 and 5 at the games' native resolution (Mesa 24.3+). Macs run it through MoltenVK.
 
 > **No game data is included, and none ever will be.** You need your own copy of each game you want to play: the USA release, **revision 1**, as a disc image (`.wbfs`, `.iso`, `.rvz`) or extracted from your disc. The tools read `main.dol` and the disc's files from a path you give them; the launcher has your own Dolphin unpack a disc image, and nothing here decrypts a disc itself.
 
@@ -159,7 +159,7 @@ build/qilin --version
 | `recomp/tests/` | Unit tests on synthetic inputs; `difftest/`: the lifter's differential test |
 | `runtime/` | The guest CPU state, the 4 GB guest address space, system and error reporting for lifted code |
 | `host/` | The platform layer: window, Vulkan, audio, paths, shaders |
-| `rp/` | The runtime the three games share: boot, OS, DVD, VI, NAND, WPAD, GX front end and renderer, sound, settings and the menu |
+| `fit/` | The runtime the three games share: boot, OS, DVD, VI, NAND, WPAD, GX front end and renderer, sound, settings and the menu |
 | `data/<disc ID>/` | `plan.tsv`: the lift / replace / drop plan for each library range, per game |
 | `tools/check/` | Decoder, picture and timing checks; the ARM64 cross-build |
 | `tools/analysis/` | Library identification, hardware access, replacement checks, profiling and FIFO-log tools |
@@ -173,7 +173,7 @@ Releases are tagged `vX.Y.Z` on GitHub, one release for the three games, and eve
 
 ## Licence
 
-All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. `third_party/ogws/`, `third_party/rhae/` and `third_party/rhf/` (symbols and splits from the Wii Sports, Wii Play and Rhythm Heaven Fever decompilations) keep their own licence, CC0 1.0 (the `LICENSE` in each). The glyphs of the system font the runtime makes for the games (`rp/src/rom_font.cpp`, standing in for the console's boot ROM font) are Daniel Hepper's font8x8, public domain. The dependencies CMake fetches keep theirs: SDL3 (zlib), the Vulkan headers (Apache-2.0 or MIT), volk (MIT), Dear ImGui (MIT), SMAA (MIT) and AMD FidelityFX FSR 1 (MIT); each download carries them under `LICENSES/`, with its compiler's (llvm-mingw, zig) and, on macOS, MoltenVK's.
+All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. `third_party/ogws/`, `third_party/rhae/` and `third_party/rhf/` (symbols and splits from the Wii Sports, Wii Play and Rhythm Heaven Fever decompilations) keep their own licence, CC0 1.0 (the `LICENSE` in each). The glyphs of the system font the runtime makes for the games (`fit/src/rom_font.cpp`, standing in for the console's boot ROM font) are Daniel Hepper's font8x8, public domain. The dependencies CMake fetches keep theirs: SDL3 (zlib), the Vulkan headers (Apache-2.0 or MIT), volk (MIT), Dear ImGui (MIT), SMAA (MIT) and AMD FidelityFX FSR 1 (MIT); each download carries them under `LICENSES/`, with its compiler's (llvm-mingw, zig) and, on macOS, MoltenVK's.
 
 Wii Sports, Wii Play and Wii Sports Resort, their code and data, belong to Nintendo and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
 
@@ -184,7 +184,7 @@ This is an unofficial fan project, not affiliated with or endorsed by Nintendo. 
 - **Efficiency and reliability come first.** Every choice is judged by whether it makes the games cheaper to run on low-end hardware, with a Raspberry Pi 4-class board as the reference, and whether it fails loudly instead of misbehaving quietly.
 - **Static recompilation, PowerPC to C++, compiled ahead of time.** No interpreter and no JIT. Hand-written C++ can override any lifted function.
 - **Vulkan 1.3 only**, with a small baseline feature set, so one render path runs everywhere. GX is translated at API level.
-- **One runtime for three games:** what the games share (the RP engine, EGG, the SDK) is written once in `rp/`; what differs is data (`data/<disc ID>/`) and small per-game parts.
+- **One runtime for three games:** what the games share (the RP engine, EGG, the SDK) is written once in `fit/`; what differs is data (`data/<disc ID>/`) and small per-game parts.
 - **Ground truth is Dolphin** running the original game.
 
 See [`docs/`](docs/) for the roadmap and the analysis notes.

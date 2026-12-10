@@ -3,7 +3,7 @@
 // writes). The app is two static libraries and this folder's
 // Info.plist and icon: QILIN_LIFTED_LIB, the player's lifted code (compiled
 // with the kit's build-flags.txt), and QILIN_KIT_LIB, everything else
-// (libwii_ios_kit.a, the three games' runtime; the launcher merges the
+// (libwii_ios_kit.a, the two games' runtime; the launcher merges the
 // game's own lib<game>_ios.a into the lifted code's archive). xcodebuild's
 // command line sets both, and the team,
 // the bundle identifier and the product name (README-ios.txt).

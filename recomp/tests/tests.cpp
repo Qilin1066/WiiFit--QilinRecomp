@@ -641,15 +641,14 @@ void test_dol() {
     CHECK(dol->file_size == 0x400);
     CHECK(dol->sha256 == sha256_hex(s.bytes));
     CHECK(known_build(dol->sha256) == nullptr);
-    // The three games, each by its title (the launcher's game.txt matches these), and not Punch-Out!!.
-    for (const auto& [sha, id, title] : {std::tuple{"dd68fe55d6c3d558ecb5a648457ca050dda9c1f6e403c02626017c729a575354", "RSPE01", "Wii Sports (USA)"},
-                                         std::tuple{"ef8a9e3069168ac2f6f664ab5258a320dd4b748ff46d0f6142435801c1d49447", "RHAE01", "Wii Play (USA)"},
-                                         std::tuple{"95d273a31ebe1ef50fd1a1b847f75082525db970195126305dc967c119d8890e", "RZTE01",
-                                                    "Wii Sports Resort (USA)"}}) {
+    // The two games, each by its title and revision (the launcher's game.txt matches these), and not Punch-Out!!.
+    for (const auto& [sha, id, revision, title] :
+         {std::tuple{"ba637709e823aef4aac5ee946d12c4a7784cf795cd06944e948609c825375acc", "RFNE01", 1u, "Wii Fit (USA)"},
+          std::tuple{"5a03d9e473053fbe76a245ef163a6ae1ff1e5bfbf29c6a89358bbdff66a71365", "RFPE01", 0u, "Wii Fit Plus (USA)"}}) {
         const KnownBuild* b = known_build(sha);
-        CHECK(b && b->disc_id == id && b->revision == 1 && b->title == title);
+        CHECK(b && b->disc_id == id && b->revision == revision && b->title == title);
     }
-    CHECK(known_builds().size() == 3);
+    CHECK(known_builds().size() == 2);
     CHECK(known_build("6ae3388ff644758f030bb28de28f898885dc7c2da76bff082faae9eb60e66137") == nullptr);
     bool threw = false;
     try {

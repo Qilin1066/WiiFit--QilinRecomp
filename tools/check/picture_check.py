@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare our renderer with Dolphin's on the same frames, pixel for pixel.
 
-    tools/check/picture_check.py --game <build>/<wiisports|wiiplay|wiisportsresort> --disc <extracted disc>
+    tools/check/picture_check.py --game <build>/<wiifit|wiifitplus> --disc <extracted disc>
                                  --dolphin <dolphin-emu-nogui> --dolphin-user <dir>
                                  [--save <user folder>] [--out <dir>] [--slow] [--only name,...]
                                  [--colour console|true|both]
@@ -11,7 +11,7 @@ list per program name), the game runs
 headless from a fresh save (or, for scenes marked "needs_save", a copy of
 the saves in --save: a user folder with a profile in it, such as your own
 qilin/<program>; it's only read), driven there by the scene's scripted input, and
-captures one frame as a Dolphin FIFO log (RP_DFF). Both renderers then
+captures one frame as a Dolphin FIFO log (FIT_DFF). Both renderers then
 draw that log from the same start (an empty EFB, the log's registers and
 memory): ours with `<program> --render-dff`, Dolphin with its FIFO player, each
 at the console's resolution with the console's copy filter, and the two
@@ -82,7 +82,7 @@ def capture(scene, args, out):
             shutil.copyfile(ini, save / ini_name)
     env = dict(os.environ)
     env.update(scene.get("env", {}))
-    env.update({"RP_SAVE_DIR": str(save), "RP_DFF": f"{dff}@{scene['seconds']}"})
+    env.update({"FIT_SAVE_DIR": str(save), "FIT_DFF": f"{dff}@{scene['seconds']}"})
     log = open(out / f"{scene['name']}.game.log", "w")
     proc = subprocess.Popen([args.game, "--headless", args.disc], env=env, stdout=log, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + args.timeout
@@ -106,10 +106,10 @@ def render_ours(dff, args, out, name, true_colour):
     ppm = out / f"{name}.ours.ppm"
     ppm.unlink(missing_ok=True)
     env = dict(os.environ)
-    env.pop("RP_TRUE_COLOR", None)
-    env.pop("RP_SCALE", None)
+    env.pop("FIT_TRUE_COLOR", None)
+    env.pop("FIT_SCALE", None)
     if true_colour:
-        env["RP_TRUE_COLOR"] = "1"
+        env["FIT_TRUE_COLOR"] = "1"
     log = open(out / f"{name}.ours.log", "w")
     try:
         code = subprocess.run([args.game, "--render-dff", str(dff), str(ppm), "1"], env=env, stdout=log,
@@ -194,7 +194,7 @@ def compare(ours_path, theirs_path, out, name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--game", required=True, help="the game's program (wiisports, wiiplay or wiisportsresort)")
+    ap.add_argument("--game", required=True, help="the game's program (wiifit or wiifitplus)")
     ap.add_argument("--disc", required=True, help="the extracted disc's folder (sys/, files/)")
     ap.add_argument("--dolphin", required=True, help="dolphin-emu-nogui")
     ap.add_argument("--dolphin-user", required=True, help="a user folder for Dolphin, used for nothing else (its settings are changed)")

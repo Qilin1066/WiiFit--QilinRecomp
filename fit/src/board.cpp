@@ -1,0 +1,103 @@
+#include "board.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace fit::board {
+
+uint32_t crc32(std::span<const uint8_t> bytes) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (const uint8_t b : bytes) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
+uint32_t calibration_checksum(const Memory& m) {
+    // Wii Fit 802742C8: the 24 bytes of readings, then A40020, A40021, A40060, A40061.
+    std::vector<uint8_t> d(m.begin() + 0x24, m.begin() + 0x3C);
+    d.insert(d.end(), {m[0x20], m[0x21], m[0x60], m[0x61]});
+    return crc32(d);
+}
+
+bool checksum_ok(const Memory& m) {
+    const uint32_t stored = uint32_t{m[0x3C]} << 24 | uint32_t{m[0x3D]} << 16 | uint32_t{m[0x3E]} << 8 | m[0x3F];
+    return stored == calibration_checksum(m);
+}
+
+Memory simulated_memory() {
+    Memory m{};
+    m[0x20] = 0x01;
+    m[0x21] = 0x69;  // the battery's reference (Wii Fit's low-battery level)
+    // About 100 counts a kilogram from a zero near 0x1000, the sensors a little apart, as a real
+    // board's are.
+    static constexpr uint16_t kZero[4] = {0x0F80, 0x1040, 0x0FD0, 0x1010};
+    static constexpr uint16_t kPer17[4] = {1702, 1688, 1716, 1694};
+    for (size_t s = 0; s < 4; ++s)
+        for (size_t p = 0; p < 3; ++p) {
+            const uint16_t v = static_cast<uint16_t>(kZero[s] + kPer17[s] * p + (p == 2 ? 6 : 0));
+            m[0x24 + 8 * p + 2 * s] = static_cast<uint8_t>(v >> 8);
+            m[0x24 + 8 * p + 2 * s + 1] = static_cast<uint8_t>(v);
+        }
+    m[0x60] = kReferenceTemperature;
+    m[0x61] = 0x00;
+    const uint32_t sum = calibration_checksum(m);
+    for (size_t i = 0; i < 4; ++i) m[0x3C + i] = static_cast<uint8_t>(sum >> (24 - 8 * i));
+    std::copy(std::begin(kExtensionId), std::end(kExtensionId), m.begin() + 0xFA);
+    return m;
+}
+
+Calibration calibration(const Memory& m) {
+    Calibration c;
+    for (size_t p = 0; p < 3; ++p)
+        for (size_t s = 0; s < 4; ++s)
+            c.at[p][s] = static_cast<uint16_t>(m[0x24 + 8 * p + 2 * s] << 8 | m[0x24 + 8 * p + 2 * s + 1]);
+    return c;
+}
+
+uint16_t reading(const Calibration& c, size_t sensor, double kg) {
+    const double z = c.at[0][sensor], a = c.at[1][sensor], b = c.at[2][sensor];
+    const double v = kg <= 17 ? z + (a - z) * kg / 17 : a + (b - a) * (kg - 17) / 17;
+    return static_cast<uint16_t>(std::clamp(std::lround(v), 0L, 0xFFFFL));
+}
+
+double load(const Calibration& c, size_t sensor, uint16_t r) {
+    // Wii Fit 80273D98: the segment is the count of the 17 and 34 kg readings below it, the third
+    // folded onto the second (so past 34 kg is the 17-34 kg line, extended).
+    const double z = c.at[0][sensor], a = c.at[1][sensor], b = c.at[2][sensor];
+    int seg = (r > c.at[1][sensor]) + (r > c.at[2][sensor]);
+    if (seg == 2) seg = 1;
+    return seg == 0 ? (a == z ? 0 : 17 * (r - z) / (a - z)) : (b == a ? 17 : 17 + 17 * (r - a) / (b - a));
+}
+
+std::array<double, 4> loads(double weight, double x, double y) {
+    x = std::clamp(x, -1.0, 1.0), y = std::clamp(y, -1.0, 1.0);
+    const double q = std::max(weight, 0.0) / 4;
+    std::array<double, 4> out{};
+    out[kTopRight] = q * (1 + x) * (1 + y);
+    out[kBottomRight] = q * (1 + x) * (1 - y);
+    out[kTopLeft] = q * (1 - x) * (1 + y);
+    out[kBottomLeft] = q * (1 - x) * (1 - y);
+    return out;
+}
+
+bool parse_extension(std::span<const uint8_t> data, Reading& out) {
+    if (data.size() < 11) return false;
+    for (size_t s = 0; s < 4; ++s) out.press[s] = static_cast<uint16_t>(data[2 * s] << 8 | data[2 * s + 1]);
+    out.temperature = static_cast<int8_t>(data[8]);
+    out.battery = data[10];
+    return true;
+}
+
+void pack_status(const Reading& r, uint8_t* status) {
+    for (size_t s = 0; s < 4; ++s) {
+        status[0x2A + 2 * s] = static_cast<uint8_t>(r.press[s] >> 8);
+        status[0x2A + 2 * s + 1] = static_cast<uint8_t>(r.press[s]);
+    }
+    status[0x32] = static_cast<uint8_t>(r.temperature);
+    status[0x33] = r.battery;
+}
+
+}  // namespace fit::board

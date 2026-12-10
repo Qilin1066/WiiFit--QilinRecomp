@@ -4,7 +4,7 @@
 # (The launcher's macOS part, apple_tools.cpp, is added by
 # tools/player-kit/launcher/launcher.cmake.)
 
-# The macOS player kit for the three games (called by qilin_player_kit in
+# The macOS player kit for the two games (called by qilin_player_kit in
 # kit.cmake with the kit's name, the lifted code's flags, the games, each
 # game's own library and the libraries they share): the shared part in one
 # universal archive (arm64 and x86_64), lib<name>_kit.a, each game's own as
@@ -49,7 +49,7 @@ function(qilin_player_kit_macos name lifted_text games game_libraries)
     # the macOS it runs (clang's default, the SDK's). The main thread's stack
     # is the system's (8 MB), as the game's own executable.
     file(WRITE "${kit_dir}/build-flags.txt"
-        "# Written by CMake for the player kit (QILIN_PLAYER_KIT), macOS: universal, the three games.\n"
+        "# Written by CMake for the player kit (QILIN_PLAYER_KIT), macOS: universal, the two games.\n"
         "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
         "native.arm64 = -arch arm64 -mcpu=native\n"
         "native.x86_64 = -arch x86_64 -march=native\n"

@@ -8,7 +8,7 @@
 # merged into the kit's archive, so the app needs no framework of its own.
 set(QILIN_MOLTENVK_STATIC "" CACHE FILEPATH "MoltenVK's libMoltenVK.a for this SDK (its release's static MoltenVK.xcframework)")
 
-# The iOS kit for the three games (called by qilin_player_kit in kit.cmake
+# The iOS kit for the two games (called by qilin_player_kit in kit.cmake
 # with the kit's name, the lifted code's flags, the games, each game's own
 # library and the libraries they share): the shared part in one static
 # archive, lib/lib<name>_ios_kit.a (the runtime, the host layer, SDL3, Dear
@@ -62,7 +62,7 @@ function(qilin_player_kit_ios name lifted_text games game_libraries)
     # the shared one (kit_lib; QILIN_LIFTED_LIB, QILIN_KIT_LIB). No native
     # line: the code is built for every arm64 iPad and iPhone the iOS version runs on.
     file(WRITE "${kit_dir}/build-flags.txt"
-        "# Written by CMake for the iOS kit (QILIN_PLAYER_KIT, CMAKE_SYSTEM_NAME=iOS): ${sdk}, arm64, the three games.\n"
+        "# Written by CMake for the iOS kit (QILIN_PLAYER_KIT, CMAKE_SYSTEM_NAME=iOS): ${sdk}, arm64, the two games.\n"
         "sdk = ${sdk}\n"
         "cxxflags = -target ${target} -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
         "kit_lib = lib/lib${name}_ios_kit.a\n"

@@ -1,30 +1,28 @@
 # The download's details for the packaging scripts (sourced): one download
-# per system carries the three games. Everything game-specific in it comes
+# per system carries the two games. Everything game-specific in it comes
 # from here: the README templates' @NAME@ places (fill) and kit/game.txt with
 # kit/games/<game>.txt (write_game_txt), which is all the launcher knows
 # about the games (tools/player-kit/launcher/ADOPTING.md, several games in
-# one download). The launcher lists the three games; each is built only
+# one download). The launcher lists the two games; each is built only
 # once the player chooses its extracted disc, with its own `qilin identify
 # --build` title and its own plan (data/<disc ID>/plan.tsv, installed as
 # kit/plans/<disc ID>.tsv). Each release, v<X.Y.Z>, has one download per
 # system.
-REPO="Qilin1066/WiiSports-WiiPlay--QilinRecomp"
-DOWNLOAD="wiisports-wiiplay"            # game.txt's game: the download's name
-TITLE="Wii Sports and Wii Play"         # Play <TITLE>, the window, the macOS app
-PACKAGE="WiiSports-WiiPlay--QilinRecomp"
-GAMES="wiisports wiiplay wiisportsresort"
+REPO="Qilin1066/WiiFit--QilinRecomp"
+DOWNLOAD="wiifit"                       # game.txt's game: the download's name
+TITLE="Wii Fit"                         # Play <TITLE>, the window, the macOS app
+PACKAGE="WiiFit--QilinRecomp"
+GAMES="wiifit wiifitplus"
 BOOT="main.dol"
 
-# One game's details: game_details <wiisports|wiiplay|wiisportsresort> sets
-# GAME_TITLE, BUILD_TITLE, PRODUCT, DISC_VERSION and LIFT_FILES.
+# One game's details: game_details <wiifit|wiifitplus> sets GAME_TITLE,
+# BUILD_TITLE, PRODUCT, DISC_VERSION and LIFT_FILES.
 game_details() {
     case "$1" in
-    wiisports) GAME_TITLE="Wii Sports"; BUILD_TITLE="Wii Sports (USA)"; PRODUCT="RSPE01"; LIFT_FILES=32 ;;
-    wiiplay) GAME_TITLE="Wii Play"; BUILD_TITLE="Wii Play (USA)"; PRODUCT="RHAE01"; LIFT_FILES=32 ;;
-    wiisportsresort) GAME_TITLE="Wii Sports Resort"; BUILD_TITLE="Wii Sports Resort (USA)"; PRODUCT="RZTE01"; LIFT_FILES=64 ;;
-    *) echo "unknown game '$1' (wiisports, wiiplay or wiisportsresort)" >&2; return 2 ;;
+    wiifit) GAME_TITLE="Wii Fit"; BUILD_TITLE="Wii Fit (USA)"; PRODUCT="RFNE01"; DISC_VERSION="1"; LIFT_FILES=48 ;;
+    wiifitplus) GAME_TITLE="Wii Fit Plus"; BUILD_TITLE="Wii Fit Plus (USA)"; PRODUCT="RFPE01"; DISC_VERSION="0"; LIFT_FILES=64 ;;
+    *) echo "unknown game '$1' (wiifit or wiifitplus)" >&2; return 2 ;;
     esac
-    DISC_VERSION="1"
 }
 
 # Fills a template's @NAME@ places with the download's details (@EXE_SUFFIX@
@@ -46,11 +44,11 @@ fill() {
 # sys/main.dol with the game's plan, into LIFT_FILES files, as CMakeLists.txt's
 # target for the game), what a compile needs, how the game starts (<game>
 # <folder>), and its iPad app's names (ios_settings: the iOS kit's Xcode
-# project is one for the three).
+# project is one for the two).
 #
 # compile_memory_mb: what one compiler needs at its peak for a lifted file of
 # about 5 MB of C++, which `qilin lift --files` keeps each file near, with the
-# kit's cxxflags and -march=native: the same for all three games.
+# kit's cxxflags and -march=native: the same for both games.
 write_game_txt() {
     kit_folder=$1
     suffix=$2

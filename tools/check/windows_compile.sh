@@ -15,10 +15,10 @@ cd "$(dirname "$0")/../.."
 out=${1:-build-windows-check}
 mkdir -p "$out"
 cxx="x86_64-w64-mingw32-g++-posix -std=c++23 -O2 -Wall -Wextra -Wpedantic -Wshadow -Werror -static"
-inc="-Iruntime/include -Ihost/include -Irp/src"
-games="rp/games/RSPE01.cpp rp/games/RHAE01.cpp rp/games/RZTE01.cpp rp/games/select.cpp -DRP_GAME=wii_play"
-$cxx $inc -o "$out/threads_test.exe" rp/tests/threads_test.cpp rp/src/threads.cpp rp/src/os.cpp rp/src/restart.cpp rp/src/priority.cpp $games runtime/src/*.cpp
-$cxx $inc -o "$out/settings_test.exe" rp/tests/settings_test.cpp rp/src/settings.cpp $games runtime/src/*.cpp
+inc="-Iruntime/include -Ihost/include -Ifit/src"
+games="fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/select.cpp -DFIT_GAME=wii_fit"
+$cxx $inc -o "$out/threads_test.exe" fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp fit/src/priority.cpp $games runtime/src/*.cpp
+$cxx $inc -o "$out/settings_test.exe" fit/tests/settings_test.cpp fit/src/settings.cpp $games runtime/src/*.cpp
 echo "Windows build of the runtime, thread model and settings: ok ($out)"
 
 deps=${2:-build-game/_deps}
@@ -27,9 +27,9 @@ if [ -d "$deps/sdl3-src" ]; then
     # Dear ImGui (the settings menu): CMake's download, or the folder in IMGUI_DIR.
     imgui=${IMGUI_DIR:-$deps/imgui-src}
     inc="$inc -isystem $imgui -isystem $imgui/backends"
-    for f in host/src/*.cpp rp/src/*.cpp rp/games/R*.cpp; do
+    for f in host/src/*.cpp fit/src/*.cpp fit/games/R*.cpp; do
         x86_64-w64-mingw32-g++-posix $flags $inc -Irecomp/src -I"$deps/sdl3-src/include" \
-            -I"$deps/vulkanheaders-src/include" -I"$deps/volk-src" -I"$(dirname "$deps")/generated/wiiplay" "$f"
+            -I"$deps/vulkanheaders-src/include" -I"$deps/volk-src" -I"$(dirname "$deps")/generated/wiifit" "$f"
     done
     echo "Every game and host source compiles for Windows: ok"
 else

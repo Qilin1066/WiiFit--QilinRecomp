@@ -1,47 +1,47 @@
 #!/usr/bin/env python3
-"""Write rp/src/sdk_symbols.inc: where each SDK function and variable the
-runtime replaces or reads sits in each game's main.dol.
+"""Write fit/src/sdk_symbols.inc: where each SDK function and variable the
+runtime replaces or reads sits in Wii Fit's (RFNE01 rev 1) and Wii Fit Plus's
+(RFPE01) main.dol.
 
-Wii Sports (RSPE01 rev 1) has a symbol map: the ogws decompilation's
-config/RSPE01_01/symbols.txt and splits.txt (github.com/kiwi515/ogws, CC0),
-for exactly this main.dol (SHA-1 8bb42297...). Wii Play links byte-for-byte
-the same SDK builds, and Wii Sports Resort a 2009 SDK, so their addresses are
-found by matching each of Wii Sports' SDK functions against their code with
-the relocated fields masked out (branch targets, the low halves of addresses,
-small-data offsets): a pattern found exactly once is that function, and a
-function next to a matched one in the same object is checked where the
-distance from it says.
+The references are the family's two mapped Wii games: Wii Sports (RSPE01 rev 1,
+its SDK of 2006/07, from the ogws symbol map, CC0) and Wii Sports Resort
+(RZTE01 rev 1, the 2009 SDK, by matching and reading its code), whose addresses
+are in tools/analysis/sports_sdk_symbols.tsv and resort_sdk_symbols.tsv. Wii
+Fit links the SDK of August to December 2007, between the two; Wii Fit Plus
+links Resort's own 2009 builds (all but WPAD, KPAD, HBM and RFL, which are a
+few weeks apart).
 
-Wii Sports Resort's 2009 SDK changed most functions a little, so for it a
-second pass aligns the functions between two found ones: Wii Sports' in order
-against Resort's in order (its function list from `qilin cfg --json`), each
-pair scored by how alike their masked code is (equal, or at least 60% the
-same instructions in order, at sizes within a third of each other), the
-alignment keeping order and the best total. What is found that way becomes a
-fixed point for the next round. The functions it can't find (new in the 2009
-SDK, or rewritten) are in RESORT_READ, found by reading Resort's code; each
-must start a function, and must agree with what exact matching finds (it
-overrides the alignment's guesses). Wii Play's
-few functions that Wii Sports doesn't link are in PLAY_READ. What isn't found
-is 0 in the table.
+For each game, every function of each reference (its list from `qilin cfg
+--json`) is matched against the game's code with the relocated fields masked
+out (branch targets, the low halves of addresses, small-data offsets): a
+pattern found exactly once is that function, and a function next to a matched
+one is checked where the distance from it says. A second pass aligns the
+functions between two found ones, the reference's in order against the game's
+in order, each pair scored by how alike their masked code is (equal, or at
+least 60% the same instructions in order, at sizes within a third of each
+other). The nearer reference is asked first (Wii Sports for Wii Fit, Resort
+for Wii Fit Plus); an exact match beats an aligned one; two exact matches that
+disagree are reported and neither kept. What matching can't find is in the
+game's READ table, found by reading its code; each must start a function and
+must agree with what exact matching finds. What isn't found is 0 in the table.
 
 Variables come from the code that uses them (see VARIABLES below).
 
-  python tools/analysis/sdk_symbols.py --ogws third_party/ogws/RSPE01_01 \\
-      --sports <disc>/sys/main.dol --play <disc>/sys/main.dol --resort <disc>/sys/main.dol \\
-      --resort-cfg <qilin cfg --json of Resort's main.dol> [-o rp/src/sdk_symbols.inc]
+  python tools/analysis/sdk_symbols.py --sports <disc>/sys/main.dol --sports-cfg <cfg.json> \\
+      --resort <disc>/sys/main.dol --resort-cfg <cfg.json> \\
+      --fit <disc>/sys/main.dol --fit-cfg <cfg.json> --fitplus <disc>/sys/main.dol --fitplus-cfg <cfg.json>
+      [-o fit/src/sdk_symbols.inc]
 """
 import argparse
 import bisect
 import difflib
 import json
 import pathlib
-import re
 import struct
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
-# The functions the runtime replaces or calls (rp/src/*.cpp), by their SDK names.
+# The functions the runtime replaces or calls (fit/src/*.cpp), by their SDK names.
 FUNCTIONS = """
 DBInit OSInit OSRegisterVersion OSGetConsoleType InitializeUART WriteUARTN __TRK_write_console OSPanic
 OSSetErrorHandler PPCSync PPCHalt PPCMfhid2 PPCMthid2 PPCMfwpar PPCMtwpar OSDisableInterrupts OSEnableInterrupts
@@ -90,55 +90,63 @@ WPADSetAutoSleepTime WPADiGetMplsStatus WPADiControlMpls WPADiGetMplsCalibration
 SCGetMplsMoviePlay
 """.split()
 
-# Wii Sports Resort's functions that matching doesn't find, by reading its code:
-# what each does, whom it calls and who calls it. A name with an underscore after
-# the library's is no SDK name, but says what the function is.
-RESORT_READ = {
-    "WPAD_WUDSettingBranch": 0x800242D0,  # a one-instruction branch into WUD's settings
-    "WPADInit": 0x8001F280, "WPADStartFastSimpleSync": 0x8001F2F0, "WPADStopSimpleSync": 0x8001F300,
-    "WPADStartClearDevice": 0x8001F310, "WPADSetSimpleSyncCallback": 0x8001F320,
-    "WPADSetClearDeviceCallback": 0x8001F330, "WPADRegisterAllocator": 0x8001F340,
-    "WPADGetWorkMemorySize": 0x8001F350, "WPADGetStatus": 0x8001F360, "WPADGetRadioSensitivity": 0x8001F370,
-    "WPADGetSensorBarPosition": 0x8001F3C0, "WPADGetAccGravityUnit": 0x80020460, "WPADDisconnect": 0x80020570,
-    "WPADSetAutoSleepTime": 0x80020630, "WPADProbe": 0x80020670, "WPADSetSamplingCallback": 0x80020700,
-    "WPADSetConnectCallback": 0x80020790, "WPADSetExtensionCallback": 0x80020820, "WPADGetDataFormat": 0x80020880,
-    "WPADSetDataFormat": 0x800208D0, "WPADGetInfoAsync": 0x80020A00, "WPADControlMotor": 0x80020C20,
-    "WPADEnableMotor": 0x80020CF0, "WPADIsMotorEnabled": 0x80020D30, "WPADSaveConfig": 0x80020F60,
-    "WPADRead": 0x80021010, "WPADIsSpeakerEnabled": 0x80021430, "WPADControlSpeaker": 0x80021480,
-    "WPADGetSpeakerVolume": 0x80022A80, "WPADSetSpeakerVolume": 0x80022AC0, "WPADCanSendStreamData": 0x80022C50,
-    "WPADSendStreamData": 0x80022CE0, "WPADGetDpdSensitivity": 0x80022EF0, "WPADSetSensorBarPower": 0x80022F30,
-    "WPADIsDpdEnabled": 0x80022F90, "WPADControlDpd": 0x80023020, "WPADControlBLC": 0x800240A0,
-    "WPADiGetMplsStatus": 0x800242E0, "WPADiControlMpls": 0x800254C0, "WPADiGetMplsCalibration": 0x80025830,
-    "WPADSetCallbackByKPAD": 0x800261A0, "WPADWriteExtReg": 0x8002D5C0,
-    "InitializeUART": 0x8002E010, "OSTicksToCalendarTime": 0x8004F330, "OSReturnToMenu": 0x8004CBB0,
-    "OSReturnToDataManager": 0x8004CBF0, "OSExecl": 0x80048DF0, "DVDInit": 0x8009B160,
-    "DVDCancel": 0x8009F800, "DVDCheckDiskAsync": 0x8009FA10, "NANDInit": 0x80042900,
-    "NANDPrivateSafeOpenAsync": 0x80041800,
-    "NANDGetType": 0x80042F10, "NANDPrivateGetTypeAsync": 0x80042F60, "VIConfigure": 0x80057680,
-    "SCGetMplsMoviePlay": 0x80054320, "SCGetSimpleAddressRegionIdHi": 0x800544A0, "SCGetEULA": 0x800545D0,
-    "__TRK_write_console": 0x8001A888, "WriteUARTN": 0x8002E060,
-    "NANDCreate": 0x8003FE20, "NANDPrivateCreate": 0x8003FF30, "NANDPrivateCreateAsync": 0x80040020,
-    "NANDCreateDir": 0x80040660, "NANDPrivateCreateDir": 0x80040770, "NANDPrivateCreateDirAsync": 0x80040870,
-    # (a two-instruction entry into the function after it, which matching finds)
-    "NANDSafeCloseAsync": 0x80041E10,
-    "OSFillFPUContext": 0x80047020, "OSGetPhysicalMem1Size": 0x8004B910, "OSProtectRange": 0x8004B9E0,
-    "OSReturnToSetting": 0x8004CC30, "OSDisableScheduler": 0x8004DD00, "OSEnableScheduler": 0x8004DD40,
-    "NETCalcCRC32": 0x800516D0, "PPCMfmsr": 0x8006BFA0, "PPCMtmsr": 0x8006BFB0,
-    # VI: the retraces left before the picture dims (0 once it has)
-    "VI_RetracesUntilDimming": 0x800586B0,
-    # WiiConnect24: the check before any use, the last error's detail, and the
-    # download tasks (the ones with no name here set fields of a task)
-    "NWC24Check": 0x800D45A0, "NWC24GetErrorCode": 0x800D47F0, "NWC24_DlTaskInit": 0x800DB930,
-    "NWC24SetDlPriority": 0x800DBAD0, "NWC24_DlTaskSetA": 0x800DBB70, "NWC24_DlTaskSetB": 0x800DBCC0,
-    "NWC24SetDlUrl": 0x800DBD60, "NWC24_DlTaskSetC": 0x800DBE60, "NWC24_DlTaskSetD": 0x800DBF10,
-    "NWC24SetDlCount": 0x800DBFC0, "NWC24DumpDlTask": 0x800DC060, "NWC24GetDlTaskMine": 0x800DC0E0,
-    "NWC24UpdateDlTask": 0x800DC600, "NWC24DeleteDlTask": 0x800DC7F0, "NWC24AddDlTask": 0x800DC8F0,
-    "NWC24_DlTaskCall": 0x800DCD20, "NWC24GetDlVfPath": 0x800DCD50, "NWC24CreateDlVf": 0x800DCDD0,
-    "NWC24SetDlPublicKey": 0x800DCEF0, "NWC24SetDlSecretKey": 0x800DD060,
+# Each game's functions that matching doesn't find, or finds wrongly, by reading its code:
+# what each does, whom it calls and who calls it. A name with an underscore after the
+# library's is no SDK name, but says what the function is.
+READ = {
+    "fit": {
+        # OSReset.c: the two calls of __OSReturnToMenu (80139A48) with 0 and 1, each panicking
+        # "OSReturnToMenu(): Falied to boot system menu." after it.
+        "OSReturnToMenu": 0x80139B48, "OSReturnToDataManager": 0x80139B88,
+        # WPAD's forwarders to WUD (8014E6A4-8014E6C4, each a lone `b`), by their targets' names in
+        # the Rhythm Heaven Fever decomp's WUD (WUDStartSyncSimple ... WUDGetStatus).
+        "WPADStartSimpleSync": 0x8014E6A4, "WPADStartFastSimpleSync": 0x8014E6A8, "WPADStopSimpleSync": 0x8014E6AC,
+        "WPADStartClearDevice": 0x8014E6B0, "WPADSetSimpleSyncCallback": 0x8014E6B4,
+        "WPADSetClearDeviceCallback": 0x8014E6B8, "WPADRegisterAllocator": 0x8014E6BC,
+        "WPADGetWorkMemorySize": 0x8014E6C0, "WPADGetStatus": 0x8014E6C4,
+        # NAND's creators by their calls to nandCreate (8012CF44) and nandCreateDir (8012D6E4) with
+        # (..., async, private); NANDSafeCloseAsync is the two-instruction entry before nandSafeCloseAsync.
+        "NANDPrivateCreate": 0x8012D0E0, "NANDPrivateCreateAsync": 0x8012D154,
+        "NANDPrivateCreateDirAsync": 0x8012D810, "NANDSafeCloseAsync": 0x8012EAC8,
+        # The content library's reads through ESP (CNT_8010EBE4 calls them).
+        "ESP_ReadContentFile": 0x8015AC2C, "ESP_SeekContentFile": 0x8015ACCC,
+        # The Balance Board's registers in the extension's memory: one byte at A40020-A40023 or
+        # A400F1-A400F5, and the calibration at A40024-A4003F or A40050-A4006F, through WPAD's
+        # register read (8015A9E0, address 04A400xx); -2 for anything else.
+        "WPADGetBLReg": 0x801537DC, "WPADGetBLCalibration": 0x80153814,
+        # "DVDPrepareDiskAsync(): You can't call this API from DVD application."; the next swaps an r13
+        # flag under interrupts off.
+        "DVDPrepareDiskAsync": 0x8011513C, "DVDSetAutoFatalMessaging": 0x8011601C,
+        # WPAD's forwarders to WUD after the board's reads: whether a Balance Board is registered
+        # (to WUD 800D95B4, which looks for a linked device named "Nintendo RVL-WBC" at 805A7AA8),
+        # and the board's work area set (to WUD 800D5560, which keeps its argument; EGG 800B3910
+        # passes it memory it has just allocated).
+        "WPADIsRegisteredBLC": 0x80154234, "WPADRegisterBLCWorkarea": 0x80154238,
+        # OSExecl(path, arg0, ..., NULL): its va_arg walk, then the shut-down for the next program
+        # (RP 8028CAC8 calls it with a path, an argument and NULL).
+        "OSExecl": 0x801352E0,
+    },
+    "fitplus": {
+        # WPAD's five forwarders to WUD (8015C774-8015C784), by their targets.
+        "WPADStartFastSimpleSync": 0x8015C774, "WPADStopSimpleSync": 0x8015C778,
+        "WPADSetSimpleSyncCallback": 0x8015C77C, "WPADRegisterAllocator": 0x8015C780,
+        "WPADGetWorkMemorySize": 0x8015C784,
+        "ESP_ReadContentFile": 0x80167630, "ESP_SeekContentFile": 0x801676D0,
+        # As Wii Fit's, each checking WUDIsLinkedWBC (800DF110) first; the reads go through 801673B8.
+        "WPADGetBLReg": 0x80161660, "WPADGetBLCalibration": 0x801616F8,
+        "DVDPrepareDiskAsync": 0x801247A0, "DVDSetAutoFatalMessaging": 0x801257D0,
+        # The forwarder to WUD 800E5210, the same search for a linked "Nintendo RVL-WBC" as Wii Fit's.
+        "WPADIsRegisteredBLC": 0x80161F78,
+        # Its CNT walks the disc's file table itself (8011E050): the table's place, kept by DVDInit
+        # (one load from r13-21412).
+        "DVDGetFSTLocation": 0x8011F920,
+        # KPAD's channel set-up asks MotionPlus's state (stored into its +0x559): a channel's byte
+        # +0x8CB when its +0x838 is set, under interrupts off; Wii Sports Resort's KPAD calls
+        # WPADiGetMplsStatus (800242E0) at the same point.
+        "WPADiGetMplsStatus": 0x8016033C,
+        "OSExecl": 0x80146CF0,
+    },
 }
-RESORT_ONLY = [n for n in RESORT_READ if n not in FUNCTIONS]
-# Wii Play's, by reading its code: functions Wii Sports doesn't link.
-PLAY_READ = {"PADControlMotor": 0x800CA884, "DVDCheckDiskAsync": 0x8013DC58}
 
 # Variables: (name, function, how). "pair:N": the Nth address built by a lis/addi pair
 # in the function, in the order the pairs complete. "pair-after:WORD:N": the same,
@@ -153,6 +161,9 @@ VARIABLES = [
     ("s_mem2ArenaLo", "OSGetMEM2ArenaLo", "sda"),
     ("s_mem2ArenaHi", "OSGetMEM2ArenaHi", "sda"),
 ]
+
+GAMES = [("fit", "RFNE01", "Wii Fit (RFNE01 rev 1)", ("sports", "resort")),
+         ("fitplus", "RFPE01", "Wii Fit Plus (RFPE01 rev 0)", ("resort", "sports"))]
 
 
 class Dol:
@@ -203,35 +214,6 @@ def mask_word(w):
 def masked(blob):
     n = len(blob) // 4
     return struct.pack(">%dI" % n, *[mask_word(w) for w in struct.unpack(">%dI" % n, blob[:n * 4])])
-
-
-def load_ogws(folder):
-    folder = pathlib.Path(folder)
-    objs, cur = [], None
-    for line in (folder / "splits.txt").read_text().splitlines():
-        s = line.strip()
-        if line and not line[0].isspace() and s.endswith(":") and s != "Sections:":
-            cur = s[:-1]
-        m = re.match(r"\s+\.(?:text|init)\s+start:0x([0-9A-F]+) end:0x([0-9A-F]+)", line)
-        if m and cur:
-            objs.append((int(m.group(1), 16), int(m.group(2), 16), cur))
-    objs.sort()
-    starts = [o[0] for o in objs]
-
-    def obj_of(a):
-        i = bisect.bisect_right(starts, a) - 1
-        return objs[i][2] if i >= 0 and objs[i][0] <= a < objs[i][1] else "?"
-
-    funcs = []
-    for line in (folder / "symbols.txt").read_text().splitlines():
-        m = re.match(r"(\S+) = \.(?:text|init):0x([0-9A-F]+); // type:function size:0x([0-9A-F]+)", line)
-        if m:
-            a = int(m.group(2), 16)
-            o = obj_of(a)
-            if o.startswith(("revolution/", "RVLFaceLib/", "homebuttonMiniLib/", "MSL/", "MetroTRK/", "runtime")):
-                funcs.append((a, int(m.group(3), 16), m.group(1), o))
-    funcs.sort()
-    return funcs
 
 
 def match(funcs, ref, dol):
@@ -348,6 +330,15 @@ def align(funcs, ref, dol, cfg, found):
     return found
 
 
+def branch_target(dol, a):
+    """A thunk's target: the function at `a` is a lone `b` (with padding after it), else None."""
+    w = dol.u32(a)
+    if w is None or w >> 26 != 18 or w & 3:
+        return None
+    off = w & 0x03FFFFFC
+    return (a + (off - 0x04000000 if off & 0x02000000 else off)) & 0xFFFFFFFF
+
+
 def variable(dol, start, how):
     """Evaluate a recipe on the function at `start`."""
     hi = {}
@@ -378,60 +369,124 @@ def variable(dol, start, how):
     return 0
 
 
+def load_reference(path):
+    names = []
+    for line in pathlib.Path(path).read_text().splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        name, addr = line.split("\t")
+        names.append((name, int(addr, 16)))
+    return names
+
+
+def find_in(game_dol, game_cfg, ref_dol, ref_cfg, reference):
+    """(exact, all): name -> address in the game, from one reference."""
+    named = {a: n for n, a in reference if a}
+    funcs = []
+    for f in ref_cfg["functions"]:
+        a, e = int(f["start"], 16), int(f["end"], 16)
+        funcs.append((a, e - a, named.get(a, "f_%08X" % a), "all"))
+    funcs.sort()
+    exact = match(funcs, ref_dol, game_dol)
+    found = align(funcs, ref_dol, game_dol, game_cfg, dict(exact))
+    # Thunks (a lone `b`, as WPAD's forwarders to WUD): every one looks alike once the branch is
+    # masked, so each is placed by its target instead: the game's thunk that branches to what the
+    # reference's target matched; none, and the name isn't in the game.
+    starts = {int(f["start"], 16) for f in game_cfg["functions"]}
+    names_at = {a: n for a, size, n, o in funcs}
+    thunks = {}
+    for a in sorted(starts):
+        t = branch_target(game_dol, a)
+        if t is not None:
+            thunks.setdefault(t, []).append(a)
+    for a, size, name, o in funcs:
+        t = branch_target(ref_dol, a) if size <= 0x10 else None
+        if t is None or name not in found:
+            continue
+        target = found.get(names_at.get(t, ""))
+        at = thunks.get(target, []) if target else []
+        if len(at) == 1:
+            found[name] = at[0]
+            exact[name] = at[0]
+        else:
+            del found[name]
+            exact.pop(name, None)
+    keep = lambda d: {n: a for n, a in d.items() if not n.startswith("f_")}
+    return keep(exact), keep(found)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ogws", required=True)
-    ap.add_argument("--sports", required=True)
-    ap.add_argument("--play", required=True)
-    ap.add_argument("--resort", required=True)
-    ap.add_argument("--resort-cfg", required=True, help="qilin cfg --json of Resort's main.dol")
-    ap.add_argument("-o", default=str(ROOT / "rp/src/sdk_symbols.inc"))
+    for k in ("sports", "resort", "fit", "fitplus"):
+        ap.add_argument("--" + k, required=True)
+        ap.add_argument("--%s-cfg" % k, required=True, help="qilin cfg --json of its main.dol")
+    ap.add_argument("-o", default=str(ROOT / "fit/src/sdk_symbols.inc"))
     args = ap.parse_args()
+    v = vars(args)
 
-    funcs = load_ogws(args.ogws)
-    sports = Dol(args.sports)
-    games = {"sports": {f[2]: f[0] for f in reversed(funcs)}}
-    dols = {"sports": sports, "play": Dol(args.play), "resort": Dol(args.resort)}
-    for g in ("play", "resort"):
-        games[g] = match(funcs, sports, dols[g])
-    cfg = json.loads(pathlib.Path(args.resort_cfg).read_text())
-    starts = {int(f["start"], 16) for f in cfg["functions"]}
-    exact = dict(games["resort"])
-    resort = align(funcs, sports, dols["resort"], cfg, games["resort"])
-    for name, a in RESORT_READ.items():
-        if a not in starts:
-            raise SystemExit(f"RESORT_READ: {name} at {a:08X} starts no function in Resort")
-        if exact.get(name, a) != a:
-            raise SystemExit(f"RESORT_READ: {name} at {a:08X}, but matching finds it at {exact[name]:08X}")
-        resort[name] = a
-    for name, a in PLAY_READ.items():
-        if games["play"].get(name, a) != a:
-            raise SystemExit(f"PLAY_READ: {name} at {a:08X}, but matching finds it at {games['play'][name]:08X}")
-        games["play"][name] = a
-    names = FUNCTIONS + RESORT_ONLY
+    refs = {k: (Dol(v[k]), json.loads(pathlib.Path(v[k + "_cfg"]).read_text()),
+                load_reference(ROOT / "tools/analysis" / ("%s_sdk_symbols.tsv" % k))) for k in ("sports", "resort")}
+    var_names = {x[0] for x in VARIABLES}
+    names = [n for n, a in refs["resort"][2] if n not in var_names]
+    extra = sorted({n for g in READ.values() for n in g} - set(names))
+    names += extra
+    columns = []
+    for key, gid, title, order in GAMES:
+        dol, cfg = Dol(v[key]), json.loads(pathlib.Path(v[key + "_cfg"]).read_text())
+        starts = {int(f["start"], 16) for f in cfg["functions"]}
+        results = {r: find_in(dol, cfg, refs[r][0], refs[r][1], refs[r][2]) for r in order}
+        found, exact = {}, {}
+        for name in names:
+            ex = {r: results[r][0][name] for r in order if name in results[r][0]}
+            if len(set(ex.values())) > 1:
+                print(f"{key}: {name}: the references disagree ({', '.join('%s %08X' % kv for kv in ex.items())}): dropped")
+                continue
+            if ex:
+                found[name] = exact[name] = next(iter(ex.values()))
+                continue
+            for r in order:
+                if name in results[r][1]:
+                    found[name] = results[r][1][name]
+                    break
+        read = READ[key]
+        for name, a in read.items():
+            for other in [n for n, b in found.items() if b == a and n != name]:
+                print(f"{key}: {other} at {a:08X} is {name}'s (READ): dropped")
+                del found[other]
+        claims = {}
+        for name, a in found.items():
+            claims.setdefault(a, []).append(name)
+        for a, both in claims.items():
+            if len(both) > 1:
+                print(f"{key}: ambiguous: {' '.join(both)} at {a:08X}: dropped")
+                for name in both:
+                    del found[name]
+        for name, a in read.items():
+            if a and a not in starts:
+                raise SystemExit(f"READ[{key}]: {name} at {a:08X} starts no function")
+            # (Unless what exact matching found is another name's, by reading: functions whose code
+            # differs only in a call's target, as NAND's creators of files and of directories.)
+            if a and exact.get(name, a) != a and branch_target(dol, a) is None and exact[name] not in read.values():
+                raise SystemExit(f"READ[{key}]: {name} at {a:08X}, but matching finds it at {exact[name]:08X}")
+            if a:
+                found[name] = a
+            else:
+                found.pop(name, None)
+        col = {name: found.get(name, 0) for name in names}
+        for var, fn, how in VARIABLES:
+            start = found.get(fn, 0)
+            col[var] = variable(dol, start, how) if start else 0
+        missing = [n for n in names if not col[n]]
+        print(f"{title}: {len(names) - len(missing)} of {len(names)} functions; not found: {' '.join(missing)}")
+        columns.append(col)
     out = ["// Generated by tools/analysis/sdk_symbols.py: where each SDK function and variable the",
-           "// runtime uses sits in each game (Wii Sports from the ogws symbol map, CC0; Wii Play and",
-           "// Wii Sports Resort by matching Wii Sports' code, and by reading their code for what",
-           "// Wii Sports doesn't link and Resort's 2009 SDK changed). 0: not in that game, or not found.",
-           "// name, Wii Sports (RSPE01 rev 1), Wii Play (RHAE01 rev 1), Wii Sports Resort (RZTE01 rev 1)"]
-    missing = {g: [] for g in games}
-    for name in names:
-        row = []
-        for g in ("sports", "play", "resort"):
-            a = games[g].get(name, 0)
-            if not a:
-                missing[g].append(name)
-            row.append(a)
-        out.append('{"%s", {0x%08Xu, 0x%08Xu, 0x%08Xu}},' % (name, *row))
-    for var, fn, how in VARIABLES:
-        row = []
-        for g in ("sports", "play", "resort"):
-            start = games[g].get(fn, 0)
-            row.append(variable(dols[g], start, how) if start else 0)
-        out.append('{"%s", {0x%08Xu, 0x%08Xu, 0x%08Xu}},' % (var, *row))
+           "// runtime uses sits in each game, by matching Wii Sports' and Wii Sports Resort's SDK code",
+           "// (tools/analysis/{sports,resort}_sdk_symbols.tsv) and by reading the game's code for what",
+           "// that doesn't find. 0: not in that game, or not found.",
+           "// name, " + ", ".join(t for k, i, t, o in GAMES)]
+    for name in names + [x[0] for x in VARIABLES]:
+        out.append('{"%s", {%s}},' % (name, ", ".join("0x%08Xu" % c[name] for c in columns)))
     pathlib.Path(args.o).write_text("\n".join(out) + "\n", newline="\n")
-    for g, absent in missing.items():
-        print(f"{g}: {len(names) - len(absent)} of {len(names)} functions; not found: {' '.join(absent)}")
 
 
 if __name__ == "__main__":

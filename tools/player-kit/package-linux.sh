@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Linux download, the three games in one, for the processor it
+# Builds the Linux download, the two games in one, for the processor it
 # runs on (x86-64 or ARM64, the Raspberry Pi's), as Toy Commander's:
 #   tools/player-kit/package-linux.sh <version> <out.tar.gz>
 #

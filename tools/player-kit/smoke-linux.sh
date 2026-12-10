@@ -3,7 +3,7 @@
 # and without starting the launcher's window or the game, as Toy Commander's:
 #   tools/player-kit/smoke-linux.sh <download.tar.gz> [oldest glibc, default 2.35]
 #
-# Unpacks it into an empty folder, then: the layout, the three games'
+# Unpacks it into an empty folder, then: the layout, the two games'
 # definitions and kit/files.txt (both ways); the bundled zig runs, and with
 # build-flags.txt as the launcher reads it ($kit, the native line) compiles,
 # links and runs a small C++23 program; the kit's libraries link into each
@@ -100,13 +100,13 @@ cd "$scratch"
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c hello.cpp -o hello.o
 # shellcheck disable=SC2086
-"$zig" c++ $ldflags -o hello hello.o $(printf '%s' "$libs" | sed 's|\$game|wiisports|g')
+"$zig" c++ $ldflags -o hello hello.o $(printf '%s' "$libs" | sed 's|\$game|wiifit|g')
 [ "$(./hello)" = "hello 48 odd" ] || fail "the compiled program said: $(./hello)"
 echo "compile, link and run: ok"
 
 # The kit's libraries with empty function tables: the launcher's link, for
 # each game. Started with no folder, the stand-in game stops at once with
-# its usage (exit 2, rp/src/main.cpp), having loaded everything it links.
+# its usage (exit 2, fit/src/main.cpp), having loaded everything it links.
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c "$here/link_check.cpp" -o link_check.o
 for game in $games; do

@@ -28,7 +28,7 @@ namespace qilin::host {
 class Display {
 public:
     struct Options {
-        const char* title = "Wii Play";
+        const char* title = "Wii Fit";
         uint32_t width = 1280, height = 720;  // the window's, or the headless target's, size
         bool headless = false;
         bool fullscreen = false;              // borderless, at the desktop's mode

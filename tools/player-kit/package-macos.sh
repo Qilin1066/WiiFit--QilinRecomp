@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the macOS download, the three games in one app (what package.sh is
+# Builds the macOS download, the two games in one app (what package.sh is
 # for Windows), as Toy Commander's:
 #   tools/player-kit/package-macos.sh <version> <out.dmg>
 #

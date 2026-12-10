@@ -1,16 +1,15 @@
 @TITLE@ QilinRecomp for macOS (Apple silicon and Intel)
 =======================================================================
 
-Wii Sports (Nintendo, Wii, 2006), Wii Play (2007) and Wii Sports Resort
-(2009), recompiled to run natively: each game's own program translated into
-C++ and compiled for your Mac, drawn with Vulkan (through MoltenVK, which
-comes with the app). One app for the three: it lists them, and builds each
-game you have the disc for.
+Wii Fit (Nintendo, Wii, 2007) and Wii Fit Plus (2009), recompiled to run
+natively: each game's own program translated into C++ and compiled for your
+Mac, drawn with Vulkan (through MoltenVK, which comes with the app). One app
+for the two: it lists them, and builds each game you have the disc for.
 
 No game data is included. You need your own copy of each game you want to
-play, the USA release, revision 1, as a disc image (.wbfs, .iso or .rvz)
-or extracted into a folder with Dolphin: Wii Sports (disc RSPE01), Wii
-Play (RHAE01), Wii Sports Resort (RZTE01).
+play, the USA release, as a disc image (.wbfs, .iso or .rvz) or extracted
+into a folder with Dolphin: Wii Fit (disc RFNE01, revision 1), Wii Fit Plus
+(RFPE01, revision 0).
 
 
 Your games
@@ -50,11 +49,11 @@ Playing
    licence doesn't let it come with this download). If your Mac doesn't have
    it yet, the app says so: click "Install Apple's command line tools",
    follow Apple's installer (a few minutes), then click "Check again".
-4. The window lists the three games. Click a game's "Choose your disc"
+4. The window lists the two games. Click a game's "Choose your disc"
    and pick its disc image (or "Choose an extracted disc's folder"), or
-   drag any of them onto the window:
+   drag either onto the window:
    it finds which game it is and sets that one up. It tells you straight
-   away if it isn't one of the three, or is another region or revision, and
+   away if it isn't one of the two, or is another region or revision, and
    what is needed.
 5. Wait for that game's first build: a few minutes. One game builds at a
    time; another one you set up meanwhile waits its turn. Your game files
@@ -70,7 +69,7 @@ again.
 
 Each game's output is in run.log and run-errors.log, and its build's in
 build.log, all in ~/Library/Application Support/qilin/<game>/work (<game> is
-wiisports, wiiplay or wiisportsresort; in Finder: Go, Go to Folder); the
+wiifit or wiifitplus; in Finder: Go, Go to Folder); the
 game's own log is <game>.log, one folder up. Send them when reporting a
 problem.
 
@@ -109,16 +108,17 @@ are in the Files app: On My iPad, the game's name, qilin, <game>.
 
 Controls
 --------
+The games want a Wii Balance Board and a Wii Remote. The board support is
+new and experimental. A real board connects over your Mac's Bluetooth:
+pair it as you would a Wii Remote, pressing the red sync button in its
+battery compartment. Without one, a simulated board is driven by a
+controller: its left stick moves your centre of balance, and your weight is
+set in the settings menu (F1).
+
 The Wii Remote's pointer and motion (swing, tilt, shake) are mapped to what
 you have: the mouse, the keyboard and a controller's sticks, buttons and
 (where it has them) motion sensors, or a real Wii Remote. The settings
 menu's Controls page lists every input, and you rebind one by pressing it.
-Wii Sports' Boxing is played with the Nunchuk as well: its stick is one
-more input to set. Several of Wii Play's nine games are played with the
-pointer alone, so a mouse is enough there. Wii Sports Resort reads the
-remote's orientation through Wii MotionPlus: the Controls page says where
-it comes from (a controller's gyroscope, a real remote, or the mouse and
-sticks).
 
 Back + Start together, or F1 or Esc: the settings menu (the game pauses):
 controls (set by pressing them), more players, the
@@ -164,7 +164,7 @@ Contents/Resources/LICENSES       the licences of everything included
 Each game itself (<game>), built from your disc, is in its work folder
 above, not in the app: the app is never changed by building.
 
-Source, changes and issues: https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp
+Source, changes and issues: https://github.com/Qilin1066/WiiFit--QilinRecomp
 
 
 Updates and recovery

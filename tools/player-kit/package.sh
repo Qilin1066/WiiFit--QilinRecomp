@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Windows download, the three games in one, as Toy Commander's
+# Builds the Windows download, the two games in one, as Toy Commander's
 # (but with the launcher's several games):
 #   tools/player-kit/package.sh <version> <out.zip>
 #
@@ -13,7 +13,7 @@
 # Nothing in it is made from the games: the player's PC lifts main.dol from
 # their own extracted disc and compiles that code with the bundled compiler
 # (Play <Title>.exe, the launcher: tools/player-kit/launcher, which reads
-# kit/game.txt and kit/games/, lists the three games and builds each one
+# kit/game.txt and kit/games/, lists the two games and builds each one
 # whose disc the player has).
 #
 # Environment:

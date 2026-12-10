@@ -13,13 +13,11 @@ namespace qilin {
 namespace {
 
 constexpr KnownBuild kKnownBuilds[] = {
-    // The USA releases, disc revision 1 of each (Redump: "Wii Sports (USA)
-    // (Rev 1)", "Wii Play (USA) (Rev 1)", "Wii Sports Resort (USA) (Rev 1)").
-    // The titles are what the launcher's game.txt names; docs/dol-analysis.md
-    // has each build's layout.
-    {"dd68fe55d6c3d558ecb5a648457ca050dda9c1f6e403c02626017c729a575354", "RSPE01", 1, "Wii Sports (USA)"},
-    {"ef8a9e3069168ac2f6f664ab5258a320dd4b748ff46d0f6142435801c1d49447", "RHAE01", 1, "Wii Play (USA)"},
-    {"95d273a31ebe1ef50fd1a1b847f75082525db970195126305dc967c119d8890e", "RZTE01", 1, "Wii Sports Resort (USA)"},
+    // Wii Fit (USA), disc revision 1 (Redump: "Wii Fit (USA) (Rev 1)"), and Wii Fit Plus (USA),
+    // revision 0 (Redump: "Wii Fit Plus (USA)"). The titles are what the launcher's game.txt
+    // names; docs/dol-analysis.md has each build's layout.
+    {"ba637709e823aef4aac5ee946d12c4a7784cf795cd06944e948609c825375acc", "RFNE01", 1, "Wii Fit (USA)"},
+    {"5a03d9e473053fbe76a245ef163a6ae1ff1e5bfbf29c6a89358bbdff66a71365", "RFPE01", 0, "Wii Fit Plus (USA)"},
 };
 
 constexpr size_t kHeaderSize = 0x100;

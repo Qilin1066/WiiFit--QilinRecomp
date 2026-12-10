@@ -1,15 +1,15 @@
 {
   "$schema": "https://recomp.fyi/schema/v1.json",
-  "game": "Wii Play",
-  "wikidata": "Q877492",
+  "game": "Wii Fit Plus",
+  "wikidata": "Q1151487",
   "system": "Wii",
   "type": "recomp",
   "original": {
     "region": "USA",
-    "revision": "1",
-    "serial": "RHAE01"
+    "revision": "0",
+    "serial": "RFPE01"
   },
-  "project": "WiiSports-WiiPlay--QilinRecomp",
+  "project": "WiiFit--QilinRecomp",
   "status": "in-progress",
   "targets": [
     "Windows",
@@ -26,24 +26,24 @@
   "links": [
     {
       "label": "Downloads",
-      "url": "https://github.com/Qilin1066/WiiSports-WiiPlay--QilinRecomp/releases"
+      "url": "https://github.com/Qilin1066/WiiFit--QilinRecomp/releases"
     }
   ],
   "launchers": [
     {
-      "path": "WiiSports-WiiPlay--QilinRecomp/kit/game.txt",
+      "path": "WiiFit--QilinRecomp/kit/game.txt",
       "in": "release",
       "format": "qilin-game.txt"
     }
   ],
   "help": [
-    "Raspberry Pi testing",
-    "Wii Remote motion and pointer input"
+    "Wii Balance Board testing (real boards over Bluetooth)",
+    "Raspberry Pi testing"
   ],
   "tags": [
     "in-progress",
     "wii",
     "shared-runtime"
   ],
-  "notes": "Wii Sports, Wii Play and Wii Sports Resort share one runtime in this repository, each with its own download. The analysis and the runtime are under way; the game does not start yet."
+  "notes": "Wii Fit and Wii Fit Plus share one runtime and one download in this repository, built on the QilinRecomp Wii runtime. The analysis and the runtime are under way. The games want a Wii Balance Board: a real one over Bluetooth, or one simulated from a gamepad; that support is new and experimental."
 }

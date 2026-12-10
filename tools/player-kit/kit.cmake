@@ -1,14 +1,14 @@
-# The player kit's CMake side: one download for the three games
+# The player kit's CMake side: one download for the two games
 # (tools/player-kit has the packaging scripts). Included from CMakeLists.txt's
 # player kit section, then called once:
 #
 #   include(tools/player-kit/kit.cmake)
-#   qilin_player_kit(NAME wii GAMES wiisports wiiplay wiisportsresort IDS RSPE01 RHAE01 RZTE01
-#                    GAME_LIBRARIES rp_game_wiisports rp_game_wiiplay rp_game_wiisportsresort
-#                    LIBRARIES rp_runtime qilin_rt qilin_dol qilin_host qilin_imgui qilin_volk SDL3-static)
+#   qilin_player_kit(NAME wii GAMES wiifit wiifitplus IDS RFNE01 RFPE01
+#                    GAME_LIBRARIES fit_game_wiifit fit_game_wiifitplus
+#                    LIBRARIES fit_runtime qilin_rt qilin_dol qilin_host qilin_imgui qilin_volk SDL3-static)
 #
 # The games share everything but a small library each (its selector,
-# rp/games/select.cpp), so the download carries the shared part once:
+# fit/games/select.cpp), so the download carries the shared part once:
 #   <NAME>_kit             kit/lib/lib<NAME>_kit.a, LIBRARIES merged into one
 #                          archive, and each game's own kit/lib/lib<game>.a
 #                          (its GAME_LIBRARIES entry); iOS: <NAME>_ios_kit
@@ -17,7 +17,7 @@
 #   install component kit: kit/qilin, kit/lib/lib<NAME>_kit.a, kit/lib/lib<game>.a,
 #                          kit/build-flags.txt, kit/plans/<ID>.tsv (data/<ID>/plan.tsv),
 #                          kit/include/qilin/rt/*.hpp (and kit/lib/icon.o on Windows)
-# build-flags.txt is one for the three games: its `libs` names the game's own
+# build-flags.txt is one for the two games: its `libs` names the game's own
 # archive as lib$game.a, which the launcher fills in for each game
 # (tools/player-kit/launcher/ADOPTING.md, several games in one download).
 # Windows: cross-compiled on Linux with llvm-mingw (package.sh). Linux: built
@@ -91,9 +91,9 @@ function(qilin_player_kit)
         endif()
         string(JOIN " " kit_system_text ${kit_system_libraries})
         # Read by the launcher (tools/player-kit/launcher/build.cpp): `name = value`
-        # lines, $kit the kit's folder, $game the game's name (wiisports...).
+        # lines, $kit the kit's folder, $game the game's name (wiifit...).
         file(WRITE "${kit_dir}/build-flags.txt"
-            "# Written by CMake for the player kit (QILIN_PLAYER_KIT): the three games.\n"
+            "# Written by CMake for the player kit (QILIN_PLAYER_KIT): the two games.\n"
             "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
             "${kit_native}"
             "ldflags = ${kit_ldflags}\n"
