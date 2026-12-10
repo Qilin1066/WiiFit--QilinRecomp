@@ -480,6 +480,17 @@ void WPADRead(Cpu& c) {
                         g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, rt::peek32(o + 6020),
                         rt::peek32(o + 6116), f(o + 6232), f(o + 4980), f(o + 4984), f(o + 4988), f(o + 4992), f(o + 1224),
                         rt::peek16(0x806934C8), rt::peek16(0x806934CA), rt::peek16(0x806934CC));
+            } else if (game().id == std::string_view{"RFPE01"}) {
+                // Wii Fit Plus: WBC's zero points (WBCSetZEROPoint, 801883D0: doubles at 80810890 + 56 a sensor)
+                // and its calibration (80810830: three readings a sensor).
+                const auto d = [](uint32_t a) { return std::bit_cast<double>(uint64_t{rt::peek32(a)} << 32 | rt::peek32(a + 4)); };
+                rt::log("board: format %u, sensors %u %u %u %u, temperature %d; WBC's zero %.1f %.1f %.1f %.1f, calibration "
+                        "%u %u %u / %u %u %u / %u %u %u / %u %u %u",
+                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, d(0x80810890),
+                        d(0x808108C8), d(0x80810900), d(0x80810938), rt::peek16(0x80810830), rt::peek16(0x80810832),
+                        rt::peek16(0x80810834), rt::peek16(0x80810836), rt::peek16(0x80810838), rt::peek16(0x8081083A),
+                        rt::peek16(0x8081083C), rt::peek16(0x8081083E), rt::peek16(0x80810840), rt::peek16(0x80810842),
+                        rt::peek16(0x80810844), rt::peek16(0x80810846));
             } else {
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
                         r.press[2], r.press[3], r.temperature);

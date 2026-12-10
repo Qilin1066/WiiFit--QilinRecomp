@@ -82,9 +82,11 @@ hold the left trigger (or X) when asked to step off, press A, and let go
 when told to step on. Stepping on too soon or too late makes the game try
 again, and after three tries it "reboots" the board and starts over.
 
-Known: Wii Fit Plus weighs the simulated board about a quarter light (a
-BMI of 14.95 for 60 kg at 1.70 m, as if one sensor counted nothing);
-Wii Fit weighs it right.
+Known: Wii Fit Plus shows a BMI of 14.95 for a 60 kg simulated board at
+5'7" (Wii Fit shows 20.1, right). Its WBC library reads the calibration
+and takes the zero points right (`FIT_BOARD_LOG=1` shows both), and its
+temperature and gravity corrections are within a fraction of a percent
+(`801885D0`, `801882D8`), so the cause is elsewhere: not found yet.
 
 ## Testing a real board
 
