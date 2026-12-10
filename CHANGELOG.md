@@ -28,6 +28,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - **Replay scenes into Training** (`tools/check/replay_scenes.json`): `fit_to_training`, Wii Fit's whole first run and on from the Plaza to Soccer Heading's Start; `plus_to_training`, Wii Fit Plus's first run (its deadline-and-password tail not yet checked).
 - **The base's tests made this project's**: `qilin_command_line_test` identifies Wii Fit's and Wii Fit Plus's discs (it named Wii Play's); `fit_nand_test` looks for the save in Wii Fit's home folder (`52464e45`; it read Wii Play's, so three save checks saw nothing); `fit_wpad_test` leaves out MotionPlus's checks when the game has no `WPADiControlMpls` (neither Wii Fit links it) and checks the pointer and Nunchuk in the Nunchuk's data format.
 - **Soccer Heading plays in `fit_to_training`**: off the board and A to zero it, back on, and leaning to head the balls.
+- **Scenes for each game's training**: `fit_setup`/`plus_setup` (the first runs) and, starting from their saves (`"after"`, new in `replay_check.py`), Soccer Heading, a yoga pose, a strength exercise and Hula Hoop in each game, played on the simulated board.
 - **The board's power button** (`board_button`, keyboard B), as a simulated board's control.
 - **The first connections wait a moment** after `WPADInit` (1.5 s), as a console's remotes link once the Bluetooth stack is up: Wii Fit's connect handler reads its controller manager, made after the callback is set.
 

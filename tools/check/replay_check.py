@@ -10,7 +10,9 @@ FIT_REPLAY=1 (docs/runtime.md: guest time, as fast as the host runs it, the
 scripted input sampled by retrace), from a fresh copy of --save (a user folder
 whose save has the players the scenes expect; it is only read), --offscreen,
 with FIT_PICTURE_HASHES: every frame's picture and every retrace's sound,
-hashed. Each scene ends at its retrace count. The hashes go to
+hashed. A scene with "after" starts instead from the save the scene it names
+left (run earlier in the same `run`: the training scenes start where the
+first run's scene finished). Each scene ends at its retrace count. The hashes go to
 <out>/<scene>.txt, sorted; with --times 2 the scene runs twice and the two
 must match (the mode's own check). It prints each run's time and CPU time.
 
@@ -77,10 +79,15 @@ def cpu_seconds(proc: subprocess.Popen) -> float:
     return -1.0  # (POSIX: run() reads it from os.wait4 instead)
 
 
-def run_scene(args, name: str, scene: dict, out: Path) -> tuple[Path, float, float]:
+def run_scene(args, name: str, scene: dict, out: Path, keep_save: bool) -> tuple[Path, float, float]:
     with tempfile.TemporaryDirectory(prefix="replay-") as tmp:
         save = Path(tmp) / "save"
-        shutil.copytree(args.save, save, ignore=shutil.ignore_patterns("*.log", "*.lock"))
+        source = Path(args.save)
+        if "after" in scene:
+            source = out / f"{scene['after']}.save"
+            if not source.is_dir():
+                sys.exit(f"{name}: starts after {scene['after']}, whose save isn't in {out} (run that scene first, in the same run)")
+        shutil.copytree(source, save, ignore=shutil.ignore_patterns("*.log", "*.lock"))
         raw = Path(tmp) / "hashes.raw"
         env = dict(os.environ)
         env.update({
@@ -106,6 +113,9 @@ def run_scene(args, name: str, scene: dict, out: Path) -> tuple[Path, float, flo
         wall = time.monotonic() - start
         if code != 0:
             sys.exit(f"{name}: the game exited with {code} (its log: {log})")
+        if keep_save:  # (another scene starts from it)
+            shutil.rmtree(out / f"{name}.save", ignore_errors=True)
+            shutil.copytree(save, out / f"{name}.save", ignore=shutil.ignore_patterns("*.log", "*.lock"))
         target = out / f"{name}.txt"
         target.write_text("\n".join(read_hashes(raw)) + "\n", encoding="utf-8")
         return target, wall, cpu
@@ -115,10 +125,11 @@ def cmd_run(args) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     failed = False
+    starts = {s["after"] for s in load_scenes(None).values() if "after" in s}
     for name, scene in load_scenes(args.only).items():
         runs = []
         for n in range(args.times):
-            path, wall, cpu = run_scene(args, name, scene, out)
+            path, wall, cpu = run_scene(args, name, scene, out, keep_save=name in starts and n == 0)
             if args.times > 1:
                 keep = out / f"{name}.run{n + 1}.txt"
                 path.replace(keep)
