@@ -45,7 +45,7 @@ int main() {
     setenv("FIT_SAVE_DIR", folder.c_str(), 1);
 #endif
     rt::init({{}, {}});
-    // The tests' game is Wii Play (home 52484145); every NAND function at a
+    // The tests' game is Wii Fit (RFNE01, home 52464e45); every NAND function at a
     // made-up address (the test calls them by name), whether or not it links it.
     fit::set_symbol_lookup([](std::string_view) { return 0x80000004u; });
     auto cpu = rt::new_cpu();
@@ -117,7 +117,7 @@ int main() {
     check(call("NANDClose", info) == 0, "the refused write leaves the close OK");
     check(call("NANDOpen", path, info, 2) == 0 && call("NANDRead", info, buffer + 16, 3) == -1 && call("NANDClose", info) == 0,
           "a read of a file opened for writing is refused (ACCESS)");
-    const auto saved = folder / "nand/title/00010000/52484145/data/save.dat";
+    const auto saved = folder / "nand/title/00010000/52464e45/data/save.dat";
     const auto content = [&] { std::ifstream file(saved, std::ios::binary); return std::string(std::istreambuf_iterator<char>(file), {}); };
     check(content() == "old-save", "failed write leaves save intact");
     check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 && callbacks == 0 && pending.size() == 1,
@@ -195,7 +195,7 @@ int main() {
     pending.clear();
     check(callbacks == before + 1 && last_callback_result == 0 && fs::is_directory(folder / "nand/shared2/test2/x"),
           "async directory made, callback with OK");
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/52484145/data");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/52464e45/data");
     check(call("NANDGetHomeDir", buffer) == 0 && std::strcmp(reinterpret_cast<const char*>(rt::guest_ptr(buffer)),
                                                               reinterpret_cast<const char*>(rt::guest_ptr(path))) == 0,
           "home directory from the game's ID");
@@ -265,7 +265,7 @@ int main() {
         const auto home = saved.parent_path();
         { std::ofstream(folder / "nand/tmp/moved.dat", std::ios::binary) << "moved-save"; }
         std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/moved.dat");
-        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52484145/data");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52464e45/data");
         const auto read = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
         check(call("NANDMove", path, buffer) == 0 && read(home / "moved.dat") == "moved-save" && !fs::exists(folder / "nand/tmp/moved.dat"),
               "a file is moved from /tmp into the save's folder");

@@ -936,13 +936,21 @@ void test_command_line(const std::filesystem::path& qilin_exe) {
     const fs::path out = disc.dir / u8"identify \u00e9.json";
 
     // The fixture's headers name the supported disc; its main.dol is no known one: exit 3, read through.
-    disc.header("sys/boot.bin", "RHAE01", 0, "Fixture");
-    disc.header("disc/header.bin", "RHAE01", 1, "Fixture");
-    CHECK(run_program(qilin_exe, {"identify", disc.dir, "--json", "--build", "Wii Play (USA)"}, out) == 3);
-    const std::string json = file_text(out);
-    CHECK(json.find("\"id\": \"RHAE01\"") != std::string::npos);
+    // (Wii Fit's is revision 1, Wii Fit Plus's revision 0: dol.cpp's builds.)
+    disc.header("sys/boot.bin", "RFNE01", 0, "Fixture");
+    disc.header("disc/header.bin", "RFNE01", 1, "Fixture");
+    CHECK(run_program(qilin_exe, {"identify", disc.dir, "--json", "--build", "Wii Fit (USA)"}, out) == 3);
+    std::string json = file_text(out);
+    CHECK(json.find("\"id\": \"RFNE01\"") != std::string::npos);
     CHECK(json.find("\"version\": \"1\"") != std::string::npos);
     CHECK(json.find("If your disc is revision 1, extract it again.") != std::string::npos);
+    if (failures) std::println(stderr, "  qilin identify said: {}", json);
+    disc.header("sys/boot.bin", "RFPE01", 0, "Fixture");
+    disc.header("disc/header.bin", "RFPE01", 0, "Fixture");
+    CHECK(run_program(qilin_exe, {"identify", disc.dir, "--json", "--build", "Wii Fit Plus (USA)"}, out) == 3);
+    json = file_text(out);
+    CHECK(json.find("\"id\": \"RFPE01\"") != std::string::npos);
+    CHECK(json.find("If your disc is revision 0, extract it again.") != std::string::npos);
     if (failures) std::println(stderr, "  qilin identify said: {}", json);
     // A name that isn't there is told apart (so the case above did find the folder).
     CHECK(run_program(qilin_exe, {"identify", disc.dir / u8"\u4fdd", "--json"}, out) == 2);

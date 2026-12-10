@@ -40,6 +40,12 @@ void call(rt::Cpu& c, const char* name, uint32_t arg = 0, uint32_t extra = 0) {
     }
     rt::fatal(&c, "missing WPAD entry %s", name);
 }
+// An entry the game's SDK has (sdk_symbols.inc): neither Wii Fit links MotionPlus's (WPADiControlMpls).
+bool has(const char* name) {
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, name) == 0) return true;
+    return false;
+}
 void sample(rt::Cpu& c, int milliseconds = 8) {
     std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
     fit::deliver_interrupts_idle(c);
@@ -57,34 +63,46 @@ int main() {
     call(c, "WPADSetExtensionCallback", kCallback);
     call(c, "WPADSetConnectCallback", kCallback);
     fit::deliver_interrupts_idle(c);
-    call(c, "WPADiControlMpls", 5);
-    sample(c, 60);
-    call(c, "WPADProbe", kStatus);
-    check(rt::peek32(kStatus) == 6, "MotionPlus passes the Nunchuk through");
+    // The remote connects a moment after WPADInit (wpad.cpp's kFirstConnect): wait for it, up to 5 s.
+    for (int i = 0; i < 100; ++i) {
+        call(c, "WPADProbe", kStatus);
+        if (c.r[3] == 0) break;
+        sample(c, 50);
+    }
+    check(c.r[3] == 0, "the remote connects");
+    const bool mpls = has("WPADiControlMpls");
+    if (!mpls) std::printf("(no WPADiControlMpls in this game: MotionPlus's checks left out)\n");
+    if (mpls) {
+        call(c, "WPADiControlMpls", 5);
+        sample(c, 60);
+        call(c, "WPADProbe", kStatus);
+        check(rt::peek32(kStatus) == 6, "MotionPlus passes the Nunchuk through");
 
-    extensions.clear();
-    fit::g_remote_input[0].nunchuk = false;
-    sample(c);
-    call(c, "WPADProbe", kStatus);
-    check(rt::peek32(kStatus) == 5 && extensions == std::vector<uint32_t>{255, 5},
-          "unplugging the Nunchuk updates the probe and extension callbacks while MotionPlus is active");
-    extensions.clear();
-    fit::g_remote_input[0].nunchuk = true;
-    sample(c);
-    call(c, "WPADProbe", kStatus);
-    check(rt::peek32(kStatus) == 6 && extensions == std::vector<uint32_t>{255, 6},
-          "plugging the Nunchuk back in restores passthrough without reconnecting the remote");
+        extensions.clear();
+        fit::g_remote_input[0].nunchuk = false;
+        sample(c);
+        call(c, "WPADProbe", kStatus);
+        check(rt::peek32(kStatus) == 5 && extensions == std::vector<uint32_t>{255, 5},
+              "unplugging the Nunchuk updates the probe and extension callbacks while MotionPlus is active");
+        extensions.clear();
+        fit::g_remote_input[0].nunchuk = true;
+        sample(c);
+        call(c, "WPADProbe", kStatus);
+        check(rt::peek32(kStatus) == 6 && extensions == std::vector<uint32_t>{255, 6},
+              "plugging the Nunchuk back in restores passthrough without reconnecting the remote");
 
-    call(c, "WPADSetDataFormat", 16);
-    fit::g_remote_input[0].turn = {0, 0, -fit::motion::kPi};
-    for (int i = 0; i < 100; ++i) sample(c);
-    call(c, "WPADRead", kStatus);
-    check(rt::peek16(kStatus + 0x3A) > fit::motion::kGyroZero + 3000,
-          "a held stick keeps producing gyro yaw after the remote turns beyond the screen");
-    fit::g_remote_input[0].turn = {};
-    for (int i = 0; i < 20; ++i) sample(c);
-    call(c, "WPADRead", kStatus);
-    check(rt::peek16(kStatus + 0x3A) == fit::motion::kGyroZero, "releasing the stick stops the gyro");
+        call(c, "WPADSetDataFormat", 16);
+        fit::g_remote_input[0].turn = {0, 0, -fit::motion::kPi};
+        for (int i = 0; i < 100; ++i) sample(c);
+        call(c, "WPADRead", kStatus);
+        check(rt::peek16(kStatus + 0x3A) > fit::motion::kGyroZero + 3000,
+              "a held stick keeps producing gyro yaw after the remote turns beyond the screen");
+        fit::g_remote_input[0].turn = {};
+        for (int i = 0; i < 20; ++i) sample(c);
+        call(c, "WPADRead", kStatus);
+        check(rt::peek16(kStatus + 0x3A) == fit::motion::kGyroZero, "releasing the stick stops the gyro");
+    }
+    if (!mpls) call(c, "WPADSetDataFormat", 5);  // (the Nunchuk's with the pointer, FS_ACC_DPD: MotionPlus's 16 otherwise)
     fit::g_remote_input[0].native = true;
     fit::g_remote_input[0].motion_plus = true;
     fit::g_remote_input[0].dots[0] = {308, 598, 1};
@@ -95,14 +113,16 @@ int main() {
     check(rt::peek16(kStatus + 8) == 308 && rt::peek16(kStatus + 10) == 598 && rt::peek16(kStatus + 12) == 1,
           "a physical IR dot reaches the guest without virtual pointer movement");
     check(int16_t(rt::peek16(kStatus + 0x2A)) == -100, "the physical Nunchuk's acceleration reaches the guest");
-    fit::g_remote_input[0].motion_plus = false;
-    sample(c);
-    call(c, "WPADiControlMpls", 4);
-    check(c.r[3] == 0xFFFFFFFCu, "a physical remote without MotionPlus reports that hardware limitation");
-    fit::Controls controls;
-    controls.release_all(nullptr);
-    sample(c);
-    call(c, "WPADiControlMpls", 4);
-    check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
+    if (mpls) {
+        fit::g_remote_input[0].motion_plus = false;
+        sample(c);
+        call(c, "WPADiControlMpls", 4);
+        check(c.r[3] == 0xFFFFFFFCu, "a physical remote without MotionPlus reports that hardware limitation");
+        fit::Controls controls;
+        controls.release_all(nullptr);
+        sample(c);
+        call(c, "WPADiControlMpls", 4);
+        check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
+    }
     return failures ? 1 : 0;
 }
