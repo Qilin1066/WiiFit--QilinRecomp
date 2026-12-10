@@ -670,9 +670,12 @@ void Menu::controls_page() {
     {
         const auto real_board = display_.balance_board();
         if (real_board.present) {
-            ImGui::TextDisabled("Real Wii Balance Board connected (battery %u, %u reports). The simulated board is off while it is.",
+            ImGui::TextUnformatted("Active board: the real Wii Balance Board (Bluetooth).");
+            ImGui::TextDisabled("Battery %u, %u reports. A connected real board always takes the simulated one's place.",
                                 unsigned(real_board.battery), unsigned(real_board.reports));
         } else {
+            ImGui::TextUnformatted(s_.board == 1 ? "Active board: simulated (no real board connected)."
+                                                 : "Active board: none (the simulated board is off, no real board connected).");
             bool simulated = s_.board == 1;
             if (ImGui::Checkbox("Simulated board", &simulated)) s_.board = simulated ? 1u : 0u;
             if (ImGui::IsItemHovered())
