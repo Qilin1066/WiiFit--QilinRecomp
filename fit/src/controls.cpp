@@ -12,6 +12,9 @@
 #include "input.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/rt/system.hpp"
+#if defined(QILIN_ANDROID)
+#include "android_touch.hpp"
+#endif
 
 namespace fit {
 namespace host = qilin::host;
@@ -230,8 +233,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (i < 2)
             for (const Press& p : presses_[i])
                 if (seconds >= p.at && seconds < p.at + p.length) pad |= p.button, scripted |= p.controls;
+#if defined(QILIN_ANDROID)
+        // The touch controls (android_touch.hpp): player one's, as the keyboard's keys. A touch on
+        // the picture is the mouse (SDL's), aiming, and clicking unless the overlay's Tap says aim only.
+        const TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
+        if (keyboard) pad |= android_touch::tap_clicks() ? mouse : mouse & ~host::kPadClick;
+        uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted | touch.controls;
+#else
         if (keyboard) pad |= mouse;
         uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
+#endif
         any_held |= held;
         any_held |= wii.buttons;
         if (wait_release_) held = 0;
@@ -279,6 +290,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (on(kCtlStickRight)) sx = 1;
         if (on(kCtlStickUp)) sy = 1;
         if (on(kCtlStickDown)) sy = -1;
+#if defined(QILIN_ANDROID)
+        if (std::fabs(touch.stick_x) > std::fabs(sx)) sx = touch.stick_x;
+        if (std::fabs(touch.stick_y) > std::fabs(sy)) sy = touch.stick_y;
+#endif
         const float len = std::sqrt(sx * sx + sy * sy);
         if (len > 1) sx /= len, sy /= len;
         r.stick_x = sx, r.stick_y = sy;
@@ -371,6 +386,11 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             if (on(kCtlLeanBack)) by = -1;
             // The mouse, held: half the window from where it was pressed is all the way.
             if (mouse_leans) bx = 2 * (pl.mouse_x - pl.lean_x0), by = 2 * (pl.mouse_y - pl.lean_y0);
+#if defined(QILIN_ANDROID)
+            // The touch controls' Lean pad, where it leans further than the rest.
+            if (std::fabs(touch.lean_x) > std::fabs(bx)) bx = touch.lean_x;
+            if (std::fabs(touch.lean_y) > std::fabs(by)) by = touch.lean_y;
+#endif
             // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
             // all the way. Right side down leans right, the far edge down leans forward.
             if (s.board_motion && ps.motion && display && at != -2 && (!display->sdl_window() || display->focused())) {
