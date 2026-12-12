@@ -1,0 +1,217 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Wii Fit",
+  "repo": "Qilin1066/WiiFit--QilinRecomp",
+  "inputs": [
+    {
+      "id": "wiifit",
+      "label": "Wii Fit (RFNE01, revision 1)",
+      "help": "Select the extracted Wii disc folder containing sys and files, or choose a supported image if DolphinTool is available. Keep your disc copy for updates.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "wbfs",
+            "rvz",
+            "wia",
+            "gcz",
+            "ciso"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "RFNE01"
+        ]
+      }
+    },
+    {
+      "id": "wiifitplus",
+      "label": "Wii Fit Plus (RFPE01, revision 0)",
+      "help": "Select the extracted Wii disc folder containing sys and files, or choose a supported image if DolphinTool is available. Keep your disc copy for updates.",
+      "role": "disc",
+      "formats": [
+        {
+          "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "wbfs",
+            "rvz",
+            "wia",
+            "gcz",
+            "ciso"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "RFPE01"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "Play Wii Fit.exe",
+      "Play Wii Fit",
+      "Wii Fit.app"
+    ],
+    "args": [
+      "--recomplauncher-play",
+      "--save-env=FIT_SAVE_DIR"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "Play Wii Fit.exe",
+      "Play Wii Fit",
+      "Wii Fit.app"
+    ],
+    "args": [
+      "--recomplauncher-prepare",
+      "--save-env=FIT_SAVE_DIR",
+      "--disc=wiifit:{input:wiifit}",
+      "--disc=wiifitplus:{input:wiifitplus}"
+    ],
+    "label": "Build the recomp from your game files"
+  },
+  "config": [
+    {
+      "id": "wiifit",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/wiifit/wiifit.ini"
+        }
+      ]
+    },
+    {
+      "id": "wiifitplus",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/wiifitplus/wiifitplus.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "wiifit_fullscreen",
+      "label": "Fullscreen",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiifit_volume",
+      "label": "Volume",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    },
+    {
+      "id": "wiifitplus_fullscreen",
+      "label": "Fullscreen",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiifitplus_volume",
+      "label": "Volume",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "slider": {
+        "key": "sound/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    }
+  ],
+  "games": [
+    {
+      "id": "wiifit",
+      "name": "Wii Fit",
+      "args": [
+        "--game=wiifit"
+      ],
+      "inputs": [
+        "wiifit"
+      ],
+      "saves": [
+        "{data}/wiifit/nand"
+      ]
+    },
+    {
+      "id": "wiifitplus",
+      "name": "Wii Fit Plus",
+      "args": [
+        "--game=wiifitplus"
+      ],
+      "inputs": [
+        "wiifitplus"
+      ],
+      "saves": [
+        "{data}/wiifitplus/nand"
+      ]
+    }
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}/wiifit"
+      },
+      {
+        "path": "{data}/wiifitplus"
+      }
+    ]
+  }
+}
