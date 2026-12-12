@@ -55,6 +55,8 @@ What the runtime offers, for every game in the project:
 - **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
 - **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64) through a personal APK built on your PC.
 
+In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
+
 ## Playing
 
 **The simulated board:** player one stands on it. The left stick (or W, A, S, D) moves your centre of balance as far as it's pushed, as does the mouse while M is held, or a motion controller held flat and tilted (*Lean with a motion controller*); the left trigger (X) steps off the board, part way or all the way; the right trigger (Left Ctrl) pushes down, as when landing from a jump; B on the keyboard is the board's power button. Your weight is set on the settings menu's Controls page (F1), where the board can be turned off too. The games ask you to step off the board before weighing you: hold the left trigger until they say to step on.
@@ -97,7 +99,7 @@ The board and the Wii Remote are mapped to what you have: the mouse and keyboard
 F1 or Esc (on a controller, Back and Start together) opens the settings menu over the paused game; closing it saves.
 
 - **Controls:** the Balance Board (simulated or off, your weight; a real one's battery), every input of the Wii Remote and the board, rebound by pressing it; controller assignments per player; stick and trigger thresholds, pointer dead zone, rumble strength, volume and background muting, and the sound device (from the next start).
-- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x), true colour; the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report.
+- **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x); the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report. 24-bit colour is enabled by default.
 - **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
 
 The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/<game>` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\<game>`), with `<game>` `wiifit` or `wiifitplus`. Send a capture (F9) or `<game>.log` with any bug report.
@@ -145,7 +147,7 @@ sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbco
 git clone https://github.com/Qilin1066/WiiFit--QilinRecomp && cd WiiFit--QilinRecomp
 ```
 
-then build as above. Use the `low-end` or `original` preset (both draw the console's own picture), keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+then build as above. Set the internal resolution to 1?, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
 
 ## Using the recompiler
 
