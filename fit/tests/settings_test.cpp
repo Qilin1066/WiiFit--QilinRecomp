@@ -16,6 +16,7 @@
 
 #include "settings.hpp"
 #include "qilin/host/pad.hpp"
+#include "qilin/rt/options.hpp"
 
 namespace {
 
@@ -60,17 +61,40 @@ std::string error_of(const std::string& text, bool legacy = false) {
 
 int main() {
     {
+        using qilin::rt::parse_press_timing;
+        const auto tap = parse_press_timing("2.5");
+        const auto held = parse_press_timing("1e+2+1.25");
+        check(tap && tap->start == 2.5 && tap->duration == 0.2 &&
+                  held && held->start == 100.0 && held->duration == 1.25,
+              "press schedules read default and explicit durations, including exponential start times");
+        check(!parse_press_timing("") && !parse_press_timing("4+") && !parse_press_timing("4+0") &&
+                  !parse_press_timing("nan") && !parse_press_timing("4+inf") && !parse_press_timing("1e308+1e308"),
+              "press schedules require complete, finite start and duration values");
+    }
+    {
         fit::Settings display;
         display.scale = 3;
         display.anisotropy = 8;
+        display.scaling = qilin::host::Scaling::stretch;
         const std::string saved = fit::settings_text(display);
         fit::set_original_display(display, true);
+        check(display.scaling == qilin::host::Scaling::fit, "Original keeps the console picture's shape");
         check(display.scale == 1 && display.anisotropy == 1, "Original uses native resolution and filtering");
         check(fit::settings_text(display) == saved, "Original does not change the saved picture settings");
         fit::set_original_display(display, false);
+        check(display.scaling == qilin::host::Scaling::stretch, "leaving Original restores stretch scaling");
         check(display.scale == 3 && display.anisotropy == 8, "leaving Original restores the enhanced settings");
     }
     test_cross_game_settings();
+    {
+        std::vector<std::string> errors;
+        const auto settings = fit::parse_settings_keeping_going("[display]\nvsync = invalid\nvsync = false\nvsync = true\n", errors);
+        check(!settings.vsync && errors.size() == 2 && errors.back().find("set twice") != std::string::npos,
+              "settings recovery keeps the first valid declaration of a key");
+        errors.clear();
+        const auto recovered = fit::parse_settings_keeping_going("[old]\nfuture = \"unterminated\n  [display]\nvsync = false\n", errors);
+        check(!recovered.vsync && errors.size() == 1, "recovery skips unknown section contents until the next header");
+    }
     using fit::Binding;
     namespace host = qilin::host;
     const fit::Settings d = fit::default_settings();
@@ -356,6 +380,13 @@ int main() {
         check(fit::save_settings(dir, changed) && fit::load_settings(dir).look == qilin::host::Look::crt &&
                   !std::filesystem::exists(dir / "wiifit.ini.tmp"),
               "saving, then loading, in a Unicode-named folder");
+        {
+            const auto old_temporary = dir / "wiifit.ini.tmp";
+            std::filesystem::create_directory(old_temporary);
+            check(fit::save_settings(dir, changed) && std::filesystem::is_directory(old_temporary),
+                  "saving uses a fresh temporary without consuming an existing .tmp path");
+            std::filesystem::remove(old_temporary);
+        }
         {
             // wiifit.ini held for a moment while it's replaced (a virus scanner or the search indexer reading
             // it, as they do a file just written; the C runtime's open doesn't share deletion, as theirs
