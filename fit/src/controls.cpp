@@ -148,6 +148,7 @@ void Controls::release_all(host::Display* display) {
     wait_release_ = true;
     {
         std::lock_guard lock(g_input_lock);
+        for (auto& samples : g_real_samples) samples.clear();
         for (RemoteInput& r : g_remote_input) {
             const bool was = r.present;
             const uint32_t seq[2] = {r.strike_seq[0], r.strike_seq[1]};
@@ -207,6 +208,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     BoardInput board_out;
     std::array<RemoteInput, kRemotes> out;
     std::array<std::vector<RealSample>, kRemotes> real_out;
+    std::array<bool, kRemotes> discard_real{};
     uint64_t any_held = 0;
     for (size_t i = 0; i < kRemotes; ++i) {
         Player& pl = players_[i];
@@ -324,10 +326,20 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 const auto remote = [&](motion::Vec3 v) {
                     return pl.sideways && !wii.present ? motion::Vec3{-v.z, -v.x, v.y} : motion::Vec3{v.x, -v.z, v.y};
                 };
-                const double step = pl.real_ns && m.ns > pl.real_ns ? std::min((m.ns - pl.real_ns) * 1e-9, 0.05) : 0.0;
+                constexpr uint64_t kMaxMotionGapNs = 100'000'000;
+                const bool restart_motion = !pl.real_ns || m.ns < pl.real_ns || m.ns - pl.real_ns > kMaxMotionGapNs;
+                // The first reading after a gap gives a new pose. Its rate
+                // says nothing about the time when no readings arrived.
+                const double step = restart_motion ? 0.0 : std::min((m.ns - pl.real_ns) * 1e-9, 0.05);
                 pl.real_ns = m.ns;
+                if (restart_motion) {
+                    pl.real_due = 0;
+                    real_out[i].clear();
+                    discard_real[i] = true;
+                }
                 pl.real_force = remote(a) * (1 / motion::kGravity);
                 pl.real_rate = remote(g);
+                if (restart_motion) real_out[i].push_back({pl.real_force, pl.real_rate});
                 pl.real_due += step;
                 while (pl.real_due >= 1 / motion::kSampleHz) {
                     pl.real_due -= 1 / motion::kSampleHz;
@@ -342,10 +354,13 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             const double n = f.length();
             if (n > 0.7 && n < 1.3) {
                 const float roll = static_cast<float>(pl.sideways ? std::atan2(f.y, f.z) : std::atan2(-f.x, f.z));
-                pl.real_roll += (roll - pl.real_roll) * 0.3f;
+                const double full_turn = 2 * motion::kPi;
+                const double delta = std::remainder(roll - pl.real_roll, full_turn);
+                pl.real_roll = static_cast<float>(std::remainder(pl.real_roll + delta * 0.3, full_turn));
             }
         }
         r.real = pl.real;
+        r.motion_instance = motion_instance;
 
         // The mouse aims directly. The right stick turns the virtual remote at up to 180 degrees/s.
         // (Not while the mouse leans the board: the pointer stays where it was.)
@@ -475,10 +490,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     }
     {
         std::lock_guard lock(g_input_lock);
-        g_remote_input = out;
         g_board_input = board_out;
-        for (size_t i = 0; i < kRemotes; ++i)
-            for (const RealSample& r : real_out[i]) g_real_samples[i].push_back(r);
+        publish_real_motion(out, real_out, discard_real);
     }
     if (display) {
         if (place[0] == -1) {
