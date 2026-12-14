@@ -77,6 +77,7 @@ private:
         // The mouse (where it was last, and where it was when the board's mouse lean was pressed)
         // and a motion controller's gravity, in SDL's axes, for leaning the simulated board.
         float mouse_x = 0, mouse_y = 0, lean_x0 = 0, lean_y0 = 0;
+        uint32_t board_motion_instance = 0;
         motion::Vec3 pad_gravity{0, 1, 0};
     };
     std::vector<Input> bindings_[kControlCount];

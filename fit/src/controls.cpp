@@ -327,7 +327,6 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 const double step = pl.real_ns && m.ns > pl.real_ns ? std::min((m.ns - pl.real_ns) * 1e-9, 0.05) : 0.0;
                 pl.real_ns = m.ns;
                 pl.real_force = remote(a) * (1 / motion::kGravity);
-                pl.pad_gravity = a * (1 / motion::kGravity);
                 pl.real_rate = remote(g);
                 pl.real_due += step;
                 while (pl.real_due >= 1 / motion::kSampleHz) {
@@ -409,9 +408,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
             // all the way. Right side down leans right, the far edge down leans forward.
             if (s.board_motion && ps.motion && display && at != -2 && (!display->sdl_window() || display->focused())) {
-                if (!pl.real)  // (the remote's motion didn't take them)
-                    for (const host::MotionReading& m : display->take_motion(at))
-                        pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                uint32_t board_motion_instance = motion_instance;
+                const auto board_readings = pl.real ? std::vector<host::MotionReading>{}
+                                                    : display->take_motion(at, &board_motion_instance);
+                if (pl.board_motion_instance != board_motion_instance) {
+                    pl.board_motion_instance = board_motion_instance;
+                    pl.pad_gravity = {};
+                }
+                const auto& samples = pl.real ? readings : board_readings;
+                if (!samples.empty()) {
+                    const auto& m = samples.back();
+                    pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                }
                 const motion::Vec3 g = pl.pad_gravity;
                 const double n = g.length();
                 constexpr double kFull = 0.34202014332566873;  // sin 20 degrees
@@ -419,6 +427,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     bx += static_cast<float>(-g.x / n / kFull);
                     by += static_cast<float>(g.z / n / kFull);
                 }
+            } else {
+                pl.board_motion_instance = 0;
+                pl.pad_gravity = {};
             }
             board_out.present = true;
             board_out.x = std::clamp(bx, -1.0f, 1.0f), board_out.y = std::clamp(by, -1.0f, 1.0f);
