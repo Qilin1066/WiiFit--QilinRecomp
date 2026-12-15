@@ -13,6 +13,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-15
+
+- Include the runtime and player-kit fixes integrated on main since the last release candidate.
+
 ### Wii Fit
 
 - **Version 0.1.0**: this project's own numbering starts again (the base project's 0.2.4 is its history below).
