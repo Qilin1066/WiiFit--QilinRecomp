@@ -503,7 +503,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             board_out.present = board_out.real = board_out.real_memory = true;
             std::copy(rb.memory.begin(), rb.memory.end(), board_out.memory.begin());
             board_out.reading = {rb.press, rb.temperature, rb.battery};
-            any_held |= rb.button;
+            any_held |= static_cast<uint64_t>(rb.button);
             board_out.button = rb.button && !wait_release_;
         }
     }
