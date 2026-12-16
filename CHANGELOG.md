@@ -13,7 +13,17 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-16
+
+- **The build's version and platform are now the first line of every log and crash report**, and of what is printed before the game starts: a mistake on the command line, or the game already running.
+- **The settings menu now takes controller and keyboard input every time it is opened, not only the first time** ([issue #11 of Toy Commander QilinRecomp](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/11), the same menu): from the second visit on its window opened without focus, so only the mouse could move in it.
 - **A Switch Pro Controller's or Joy-Con's A is the Wii Remote's A** ([issue #7 of Rhythm Heaven Fever QilinRecomp](https://github.com/Qilin1066/RhythmHeavenFever--QilinRecomp/issues/7)): SDL 3 names a gamepad's buttons by position, and every pad was read as an Xbox pad, so the defaults put the remote's A on the button printed B on a Nintendo pad, and 1 and 2 on its Y and X (a GameCube-style pad had B and X swapped). `pad:A`, `pad:B`, `pad:X` and `pad:Y` are now the buttons printed with those letters wherever SDL reports a pad's four face buttons lettered (`SDL_GetGamepadButtonLabel`, `pad.hpp`'s `face_buttons`); Xbox and PlayStation pads are as before. The ini isn't changed: whoever swapped A and B by hand in it to make up for this sets them back, or puts the controls back to the defaults on the settings menu's Controls page. `qilin_pad_faces_test`, `fit_settings_test`.
+- **The launcher's Volume slider works**: it wrote the volume where the game doesn't read it, so the volume never changed.
+- **The disc folder is found more readily**: the folder Dolphin's Extract Entire Disc makes is taken as it is, a folder at a drive's root (`E:\`) reaches the game whole, and a folder or path with `[ ]` in its name is no longer counted as incomplete. A wrong folder gets a message saying which folder to give, and a wrong disc is named for what it is (the other Wii Fit, another region, another revision).
+- **Saves and settings that can't be written are said on screen**, with the reason in the log, and on Windows a fatal error is shown in a message box when there is no console to read it in.
+- **Controllers and sound**: a controller that can't be opened is reported once, not over and over (and again once it is plugged back in); a chosen sound device that is busy or falls quiet is tried again less and less often, so the sound no longer swaps between it and the default every couple of seconds.
+- **The Balance Board**: reading a board's calibration can no longer run past the board's memory, and the log says whether a real board's calibration passes Wii Fit's own check.
+- **Messages and guides name the right games**: the Mii editor and the log say Miis are shared by the two games (they said all three), the Raspberry Pi tip no longer shows a garbled "1?", and the player and runtime docs give this project's programs, files and folders, not Wii Sports's.
 
 ## [0.1.7] - 2026-12-15
 
