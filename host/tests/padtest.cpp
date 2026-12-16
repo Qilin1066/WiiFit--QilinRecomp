@@ -18,14 +18,14 @@ void check(bool ok, const char* what) {
     if (!ok) ++g_failures;
 }
 
-SDL_JoystickID attach_pad(const char* name) {
+SDL_JoystickID attach_pad(const char* name, Uint16 vendor = 0x045e /* Microsoft */, Uint16 product = 0x0b12 /* Xbox Series */) {
     SDL_VirtualJoystickDesc desc;
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
     desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
     desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-    desc.vendor_id = 0x045e;  // Microsoft
-    desc.product_id = 0x0b12; // Xbox Series controller
+    desc.vendor_id = vendor;
+    desc.product_id = product;
     desc.name = name;
     const auto id = SDL_AttachVirtualJoystick(&desc);
     if (SDL_Joystick* joystick = SDL_OpenJoystick(id)) {
@@ -192,6 +192,22 @@ int main() {
     check(reaches(d, 0), "hysteresis releases at centre");
     SDL_CloseJoystick(j); SDL_DetachVirtualJoystick(returned);
     SDL_CloseJoystick(j2); SDL_DetachVirtualJoystick(second);
+    d.poll();
+
+    // A Switch Pro Controller's buttons are lettered B, A, Y, X from the bottom clockwise
+    // (SDL's labels): the one printed A, east, is A.
+    const SDL_JoystickID nintendo = attach_pad("Virtual Switch Pro controller", 0x057e, 0x2009);
+    j = SDL_OpenJoystick(nintendo);
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_EAST, true);
+    check(reaches(d, h::kPadA), "a Switch pad's A (east) is A");
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_EAST, false);
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_NORTH, true);
+    check(reaches(d, h::kPadB | h::kPadX), "and its B (south) B, its X (north) X");
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_NORTH, false);
+    check(reaches(d, 0), "let go");
+    SDL_CloseJoystick(j); SDL_DetachVirtualJoystick(nintendo);
     d.poll();
     wii_remote(d, false);
     wii_remote(d, true);

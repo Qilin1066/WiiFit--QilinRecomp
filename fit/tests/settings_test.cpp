@@ -134,6 +134,16 @@ int main() {
         check(fit::parse_settings("", s, e) && same(s, d), "an empty file means the defaults");
     }
     {
+        // pad:A is the button printed A: on a Switch Pro Controller (BAYX), its east button.
+        using L = host::FaceLabel;
+        const auto faces = host::face_buttons({L::b, L::a, L::y, L::x});  // south, east, west, north
+        check(!d.controls[fit::kCtlA].empty() && d.controls[fit::kCtlA][0].pad == faces[1] &&
+                  !d.controls[fit::kCtlB].empty() && d.controls[fit::kCtlB][0].pad == faces[0],
+              "the defaults put the remote's A on a Switch pad's A (east) and B on its B (south)");
+        check(d.controls[fit::kCtlOne][0].pad == faces[3] && d.controls[fit::kCtlTwo][0].pad == faces[2],
+              "and 1 on its X (north), 2 on its Y (west)");
+    }
+    {
         fit::Settings s, written = d, back;
         std::string e;
         written.texture_dump = true, written.texture_load = false;
