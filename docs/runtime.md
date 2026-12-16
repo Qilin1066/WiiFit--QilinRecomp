@@ -1,25 +1,24 @@
 # The runtime (roadmap step 3)
 
-How the lifted games run: one shared runtime, three programs, the guest machine, booting, and the native replacements for the libraries each game's plan replaces.
+How the lifted games run: one shared runtime, two programs, the guest machine, booting, and the native replacements for the libraries each game's plan replaces.
 
-## One runtime, three programs
+## One runtime, two programs
 
-Wii Sports, Wii Play and Wii Sports Resort share Nintendo's RP engine and the Revolution SDK, so they share one runtime (`fit/src`) and differ in data:
+Wii Fit and Wii Fit Plus share Nintendo's RP engine and the Revolution SDK, so they share one runtime (`fit/src`) and differ in data:
 
 | Program | Game | Disc | Description | Plan | CMake cache path |
 |---|---|---|---|---|---|
-| `wiisports` | Wii Sports | `RSPE01` rev 1 | `fit/games/RSPE01.cpp` | `data/RSPE01/plan.tsv` | `QILIN_SPORTS_DOL` |
-| `wiiplay` | Wii Play | `RHAE01` rev 1 | `fit/games/RHAE01.cpp` | `data/RHAE01/plan.tsv` | `QILIN_PLAY_DOL` |
-| `wiisportsresort` | Wii Sports Resort | `RZTE01` rev 1 | `fit/games/RZTE01.cpp` | `data/RZTE01/plan.tsv` | `QILIN_RESORT_DOL` |
+| `wiifit` | Wii Fit | `RFNE01` rev 1 | `fit/games/RFNE01.cpp` | `data/RFNE01/plan.tsv` | `QILIN_FIT_DOL` |
+| `wiifitplus` | Wii Fit Plus | `RFPE01` rev 0 | `fit/games/RFPE01.cpp` | `data/RFPE01/plan.tsv` | `QILIN_FIT_PLUS_DOL` |
 
 CMake targets (`CMakeLists.txt`, `fit_game()`):
 
 - **`fit_runtime`**: a static library, compiled once: every `fit/src` source and every game's description. It links the host layer, Dear ImGui, SDL3, the DOL loader and the guest machine.
-- **`fit_game_<exe>`**: one small file, `fit/games/select.cpp` compiled with `-DRP_GAME=<name>`, which defines `fit::game()` as that game's description. It is all that tells the programs apart.
-- **`<exe>`**: the game's program, built when its cache path names the player's `main.dol` and its plan is in `data/<id>/`: `qilin lift` writes the game's C++ into `build/generated/<exe>` (32 files; Wii Sports Resort, about twice the size, 64), compiled with `/MP6` under MSVC (`QILIN_MSVC_MP`) and linked with `fit_game_<exe>` and `fit_runtime`.
+- **`fit_game_<exe>`**: one small file, `fit/games/select.cpp` compiled with `-DFIT_GAME=<name>` (`wii_fit` or `wii_fit_plus`), which defines `fit::game()` as that game's description. It is all that tells the programs apart.
+- **`<exe>`**: the game's program, built when its cache path names the player's `main.dol` and its plan is in `data/<id>/`: `qilin lift` writes the game's C++ into `build/generated/<exe>` (48 files; Wii Fit Plus, about half as large again, 64), compiled with `/MP6` under MSVC (`QILIN_MSVC_MP`) and linked with `fit_game_<exe>` and `fit_runtime`.
 - **`<exe>_link_check`**: without that `main.dol`, the runtime and the selector linked with empty tables (`tools/player-kit/link_check.cpp`), so every compiler checks each program is complete.
 - **`wii_kit`**, **`<exe>_kit_link_check`** (with `QILIN_PLAYER_KIT`, `tools/player-kit/kit.cmake`): the player kit's shared archive, `fit_runtime` and what it links merged into one (`kit/lib/libwii_kit.a`; iOS: `wii_ios_kit`), with each game's `fit_game_<exe>` beside it as `lib<exe>.a`; the link check links each game's program from the two with empty tables.
-- **`fit_test_game`**: the descriptions with Wii Play's chosen, for the unit tests (`fit_*_test`) that compile runtime sources on their own.
+- **`fit_test_game`**: the descriptions with Wii Fit's chosen (`fit_test_game_plus`: Wii Fit Plus's), for the unit tests (`fit_*_test`) that compile runtime sources on their own.
 
 Per game, at run time: the window's title is the game's, the data folder is `qilin/<exe>` in the platform's per-user application data (`host/paths.hpp`, `set_app`; `FIT_SAVE_DIR` overrides it), the settings file `<exe>.ini` and the log `<exe>.log` (`<exe>.old.log` the run before) are in it. Environment variables are shared: `FIT_*`.
 
@@ -28,20 +27,20 @@ Per game, at run time: the window's title is the game's, the data folder is `qil
 Each game is built only from the player's own `main.dol`; nothing derived from it enters the repository.
 
 ```sh
-cmake -S . -B build-game -DQILIN_PLAY_DOL="<extracted Wii Play disc>/sys/main.dol"   # and/or QILIN_SPORTS_DOL, QILIN_RESORT_DOL
-cmake --build build-game --target wiiplay
-build-game/wiiplay "<extracted disc>"      # the folder with sys/ and files/
+cmake -S . -B build-game -DQILIN_FIT_DOL="<extracted Wii Fit disc>/sys/main.dol"   # and/or QILIN_FIT_PLUS_DOL
+cmake --build build-game --target wiifit
+build-game/wiifit "<extracted disc>"       # the folder with sys/ and files/
                                             # --offscreen: draw without a window; --headless: don't draw
 ```
 
-With none of the three, the tree builds the runtime, the link checks and the tests. `tools/build-fit.ps1 -Game <exe>` (the `Play <game>.bat` files) and `./fit.sh sports|play|resort` do the same for players, each game remembering its own disc.
+With neither, the tree builds the runtime, the link checks and the tests. `tools/build-fit.ps1 -Game <exe>` (the `Play <game>.bat` files) and `./fit.sh fit|plus` do the same for players, each game remembering its own disc.
 
 ## The game's description (`fit/src/game.hpp`, `fit/games/<id>.cpp`)
 
 Everything that names a place in a game's code is in its description, as data; the runtime keeps the mechanisms. An address of 0 is one not known yet: what needs it stops and says so, or leaves its feature off.
 
 - **`Game`**: the disc's ID and revision, the program's name and title, the region, the plan's path, the SDK version, the disc's languages (SC's codes: the menu offers these), and the programs.
-- **`Sdk`**: `rvl_2007` (Wii Sports and Wii Play, which link byte-for-byte the same SDK builds) or `rvl_2009` (Wii Sports Resort). A replacement whose guest structures differ between the two branches on `game().sdk`.
+- **`Sdk`**: `rvl_2007` (Wii Fit, close to Wii Sports' SDK) or `rvl_2009` (Wii Fit Plus, close to Wii Sports Resort's). A replacement whose guest structures differ between the two branches on `game().sdk`.
 - **`Program`**: one lifted program: its DOL on the disc and its SHA-256 (checked at start-up), and its tables:
   - `boot` (`BootAddresses`): what `__start` does and the OS globals `OSInit` sets: the stack top and the two small-data bases (from `__init_registers`), `__rom_copy_info` and `__bss_init_info` (from `__init_data`), `__init_user`, `main`, `exit`, `DBInit`, `OSInit`, and OSArena's four globals. Until they are filled, the program stops at start-up naming the description.
   - `hooks`: replacements particular to the program (widescreen and other enhancements, fixes), given to `rt::provide` beside the shared SDK ones.
@@ -139,7 +138,7 @@ Replacements take arguments in `r3`–`r10` and return in `r3` (with `r4` for 64
   - **The retrace:** a timed interrupt at 60 Hz (NTSC) from the host clock. It runs the pre- and post-retrace callbacks and wakes the threads in `VIWaitForRetrace`.
   - **Frame buffers:** `VISetNextFrameBuffer` is recorded for the renderer.
 - **Console output:** `OSGetConsoleType` reports a retail Wii. The C library's console writes go to the debug serial port (`InitializeUART`, `WriteUARTN`), which a retail console doesn't have; here it becomes the game's own log, as `game: ...` lines.
-- **NAND** (`nand.cpp`, v0.11.0): the Wii's flash file system as a folder, `<user folder>/nand/...`. The user folder is the game's data folder, `qilin/<exe>` in the platform's per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiiplay`; until v0.18.0 SDL's `%APPDATA%\Qilin\WiiSports-WiiPlay-QilinComp`, shared by the three games: each copies it at its first run, and it is removed once all three have), or `FIT_SAVE_DIR`.
+- **NAND** (`nand.cpp`, v0.11.0): the Wii's flash file system as a folder, `<user folder>/nand/...`. The user folder is the game's data folder, `qilin/<exe>` in the platform's per-user application data (Windows: `%LOCALAPPDATA%\qilin\wiifit` and `%LOCALAPPDATA%\qilin\wiifitplus`; macOS: `~/Library/Application Support/qilin/<exe>`; Linux: `$XDG_DATA_HOME/qilin/<exe>`, else `~/.local/share/qilin/<exe>`), or `FIT_SAVE_DIR`.
   - **Paths:** absolute or relative to the current directory (the game's home, `/title/00010000/<game ID in hex>/data`, to start with).
   - **Coverage:** create, delete, open, read, write, seek, length, move, type, change directory, the free-space check, and the asynchronous forms, whose callbacks run as interrupts. Errors are NAND's codes.
   - **Safe writes:** the "safe" open writes to a copy in `/tmp`; the close flushes it to the disk and renames it over the save, so a write cut short leaves the old save. Leftover copies are removed at start.
@@ -279,7 +278,7 @@ The main thread turns the pad, the keys and the mouse into the remote's buttons 
 - **Vblank steering** (`main.cpp`, `steer_to_vblank`; Windows): with the retraces locked to the display, the time from each present to the next vblank (DwmGetCompositionTimingInfo) is held at max(3 ms, 1 ms + 4σ) by a PI loop on the retrace clock's speed (`set_retrace_speed`, ±0.2%; Kp 1/s, Ki 0.25/s²), as in Beat the Beat.
 - **Sound** (`host/src/audio.cpp`): the sound waits in a queue of our own (`AudioQueue`), which SDL's device thread empties as it plays (the stream's callback asks for what it needs, so nothing waits inside SDL and the queue's length is exact). It is steered to its target with SDL's frequency ratio (±0.5%, `audio_rate_ratio`): 40 ms, or twice the device's piece and 10 ms where the device takes more than 15 ms at a time. Past twice the target the oldest sound is dropped down to the target, and a queue run dry plays nothing until the target's worth is back; the device is still given all it asks for, the missing part as silence, and each such edge (and a trim) is ramped over 2 ms (`AudioTransitions`), so neither clicks. A device that won't start, or that SDL fails on, is retried every second while the game plays on silently; one chosen by name that stops asking for sound for a second (unplugged) is given up for the system's default. Before (to 2026-11-21) the queue was SDL's, dropped only over 200 ms and "dry" only when SDL reported exactly nothing queued: after either side stopped for a moment (the sound device under load) the queue stayed that much longer, 110-200 ms, heard as sound lagging the picture, and at 0.5% it took minutes to play off. The log's sound line has the target, the times it ran dry, and how much was dropped. `FIT_AUDIO=1` gives a headless run its sound (with `SDL_AUDIO_DRIVER=dummy` in tests); `qilin_frame_times_test` checks the queue's rules.
 - **Where the time goes**: the renderer writes GPU timestamps at the start and end of each frame's command buffer (`RecorderStats::gpu_ns`); `Display::take_present_stats()` is the time spent waiting to present. `report_timing` in main.cpp puts them, the recording and drawing times and the sound queue under F3's graph each second and in the log each 5 s.
-- **Logs and crashes** (`runtime/include/qilin/rt/report.hpp`): rt::log and rt::fatal also write to `<exe>.log` in the user folder (`<exe>.old.log` the run before). The crash handler (signals; Windows' unhandled-exception filter; std::terminate) reports with the registers and back chain of the guest thread it happened on (`set_thread_cpu`, set by start_game and each guest thread's host thread). A watchdog thread in main.cpp logs a game that draws nothing for 10 s unpaused, or a main loop stopped for 5 s.
+- **Logs and crashes** (`runtime/include/qilin/rt/report.hpp`): rt::log and rt::fatal also write to `<exe>.log` in the user folder (`<exe>.old.log` the run before), which starts with the build, `<the game> QilinRecomp <version> (<OS> <arch>)` (`set_build`), named again in a fatal error's or a crash's report. The crash handler (signals; Windows' unhandled-exception filter; std::terminate) reports with the registers and back chain of the guest thread it happened on (`set_thread_cpu`, set by start_game and each guest thread's host thread). A watchdog thread in main.cpp logs a game that draws nothing for 10 s unpaused, or a main loop stopped for 5 s.
 - **Dynamic blend state** (`Gpu::dynamic_blend`, `dynamic_logic`): with VK_EXT_extended_dynamic_state3 the renderer keys pipelines on `base_key` (topology, depth output, vertex layout; the logic op only where it's static) and sets blending per draw (`set_dynamic_blend`, again after each copy, whose pipelines don't have it dynamic); the full keys are still what `pipelines.keys` remembers.
 - **Measuring**: `Display::frame_times()` keeps the intervals between new frames presented (`host/include/qilin/host/frame_times.hpp`, 1200 frames); F3 or `performance_overlay` shows them, and the log has them and the retraces' lateness every 5 s.
 

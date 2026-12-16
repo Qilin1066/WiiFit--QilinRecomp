@@ -1,11 +1,11 @@
-// The Mii database (RFL_DB.dat): one for all three games, with a set of
+// The Mii database (RFL_DB.dat): one for both games, with a set of
 // starter Miis so nobody has to bring their own, and the player's own Miis
 // when they bring a copy or make them in the settings menu (mii_editor.cpp).
 //
 // The games' Mii library (RFL, RVLFaceLib, lifted) reads
 // /shared2/menu/FaceLib/RFL_DB.dat through NAND. Its face parts
 // (RFL_Res.dat) come from each game's own disc (Common/Kokeshi/common.carc),
-// so nothing else of the console's is needed. On a Wii the three games share
+// so nothing else of the console's is needed. On a Wii the two games share
 // that one file; here each game has its own flash folder, so the database
 // lives once beside the games' data folders (qilin/miis/database/RFL_DB.dat,
 // shared_folder()) and is copied into the game's flash at each start
@@ -150,7 +150,7 @@ bool write_all(const std::filesystem::path& p, std::span<const uint8_t> data);
 
 using Log = std::function<void(const std::string&)>;
 
-// Where the database shared by the three games is: qilin/miis beside the
+// Where the database shared by both games is: qilin/miis beside the
 // games' data folders (qilin/<game>), or <FIT_SAVE_DIR>/miis when that names
 // the data folder.
 std::filesystem::path shared_folder();

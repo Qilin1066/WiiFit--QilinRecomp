@@ -216,6 +216,12 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     std::array<std::vector<RealSample>, kRemotes> real_out;
     std::array<bool, kRemotes> discard_real{};
     bool analog_held = false;
+    // The press thresholds (analog.hpp's axis_pressed) in the units PadState carries: a stick's axes have
+    // the pointer dead zone taken out first, the triggers are raw.
+    const float stick_zone = static_cast<float>(std::min(s.pointer_deadzone, 95u)) / 100.0f;
+    const float stick_press = static_cast<float>(std::clamp(s.stick_threshold, 5u, 95u)) / 100.0f;
+    const float stick_held = std::max(0.0f, (stick_press - stick_zone) / (1.0f - stick_zone));
+    const float trigger_held = static_cast<float>(std::clamp(s.trigger_threshold, 5u, 95u)) / 100.0f;
     uint64_t any_held = 0;
     for (size_t i = 0; i < kRemotes; ++i) {
         Player& pl = players_[i];
@@ -261,10 +267,11 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         any_held |= held;
         any_held |= wii.buttons;
         if (wait_release_) {
-            // Small resting-stick drift must not keep the release gate closed.
-            const auto moved = [](float x, float y) { return x * x + y * y > 0.15f * 0.15f; };
-            analog_held |= moved(ps.left_x, ps.left_y) || moved(ps.right_x, ps.right_y) ||
-                           moved(wii.stick_x, wii.stick_y) || ps.left_trigger > 0.10f || ps.right_trigger > 0.10f;
+            // Held means past the player's own press thresholds, as for the D-pad and LT/RT: a resting
+            // trigger or a stick drifting under them never reads as pressed, so it can't keep the gate shut.
+            const auto moved = [&](float x, float y) { return std::max(std::fabs(x), std::fabs(y)) > stick_held; };
+            analog_held |= moved(ps.left_x, ps.left_y) || moved(ps.right_x, ps.right_y) || moved(wii.stick_x, wii.stick_y) ||
+                           ps.left_trigger > trigger_held || ps.right_trigger > trigger_held;
 #if defined(QILIN_ANDROID)
             analog_held |= moved(touch.stick_x, touch.stick_y);
             touch = {};

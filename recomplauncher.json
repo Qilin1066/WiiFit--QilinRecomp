@@ -134,7 +134,7 @@
       "in": "wiifit",
       "group": "Wii Fit",
       "slider": {
-        "key": "sound/volume",
+        "key": "controls/volume",
         "min": 0,
         "max": 100,
         "step": 1
@@ -169,7 +169,7 @@
       "in": "wiifitplus",
       "group": "Wii Fit Plus",
       "slider": {
-        "key": "sound/volume",
+        "key": "controls/volume",
         "min": 0,
         "max": 100,
         "step": 1

@@ -41,25 +41,29 @@ $games = [ordered]@{
     "wiifitplus" = @{ Title = "Wii Fit Plus"; Id = "RFPE01"; Revision = 0; Variable = "QILIN_FIT_PLUS_DOL" }
 }
 function Get-DiscFile([string]$name) { Join-Path $build "disc-$name.txt" }
+# Paths are taken literally (-LiteralPath): a folder named "Wii Fit [RFNE01]" isn't a wildcard.
 function Test-Disc([string]$folder) {
-    $folder -and (Test-Path (Join-Path $folder "sys/main.dol") -PathType Leaf) -and
-        (Test-Path (Join-Path $folder "sys/fst.bin") -PathType Leaf) -and (Test-Path (Join-Path $folder "files") -PathType Container)
+    $folder -and (Test-Path -LiteralPath (Join-Path $folder "sys/main.dol") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $folder "sys/fst.bin") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $folder "files") -PathType Container)
 }
+# One argument for Start-Process, quoted so the program gets it whole: a trailing backslash (a
+# drive's root, "E:\") is doubled, or it would escape the closing quote.
+function Format-Argument([string]$value) { '"' + ($value -replace '(\\+)$', '$1$1') + '"' }
 $exeSuffix = if ($onWindows) { ".exe" } else { "" }
 function Find-Program([string]$name) {
-    @((Join-Path $build "Release/$name$exeSuffix"), (Join-Path $build "$name$exeSuffix")) | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+    @((Join-Path $build "Release/$name$exeSuffix"), (Join-Path $build "$name$exeSuffix")) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
 
 $title = $games[$Game].Title
 $discFile = Get-DiscFile $Game
 if ($Play -and -not $All -and -not $Disc -and -not $ChooseDisc -and -not $Pull) {
     $built = Find-Program $Game
-    if ($built -and (Test-Path $discFile -PathType Leaf)) {
-        $last = (Get-Content $discFile -Raw).Trim()
+    if ($built -and (Test-Path -LiteralPath $discFile -PathType Leaf)) {
+        $last = (Get-Content -LiteralPath $discFile -Raw).Trim()
         if (-not (Test-Disc $last)) {
             throw "The remembered disc is incomplete or moved: use -ChooseDisc to select an extracted disc."
         }
-        Start-Process -FilePath $built -ArgumentList "`"$last`"" -WorkingDirectory (Split-Path -Parent $built)
+        Start-Process -FilePath $built -ArgumentList (Format-Argument $last) -WorkingDirectory (Split-Path -Parent $built)
         exit 0
     }
     Write-Host "$title isn't built yet: building it now. The first build takes 10 to 40 minutes."
@@ -110,18 +114,18 @@ $discs = [ordered]@{}
 if ($All) {
     foreach ($name in $games.Keys) {
         $file = Get-DiscFile $name
-        if (Test-Path $file -PathType Leaf) {
-            $last = (Get-Content $file -Raw).Trim()
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $last = (Get-Content -LiteralPath $file -Raw).Trim()
             if (Test-Disc $last) { $discs[$name] = $last }
             else { Write-Host "$($games[$name].Title): the remembered disc $last is incomplete or moved: skipped." -ForegroundColor Yellow }
         }
     }
     if ($discs.Count -eq 0) { throw "no game has been built here yet: double-click one of the Play .bat files first" }
 } else {
-    if (-not $Disc -and -not $ChooseDisc -and (Test-Path $discFile)) { $Disc = (Get-Content $discFile -Raw).Trim() }
+    if (-not $Disc -and -not $ChooseDisc -and (Test-Path -LiteralPath $discFile)) { $Disc = (Get-Content -LiteralPath $discFile -Raw).Trim() }
     while (-not (Test-Disc $Disc)) {
         if ($Disc) {
-            if ((Split-Path -Leaf $Disc) -eq "sys" -and (Test-Path (Join-Path $Disc "main.dol"))) { $Disc = Split-Path -Parent $Disc; continue }
+            if ((Split-Path -Leaf $Disc) -eq "sys" -and (Test-Path -LiteralPath (Join-Path $Disc "main.dol"))) { $Disc = Split-Path -Parent $Disc; continue }
             Write-Host "$Disc is incomplete: choose the folder Dolphin's Extract Entire Disc made (it holds sys/main.dol, sys/fst.bin and files)." -ForegroundColor Yellow
         }
         if (-not $onWindows) { throw "give the extracted disc with -Disc <folder>" }
@@ -138,7 +142,7 @@ if ($All) {
 # Built for this PC's own processor (QILIN_NATIVE: AVX2 and FMA where it has them).
 $configure = @("-S", $root, "-B", $build, "-DQILIN_NATIVE=ON")
 foreach ($name in $discs.Keys) { $configure += "-D$($games[$name].Variable)=$(Join-Path $discs[$name] 'sys\main.dol')" }
-if ($onWindows -and -not (Test-Path (Join-Path $build "CMakeCache.txt"))) { $configure += @("-G", "Visual Studio 17 2022", "-A", "x64") }
+if ($onWindows -and -not (Test-Path -LiteralPath (Join-Path $build "CMakeCache.txt"))) { $configure += @("-G", "Visual Studio 17 2022", "-A", "x64") }
 if (-not $onWindows) { $configure += "-DCMAKE_BUILD_TYPE=Release" }
 Invoke-Step "Configuring" "cmake" $configure
 foreach ($name in $discs.Keys) {
@@ -153,8 +157,8 @@ foreach ($name in $discs.Keys) {
     Write-Host "Built: $program" -ForegroundColor Green
     if ($Run -and -not $All) {
         Write-Host "Starting $t..."
-        Start-Process -FilePath $program -ArgumentList "`"$($discs[$name])`"" -WorkingDirectory (Split-Path -Parent $program)
+        Start-Process -FilePath $program -ArgumentList (Format-Argument $discs[$name]) -WorkingDirectory (Split-Path -Parent $program)
     } else {
-        Write-Host "Run it with:  & `"$program`" `"$($discs[$name])`""
+        Write-Host "Run it with:  & `"$program`" $(Format-Argument $discs[$name])"
     }
 }

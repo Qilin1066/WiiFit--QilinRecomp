@@ -21,7 +21,7 @@ namespace {
 ConsoleSettings g_settings;
 
 // The language asked for if the disc has it, else the disc's first (English on
-// all three USA discs): a game given one it has no text for shows none.
+// both USA discs): a game given one it has no text for shows none.
 uint32_t language() {
     const auto have = game().languages;
     for (uint8_t l : have)

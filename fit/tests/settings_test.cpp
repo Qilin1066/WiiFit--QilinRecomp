@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -56,6 +57,29 @@ std::string error_of(const std::string& text, bool legacy = false) {
 }
 
 #include "settings_cross_regressions.inc"
+
+// Every setting recomplauncher.json (the RecompLauncher frontend's description) writes into the
+// game's settings file, as "section/name": a slider's key at its minimum, or a choice's value,
+// must read: a section or name the game doesn't know sets the whole file aside as .ini.bad.
+void check_frontend_keys() {
+    std::ifstream in(std::filesystem::path(FIT_SOURCE_DIR) / "recomplauncher.json", std::ios::binary);
+    const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(!json.empty(), "recomplauncher.json is read");
+    // "key": "section/name", ... "min": N (a slider), and "section/name": "value" (defaults and choices).
+    const std::regex slider(R"re("key"\s*:\s*"([a-z_]+)/([a-z_0-9]+)"[^}]*?"min"\s*:\s*(-?[0-9.]+))re");
+    const std::regex value(R"re("([a-z_]+)/([a-z_0-9]+)"\s*:\s*"([^"]*)")re");
+    int keys = 0;
+    for (const std::regex* r : {&slider, &value})
+        for (auto it = std::sregex_iterator(json.begin(), json.end(), *r); it != std::sregex_iterator(); ++it) {
+            const std::smatch& m = *it;
+            const std::string text = "[" + m[1].str() + "]\n" + m[2].str() + " = " + m[3].str() + "\n";
+            const std::string error = error_of(text);
+            if (!error.empty()) std::printf("  %s/%s = %s: %s\n", m[1].str().c_str(), m[2].str().c_str(), m[3].str().c_str(), error.c_str());
+            check(error.empty(), "a setting recomplauncher.json writes is one the game reads");
+            ++keys;
+        }
+    check(keys > 0, "recomplauncher.json has settings to check");
+}
 
 }  // namespace
 
@@ -514,6 +538,7 @@ int main() {
         check(!fit::save_settings(dir / "not-a-folder", kept), "and saving there says it failed");
         std::filesystem::remove_all(dir);
     }
+    check_frontend_keys();
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
     return g_failures ? 1 : 0;
 }

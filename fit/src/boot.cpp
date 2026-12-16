@@ -6,8 +6,12 @@
 #include "boot.hpp"
 
 #include <cstdio>
+#include <cstring>
+#include <span>
+#include <string>
 #include <vector>
 
+#include "disc_folder.hpp"
 #include "dol.hpp"
 #include "game.hpp"
 #include "os.hpp"
@@ -86,18 +90,22 @@ void load_game(const std::filesystem::path& folder) {
     const Game& g = game();
     const Program& program = g.main_program();
     set_game_folder(folder);
+    const auto boot_path = folder / "sys" / "boot.bin";
+    const std::vector<uint8_t> boot = read_file(boot_path);
+    // Which disc it is, before main.dol's SHA-256, which only says "not the supported build".
+    if (const std::string problem = disc_header_problem(qilin::utf8_path(boot_path), boot, g, {&games::wii_fit, &games::wii_fit_plus});
+        !problem.empty())
+        rt::fatal(nullptr, "%s", problem.c_str());
     const auto dol_path = folder / program.dol;
     auto dol = qilin::Dol::load(dol_path);
     if (!dol) rt::fatal(nullptr, "%s: %s", qilin::utf8_path(dol_path).c_str(), dol.error().c_str());
     if (dol->sha256 != program.sha256)
-        rt::fatal(nullptr, "%s isn't the supported build (%s, %s, %s revision %u): SHA-256 %s", qilin::utf8_path(dol_path).c_str(), g.title,
-                  g.region, g.id, unsigned(g.revision), dol->sha256.c_str());
+        rt::fatal(nullptr, "%s isn't the supported build (%s, %s, %s revision %u): SHA-256 %s. The disc's header says it is that disc, so "
+                  "its main.dol was changed (a mod, or a bad extraction): extract the disc again from an unmodified image",
+                  qilin::utf8_path(dol_path).c_str(), g.title, g.region, g.id, unsigned(g.revision), dol->sha256.c_str());
     // The image covers every section and the BSS; bytes outside the sections are zero.
     std::memcpy(rt::guest_ptr(dol->base()), dol->image().data(), dol->image().size());
 
-    const std::vector<uint8_t> boot = read_file(folder / "sys" / "boot.bin");
-    if (boot.size() < 0x20 || std::memcmp(boot.data(), g.id, 6) != 0)
-        rt::fatal(nullptr, "%s isn't %s's disc header (%s)", qilin::utf8_path(folder / "sys" / "boot.bin").c_str(), g.title, g.id);
     write_boot_info(std::span(boot).first(0x20));
     place_fst();
 }

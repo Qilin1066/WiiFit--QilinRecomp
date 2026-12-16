@@ -102,7 +102,7 @@ F1 or Esc (on a controller, Back and Start together) opens the settings menu ove
 - **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x); the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report. 24-bit colour is enabled by default.
 - **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
 
-The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/<game>` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\<game>`), with `<game>` `wiifit` or `wiifitplus`. Send a capture (F9) or `<game>.log` with any bug report.
+The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/<game>` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\<game>`; macOS: `~/Library/Application Support/qilin/<game>`; Linux: `~/.local/share/qilin/<game>`, or under `$XDG_DATA_HOME`), with `<game>` `wiifit` or `wiifitplus`. A save that can't be written there (a full disk, a read-only or synced folder) is said on screen with what to do. Send a capture (F9) or `<game>.log` with any bug report.
 
 ### Texture packs
 
@@ -137,6 +137,8 @@ cmake --build build-game --parallel --target wiifit   # or wiifitplus
 build-game/wiifit "<Wii Fit disc>"
 ```
 
+The game takes the folder holding `sys` and `files`, the folder Dolphin's *Extract Entire Disc* made around it (it uses the `DATA` partition inside), or the disc's `sys` folder. Given a disc image, a folder missing part of the disc, the other game's disc, or another region's or revision's, it stops and says which, and what to do (on Windows in a message box too when it was started without a console to read).
+
 `-DQILIN_SANITIZE=address,undefined` builds with the sanitizers (GCC, Clang). CI builds and tests on every platform in the Status table (graphics tests under Xvfb and Mesa on Linux), runs the scheduler, save and audio tests under ASan/UBSan and the decoder sweep, and checks the committed SPIR-V shaders against their sources.
 
 **Raspberry Pi 4** (4 GB or more, 64-bit Raspberry Pi OS based on Debian 13 "Trixie"):
@@ -147,7 +149,7 @@ sudo apt install git cmake g++-14 libx11-dev libxext-dev libwayland-dev libxkbco
 git clone https://github.com/Qilin1066/WiiFit--QilinRecomp && cd WiiFit--QilinRecomp
 ```
 
-then build as above. Set the internal resolution to 1?, keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
+then build as above. Set the internal resolution to 1x (`internal_scale = 1`), keep vsync on, and play full screen (F11). `tools/check/arm64_build.sh` cross-builds everything for the Pi's Cortex-A72.
 
 ## Using the recompiler
 
@@ -184,7 +186,7 @@ build/qilin --version
 
 ## Versions and changes
 
-Releases are tagged `vX.Y.Z` on GitHub, one release for both games, and every release is recorded in [`CHANGELOG.md`](CHANGELOG.md). The version lives in one place, `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be the first build that plays all three games.
+Releases are tagged `vX.Y.Z` on GitHub, one release for both games, and every release is recorded in [`CHANGELOG.md`](CHANGELOG.md). The version lives in one place, `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be the first build that plays both games.
 
 ## Licence
 

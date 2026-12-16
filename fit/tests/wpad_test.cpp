@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "board.hpp"
 #include "boot.hpp"
 #include "controls.hpp"
 #include "input.hpp"
@@ -124,5 +125,11 @@ int main() {
         call(c, "WPADiControlMpls", 4);
         check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
     }
+    // The board's calibration read: a range that wraps past 2^32 is refused, not read from far past
+    // the board's 256 bytes of memory (the check is made before the board's presence).
+    c.r[3] = fit::board::kChannel, c.r[4] = kStatus, c.r[5] = 0xFFFFFFF0u, c.r[6] = 0x20, c.r[7] = 0;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADGetBLCalibration") == 0) p.fn(c);
+    check(c.r[3] == 0xFFFFFFFEu, "WPADGetBLCalibration refuses an address range that wraps");
     return failures ? 1 : 0;
 }

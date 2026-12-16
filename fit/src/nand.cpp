@@ -3,7 +3,7 @@
 // <user folder>/nand/... with the guest's paths below it (the user folder is
 // the game's own data folder). The game's own data lives in its home
 // directory, /title/00010000/<the disc ID's first four letters, in hex>/data
-// (Wii Sports: /title/00010000/52535045/data); the Miis the games share on a
+// (Wii Fit: /title/00010000/52464e45/data); the Miis the games share on a
 // console, in /shared2/menu/FaceLib (mii_db.hpp).
 //
 // Guest structures (RVL SDK, nand.h): a NANDFileInfo holds the file
@@ -25,6 +25,8 @@
 #include <system_error>
 #include <vector>
 #include <limits>
+#include <mutex>
+#include <utility>
 
 #include "boot.hpp"
 #include "save_history.hpp"
@@ -57,11 +59,29 @@ fs::path g_root;
 std::string g_current;
 std::vector<bool> g_write_failed, g_dirty;
 std::vector<FILE*> g_files;  // by descriptor
-std::array<uint32_t, 15> g_owners{};  // guest NANDFileInfo addresses for active slots
+std::array<uint32_t, 15> g_owners{};  // by descriptor: the guest NANDFileInfo it was opened with (0: free)
 std::vector<fs::path> g_paths;
 std::vector<uint32_t> g_modes;  // by descriptor: NANDOpen's access, 1 read, 2 write, 3 both
 std::vector<fs::path> g_safe_targets;  // by descriptor: for a safe open's copy, the file it replaces on close
+std::vector<bool> g_leaked;  // by descriptor: left open when its NANDFileInfo was opened again (leak_descriptor)
+std::vector<bool> g_warned;  // by descriptor: its failed write was said already (save_failed), so its close isn't again
 constexpr const char* kSafeSuffix = ".safe";
+
+// A save that couldn't be written: in the log, and kept for the window to say on screen
+// (take_save_warning) with what to do about it, as few players read the log.
+std::mutex g_warning_lock;
+std::string g_warning;
+void save_failed(const fs::path& file, const std::string& why) {
+    rt::log("saves: %s couldn't be written (%s)", qilin::utf8_path(file).c_str(), why.c_str());
+    const std::lock_guard lock(g_warning_lock);
+    // (In lines: the notice isn't wrapped.)
+    g_warning = "A save couldn't be written: " + qilin::utf8_path(file.filename()) + " (" + why + ").\n"
+                "Free some disk space, or check that the data folder can be written (not read-only,\n"
+                "nor held by a sync or backup program): " + qilin::utf8_path(g_root.parent_path()) + "\n"
+                "The copies kept from before each save are on the settings menu's Game page.";
+}
+// What the last failed write's errno says (a full disk, a folder made read-only).
+std::string errno_text(int error) { return error ? std::strerror(error) : "the system gave no reason"; }
 
 std::string guest_string(uint32_t a) { return reinterpret_cast<const char*>(rt::guest_ptr(a)); }
 
@@ -178,18 +198,44 @@ int32_t do_delete(const std::string& path) {
     fs::remove_all(p, ec);
     return ec ? kAccess : kOk;
 }
+// A NANDFileInfo opened again while it is still open. The SDK's NANDOpen (and its private, async
+// and safe opens) never looks at what the info held: on success it writes the new descriptor over
+// the old one, which IOS keeps open, out of the game's reach, holding its place among the 15 until
+// the console restarts (NANDClose closes only the descriptor the info holds now). So here the old
+// descriptor's slot stays taken for good, but its host file is closed: on Windows a file left open
+// would make a later safe close's rename onto that save fail, which IOS's rename doesn't. What a
+// plain open wrote stays written; a safe open's copy is dropped, never swapped in, as its close
+// never comes. Said in the log, as it's the game's leak.
+void leak_descriptor(size_t fd, uint32_t info) {
+    const bool safe = !g_safe_targets[fd].empty();
+    rt::log("saves: NANDFileInfo %08X opened again without a close: its descriptor %u on %s is left open, as the Wii "
+            "leaves it%s", info, static_cast<unsigned>(fd), qilin::utf8_path(g_paths[fd]).c_str(),
+            safe ? " (its safe write is never swapped in)" : "");
+    FILE* f = g_files[fd];
+    const bool dirty = g_dirty[fd] && !safe && !g_write_failed[fd];
+    bool ok = !dirty || rt::sync_file(f);
+    ok = std::fclose(f) == 0 && ok;
+    std::error_code ec;
+    if (safe) fs::remove(safe_copy(g_safe_targets[fd], fd), ec);
+    else if (!ok) rt::log("saves: %s: what the open left behind wrote may not be on the disk", qilin::utf8_path(g_paths[fd]).c_str());
+    if (ok && dirty && g_paths[fd].lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal())
+        mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
+    g_safe_targets[fd].clear();
+    g_files[fd] = nullptr;
+    g_owners[fd] = 0;
+    g_leaked[fd] = true;
+}
 // mode: 1 read, 2 write, 3 both. `safe` (and writing): through a copy, swapped in on close.
 int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe = false) {
-    if (!info || mode < 1 || mode > 3 || odd_path(path) ||
-        std::find(g_owners.begin(), g_owners.end(), info) != g_owners.end()) return kInvalid;
+    if (!info || mode < 1 || mode > 3 || odd_path(path)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
     if (!fs::is_regular_file(p, ec)) return fs::exists(p, ec) ? kInvalid : kNoExists;
     size_t fd = 0;
-    while (fd < g_files.size() && g_files[fd]) ++fd;
+    while (fd < g_files.size() && (g_files[fd] || g_leaked[fd])) ++fd;
     if (fd >= g_owners.size()) return kMaxFd;  // the Wii's limit on open files
-    if (fd == g_files.size()) { g_files.push_back(nullptr); g_safe_targets.emplace_back(); g_paths.emplace_back(); g_modes.push_back(0); g_write_failed.push_back(false); g_dirty.push_back(false); }
-    g_write_failed[fd] = g_dirty[fd] = false;
+    if (fd == g_files.size()) { g_files.push_back(nullptr); g_safe_targets.emplace_back(); g_paths.emplace_back(); g_modes.push_back(0); g_write_failed.push_back(false); g_dirty.push_back(false); g_leaked.push_back(false); g_warned.push_back(false); }
+    g_write_failed[fd] = g_dirty[fd] = g_warned[fd] = false;
     safe = safe && mode != 1;
     fs::path open_path = p;
     if (safe) {
@@ -206,6 +252,9 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
         if (safe) fs::remove(open_path, ec);
         return kAccess;
     }
+    // (Only an open that succeeds writes the info: one that fails leaves its open descriptor usable.)
+    if (const auto before = std::find(g_owners.begin(), g_owners.end(), info); before != g_owners.end())
+        leak_descriptor(static_cast<size_t>(before - g_owners.begin()), info);
     g_files[fd] = f;
     g_owners[fd] = info;
     g_paths[fd] = p;
@@ -227,8 +276,11 @@ int32_t do_close(uint32_t info) {
         // Written in place: on the disk before the game is told it's closed, as the console's
         // flash is (and as a safe write, the Mii database and the settings are), so a power cut
         // just after a save doesn't take it.
+        errno = 0;
         bool ok = !g_write_failed[fd] && (!g_dirty[fd] || rt::sync_file(f));
         ok = std::fclose(f) == 0 && ok;
+        // (A failed write was said as it failed; one that only the flush or close finds is said here.)
+        if (!ok && !g_warned[fd]) save_failed(g_paths[fd], "flushing it to the disk failed: " + errno_text(errno));
         // The Mii database written (its hidden part): shared with the other games (mii_db.hpp).
         if (ok && g_dirty[fd] && g_paths[fd].lexically_normal() == (g_root / mii::kDatabasePath).lexically_normal())
             mii::game_wrote([](const std::string& line) { rt::log("%s", line.c_str()); });
@@ -246,8 +298,9 @@ int32_t do_close(uint32_t info) {
     }
     if (synced) rt::rename_file(copy, target, ec);
     if (!synced || ec) {
-        rt::log("saves: %s couldn't be written (%s): the one before it is kept", qilin::utf8_path(target).c_str(),
-                synced ? ec.message().c_str() : "writing, flushing or backing it up failed");
+        if (!g_warned[fd])
+            save_failed(target, (synced ? "replacing it failed: " + ec.message() : std::string("writing, flushing or backing it up failed")) +
+                                    "; the one before it is kept");
         fs::remove(copy, ec);
         return kAccess;
     }
@@ -275,19 +328,31 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
     if (!len) return 0;
     if (!g_dirty[fd] && g_safe_targets[fd].empty()) {
         std::string error;
-        if (!backup_save(g_root, g_paths[fd], error)) { rt::log("saves: %s", error.c_str()); return kAccess; }
+        if (!backup_save(g_root, g_paths[fd], error)) {
+            // (Refused, as the save would be written over without its copy: said as a failed write.)
+            if (!g_warned[fd]) save_failed(g_paths[fd], "a copy of it couldn't be kept before writing over it: " + error);
+            g_warned[fd] = true;
+            return kAccess;
+        }
     }
+    // A write that fails is said once per open (save_failed), with what the system says of it.
+    const auto failed = [&](const char* what) {
+        g_write_failed[fd] = true;
+        if (!g_warned[fd]) save_failed(g_paths[fd], what + errno_text(errno));
+        g_warned[fd] = true;
+    };
     // A write after a read needs the stream positioned between them (C's rule for a FILE opened for
     // both: without it the write may land elsewhere or fail); a write is flushed below, so a read
     // after one needs nothing more.
+    errno = 0;
     if (!rt::seek_file(f, 0, SEEK_CUR)) {
-        g_write_failed[fd] = true;
+        failed("positioning it failed: ");
         return kAccess;
     }
     const size_t n = std::fwrite(rt::guest_ptr(buf), 1, len, f);
     const bool flushed = std::fflush(f) == 0;
     g_dirty[fd] = true;
-    if (!flushed || n != len) g_write_failed[fd] = true;
+    if (!flushed || n != len) failed("writing it failed: ");
     return flushed && n == len ? static_cast<int32_t>(n) : kAccess;
 }
 int32_t do_seek(uint32_t info, int32_t offset, uint32_t whence) {  // 0 start, 1 current, 2 end
@@ -485,6 +550,11 @@ const Hle kReplacements[] = {
 }  // namespace
 
 void nand_init() { init_root(); }
+
+std::string take_save_warning() {
+    const std::lock_guard lock(g_warning_lock);
+    return std::exchange(g_warning, {});
+}
 
 std::span<const rt::Provided> nand_replacements() {
     static const auto list = resolve(kReplacements);

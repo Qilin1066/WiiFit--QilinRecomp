@@ -25,6 +25,7 @@
 #include "qilin/host/audio.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/path.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 
 #ifndef FIT_VERSION
@@ -223,7 +224,13 @@ bool Menu::take_reload_textures() {
 
 void Menu::save() {
     s_.fullscreen = display_.fullscreen();
-    if (!save_settings(folder_, s_)) qilin::rt::log("the settings can't be saved to %s", qilin::utf8_path(settings_file(folder_)).c_str());
+    if (save_settings(folder_, s_)) return;
+    const std::string file = qilin::utf8_path(settings_file(folder_));
+    qilin::rt::log("the settings can't be saved to %s", file.c_str());
+    // (When saving is off for this run, the start said so already: settings.cpp's load_settings.)
+    if (s_.save_allowed)
+        notify("The settings couldn't be saved: they last until the game closes. Check that the data folder can be\n"
+               "written (not read-only, nor held by a sync or backup program, with some disk space free):\n" + file);
 }
 
 bool Menu::handle(const void* event) {
@@ -529,7 +536,7 @@ void Menu::finish_capture(bool exiting) {
     const std::string exe = game().exe;
     tar.add(name + "/" + exe + ".ini", settings.data(), settings.size());
     tar.add_file(name + "/" + exe + ".log", folder_ / (exe + ".log"));  // (main.cpp; on iPadOS too, host/src/ios.cpp)
-    std::string info = std::string(game().title) + " QilinRecomp " + FIT_VERSION + "\n";
+    std::string info = std::string(game().title) + " QilinRecomp " + FIT_VERSION + " (" + qilin::rt::platform() + ")\n";
     info += "graphics device: " + display_.device_name() + "\n";
     info += "internal resolution: " + std::to_string(running_scale_) + "x\n";
     const host::FrameTimes::Summary ft = display_.frame_times().summary();

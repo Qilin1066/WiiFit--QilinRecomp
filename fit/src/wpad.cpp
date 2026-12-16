@@ -198,6 +198,18 @@ void connect(uint32_t ch) {
             p.nunchuk = g_remote_input[ch].nunchuk;
             p.motion_plus_available = !g_remote_input[ch].native || g_remote_input[ch].motion_plus;
         }
+        // A real board's calibration as read, against the check Wii Fit makes of it (board.hpp): one
+        // that fails it (a read gone wrong) leaves the game waiting at the board's set-up, with
+        // nothing on screen to say why. Said once a connection, in the log.
+        if (p.is_board && p.board_real && !p.connected) {
+            const board::Calibration cal = board::calibration(g_board_memory);
+            if (board::checksum_ok(g_board_memory))
+                rt::log("board: a real Balance Board connects; its calibration passes Wii Fit's check (at 0 kg its sensors read %u %u %u %u)",
+                        unsigned(cal.at[0][0]), unsigned(cal.at[0][1]), unsigned(cal.at[0][2]), unsigned(cal.at[0][3]));
+            else
+                rt::log("board: a real Balance Board connects, but its calibration fails the checksum Wii Fit checks it by, so the game "
+                        "won't finish setting it up: its memory was likely read wrong. Turn the board off, and connect it again");
+        }
         p.connected = true;
         p.dev = device_for(p);
         if (p.connect_cb) guest_callback(c, p.connect_cb, ch, kErrNone);
@@ -702,8 +714,8 @@ void WPADGetBLReg(Cpu& c) {  // (chan, u8* out, addr, cb): one register, A40020-
 }
 void WPADGetBLCalibration(Cpu& c) {  // (chan, u8* out, addr, len, cb): within A40024-A4003F or A40050-A4006F
     const uint32_t ch = c.r[3], out = c.r[4], addr = c.r[5], len = c.r[6] & 0xFFFF, cb = c.r[7];
-    const uint32_t last = addr + len - 1;
-    if (!len || !((addr >= 0x24 && last < 0x40) || (addr >= 0x50 && last < 0x70))) {
+    const uint32_t last = addr + len - 1;  // (an address near 2^32 wraps it: last < addr is refused too)
+    if (!len || last < addr || !((addr >= 0x24 && last < 0x40) || (addr >= 0x50 && last < 0x70))) {
         c.r[3] = kErrBusy;
         return;
     }

@@ -1,4 +1,4 @@
-// The Mii database shared by the three games (mii_db.hpp).
+// The Mii database Wii Fit and Wii Fit Plus share (mii_db.hpp).
 #include "mii_db.hpp"
 
 #include <algorithm>
@@ -634,7 +634,7 @@ unsigned import_drops_locked(const fs::path& data_folder, const fs::path& shared
             // the file just copied in): a plain rename failed then, the drop stayed, and every start
             // imported it again, over the Miis made since.
             qilin::rt::rename_file(drop, done, ec);
-            log("Miis: imported " + std::to_string(count_miis(d)) + " Miis from " + qilin::utf8_path(drop) + " for all three games" +
+            log("Miis: imported " + std::to_string(count_miis(d)) + " Miis from " + qilin::utf8_path(drop) + " for both games" +
                 (ec ? " (it can't be renamed, " + ec.message() + ": remove it, or the next start imports it again over any Miis made meanwhile)"
                     : " (now " + qilin::utf8_path(done.filename()) + ")"));
             ec.clear();
@@ -694,7 +694,7 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
         std::vector<uint8_t> own;
         if (read_valid(target, own) && count_miis(own) > 0) {
             shared = whole(own);
-            log("Miis: this game's " + std::to_string(count_miis(own)) + " Miis are now shared by all three games");
+            log("Miis: this game's " + std::to_string(count_miis(own)) + " Miis are now shared by both games");
         } else {
             shared = starter_database();
             log("Miis: no Miis yet, so " + std::to_string(count_miis(shared)) +

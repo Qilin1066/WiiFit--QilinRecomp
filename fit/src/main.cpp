@@ -1,4 +1,4 @@
-// The recompiled game: wiisports, wiiplay or wiisportsresort, one program per
+// The recompiled game: wiifit or wiifitplus, one program per
 // game, each this file and the shared runtime with its own lifted code and its
 // game's description (game.hpp).
 //
@@ -43,6 +43,7 @@
 #include "gx.hpp"
 #include "gpu.hpp"
 #include "controls.hpp"
+#include "disc_folder.hpp"
 #include "input.hpp"
 #include "menu.hpp"
 #include "os.hpp"
@@ -448,6 +449,10 @@ int main(int argc, char** argv) {
 #endif
     namespace rt = qilin::rt;
     qilin::host::set_app(fit::game().exe, fit::game().title);  // the data folder, qilin/<exe>
+    // The build (rt::build: the game, its version and the platform), first in the log, before a usage
+    // error, and named in a fatal error's or a crash's report (which may be sent on its own, or be all
+    // that is left of a log past its 64 MiB).
+    rt::set_build((std::string(fit::game().title) + " QilinRecomp " FIT_VERSION).c_str());
     // Windows: the arguments in UTF-8 from the UTF-16 command line, not the
     // ANSI code page (a disc folder named in Japanese, or one with accents on a Japanese system).
     const qilin::CommandLine command_line(argc, argv);
@@ -474,6 +479,7 @@ int main(int argc, char** argv) {
         if (argc >= 4) {
             const auto times = rt::parse_integer<int>(argv[3]);
             if (!times) {
+                std::fprintf(stderr, "%s\n", rt::build());
                 std::fprintf(stderr, "--bench-record: invalid count: %s\n", argv[3]);
                 return 2;
             }
@@ -491,6 +497,7 @@ int main(int argc, char** argv) {
         if (argc >= 5) {
             const auto loops = rt::parse_integer<int>(argv[4]);
             if (!loops) {
+                std::fprintf(stderr, "%s\n", rt::build());
                 std::fprintf(stderr, "--render-dff: invalid count: %s\n", argv[4]);
                 return 2;
             }
@@ -510,6 +517,7 @@ int main(int argc, char** argv) {
     }
     const char* exe = fit::game().exe;
     if (!folder) {
+        std::fprintf(stderr, "%s\n", rt::build());
         std::fprintf(stderr, "usage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
                              "       %s --bench-record <file.dff> [times] | --render-dff <file.dff> <out.ppm> [loops]\n"
                              "       %s --check-speaker <folder>\n", exe, exe, exe);
@@ -522,7 +530,7 @@ int main(int argc, char** argv) {
     if (!bench_dff && !render_dff && !check_speaker && !qilin::host::lock_user_folder(3000)) {
         const std::string text = std::string(qilin::host::app_title()) + " is already running with the data folder " + qilin::utf8_path(qilin::host::user_folder()) +
                                  ". Close it first: two copies would overwrite each other's saves and settings.";
-        std::fprintf(stderr, "%s: %s\n", exe, text.c_str());
+        std::fprintf(stderr, "%s\n%s: %s\n", rt::build(), exe, text.c_str());
         if (!headless && !offscreen) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, qilin::host::app_title(), text.c_str(), nullptr);
         return 3;
     }
@@ -559,11 +567,22 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    // The build, first in the log and named again in a fatal error's or a crash's report (which may
-    // be sent on its own, or be all that is left of a log past its 64 MiB).
-    static const std::string build = std::string(fit::game().title) + " QilinRecomp " FIT_VERSION;
-    rt::set_build(build.c_str());
-    rt::log("%s", build.c_str());
+#if defined(_WIN32)
+    // A fatal error (a disc folder that isn't one, a file that can't be read) in a box too, when
+    // the game has a window and nobody reads its output: started from Explorer, a shortcut or the
+    // Play .bat files, its console closes with it and takes the message along. Not when stderr
+    // goes to a file or a pipe: the launcher shows run-errors.log itself, and the tests read it.
+    if (!headless && !offscreen && !bench_dff && !render_dff && !check_speaker) {
+        const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+        if (err == nullptr || err == INVALID_HANDLE_VALUE || GetFileType(err) == FILE_TYPE_CHAR) {
+            static const std::string where = "\n\nThe log has more: " + qilin::utf8_path(qilin::host::user_folder() / (std::string(exe) + ".log"));
+            rt::on_fatal([](const char* message) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, fit::game().title, (message + where).c_str(), nullptr);
+            });
+        }
+    }
+#endif
+    rt::log("%s", rt::build());  // (the build, first in the log)
     rt::init({std::span(qilin::gen::kFunctions, qilin::gen::kFunctionCount),
               std::span(qilin::gen::kReplaced, qilin::gen::kReplacedCount)});
     rt::provide(fit::os_replacements());
@@ -636,7 +655,12 @@ int main(int argc, char** argv) {
     std::string restore_error;
     if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error))
         rt::fatal(nullptr, "save recovery: %s", restore_error.c_str());
-    fit::load_game(qilin::native_path(folder));
+    // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
+    // else what is wrong with it and what to do, before any file of it is opened (disc_folder.hpp).
+    const fit::DiscFolder disc = fit::find_disc_folder(qilin::native_path(folder));
+    if (!disc.problem.empty()) rt::fatal(nullptr, "%s", disc.problem.c_str());
+    if (!disc.note.empty()) rt::log("%s", disc.note.c_str());
+    fit::load_game(disc.folder);
     fit::nand_init();  // the flash and the shared Miis: the games open NAND files without NANDInit
     if (check_speaker) std::_Exit(check_speaker_decoder());
 
@@ -856,6 +880,8 @@ int main(int argc, char** argv) {
             if (fit::android_touch::take_menu_request()) menu->request_toggle();  // (the app's Settings button)
 #endif
             menu->tick();
+            // A save that couldn't be written (nand.cpp): on screen, with what to do about it.
+            if (const std::string warning = fit::take_save_warning(); !warning.empty()) menu->notify(warning, 30000);
 #if defined(QILIN_ANDROID)
             // The open menu has every touch: the overlay hides, and holds nothing for the game.
             fit::android_touch::update_ui(menu->is_active(), menu->is_active());

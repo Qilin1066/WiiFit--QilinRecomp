@@ -433,7 +433,7 @@ if(NOT QILIN_SANITIZE)
     target_link_libraries(qilin_crash_report_test PRIVATE qilin_rt qilin_warnings)
     add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
     set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
-        PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3")
+        PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
     set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
@@ -508,6 +508,7 @@ set_tests_properties(fit_guest_clock_test PROPERTIES TIMEOUT 30)
 add_executable(fit_settings_test fit/tests/settings_test.cpp fit/src/settings.cpp)
 target_include_directories(fit_settings_test PRIVATE fit/src host/include)
 target_link_libraries(fit_settings_test PRIVATE fit_test_game qilin_rt qilin_warnings)
+target_compile_definitions(fit_settings_test PRIVATE FIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # recomplauncher.json's keys
 qilin_tool(fit_settings_test)
 add_test(NAME fit_settings_test COMMAND fit_settings_test)
 
@@ -835,6 +836,13 @@ target_include_directories(fit_board_test PRIVATE fit/src)
 target_link_libraries(fit_board_test PRIVATE qilin_warnings)
 qilin_tool(fit_board_test)
 add_test(NAME fit_board_test COMMAND fit_board_test)
+# The disc folder the game is given: taken as extracted, from its DATA partition or its sys folder;
+# a disc image or an incomplete folder refused with what to do (fit/src/disc_folder.hpp).
+add_executable(fit_disc_folder_test fit/tests/disc_folder_test.cpp)
+target_include_directories(fit_disc_folder_test PRIVATE fit/src)
+target_link_libraries(fit_disc_folder_test PRIVATE qilin_paths qilin_warnings)
+qilin_tool(fit_disc_folder_test)
+add_test(NAME fit_disc_folder_test COMMAND fit_disc_folder_test)
 
 # Android's touch controls: the overlay's buttons, stick and lean pad as the player's controls and
 # the simulated board's, and the Settings button, without Android (fit/src/android_touch.cpp, touch.hpp).
