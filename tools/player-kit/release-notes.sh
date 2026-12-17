@@ -14,7 +14,7 @@ The games want a Wii Balance Board: a real one connected over the computer's Blu
 | Windows | WiiFit--QilinRecomp-$version-windows-x64.zip |
 | Linux | WiiFit--QilinRecomp-$version-linux-x86_64.tar.gz, -linux-arm64.tar.gz |
 | Mac (and iPad through it) | WiiFit--QilinRecomp-$version-macos.dmg |
-| Android (experimental, ARM64) | WiiFit--QilinRecomp-$version-wiifit-android.apk (Wii Fit), WiiFit--QilinRecomp-$version-wiifitplus-android.apk (Wii Fit Plus) |
+| Android (experimental, ARM64) | WiiFit--QilinRecomp-$version-android.apk |
 
 On Windows: unzip it, open the folder and double-click Play Wii Fit.
 
@@ -22,7 +22,7 @@ On Linux: unpack it and double-click Play Wii Fit. The arm64 tarball is for ARM 
 
 On a Mac (macOS 14.5 or newer, Apple silicon or Intel): open the dmg and drag Wii Fit onto Applications, then open it. The app isn't signed by an Apple developer account, so the first time macOS stops it: open System Settings, Privacy & Security, click Open Anyway beside the app's name and confirm; macOS asks only once. The games are compiled with Apple's own compiler: if the Mac doesn't have Apple's command line tools yet, the app offers Apple's installer.
 
-On Android (experimental: Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver; not yet tested on a real device by the maintainer): each game is its own app, wiifit-android.apk or wiifitplus-android.apk; install the APK on the phone (Android asks you to allow installs from your browser or file manager), choose your extracted disc's folder (the one holding sys and files; the app takes an extracted folder only) and tap Build game: the phone builds the game from your disc with the compiler the app carries, which takes a while and needs several GB of free space. Then tap Play. The board is the simulated one only, leaned by touch.
+On Android (experimental: Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver; not yet tested on a real device by the maintainer): one app for the two games; install the APK on the phone (Android asks you to allow installs from your browser or file manager), choose your extracted disc's folder (the one holding sys and files; the app takes an extracted folder only): the app tells which game it is. Tap Build game: the phone builds that game from your disc with the compiler the app carries, which takes a while and needs several GB of free space. Then tap Play. The app holds one game at a time: choose the other game's disc to switch (each game keeps its saves). If you installed 0.2.0's Wii Fit APK, this one updates it in place; 0.2.0's Wii Fit Plus APK stays a separate app, with its saves: keep it installed until you no longer need them (see the README). The board is the simulated one only, leaned by touch.
 
 Changes: CHANGELOG.md.
 TEXT

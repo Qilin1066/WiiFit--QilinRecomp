@@ -13,6 +13,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- **Android: one APK for the two games**, `WiiFit--QilinRecomp-<version>-android.apk`, instead of one per game: as the desktop downloads, the app tells which game the disc you choose is (each game's `qilin identify --build`, as the launcher asks it) and builds that game on the phone. It holds one game at a time: choosing the other game's disc replaces the copy and builds that one; each game's saves and settings stay apart in the app. One build per release instead of two, and one download.
+- **If you installed 0.2.0's per-game APKs:** the new app's id is the Wii Fit app's (`io.github.qilin1066.wiifit.device`), so it updates that app in place, its disc copy and saves kept (tap **Build game** once). The Wii Fit Plus app (`io.github.qilin1066.wiifitplus.device`) is left as it is and keeps working; its saves are in that app's private storage, which the new app can't read, and uninstalling it deletes them: keep it installed while you want those saves.
+
 ## [0.2.0] - 2026-12-17
 
 - Tests no longer fail only because other builds are loading the computer: the guest clock's four-reader test waits with atomic wait/notify instead of spinning with yields (10 to 80 s under load, past its 30 s limit; now about 1 s); the thread model's safe-point checks loop until the alarm's thread has run (up to 30 s) instead of a fixed 100 ms; the periodic-backlog check bounds the next firing by times read before and after it instead of one read late; the thread tests' limit is 300 s (0.3 s idle, 107 s measured with every core busy); the GPU test waits up to 30 s for the renderer thread instead of 200 tries of 10 ms (limit 120 s).
