@@ -5,16 +5,16 @@
 set -eu
 version=$1
 cat <<TEXT
-Wii Fit and Wii Fit Plus in one download for each system. You need your own copy of each game you want to play (the USA release: Wii Fit RFNE01 revision 1, Wii Fit Plus RFPE01 revision 0), as a disc image (.wbfs, .iso or .rvz, which your own Dolphin unpacks) or extracted into a folder with Dolphin (Properties, Filesystem, Extract Entire Disc). The launcher lists the two games: choose a game's disc, or drag either onto the window, and it builds that game from it in a few minutes. No game data is in the downloads.
+Wii Fit and Wii Fit Plus in one download for each system. You need your own copy of each game you want to play, the USA release: Wii Fit RFNE01 revision 1, Wii Fit Plus RFPE01 revision 0. Another region or revision (Europe, Japan, Korea) is recognised but can't be built yet: each needs a library plan of its own (see the README). The disc can be an image (.rvz, .wia, .wbfs, .iso, .gcz or .ciso) or the folder you extracted it into with Dolphin (the one holding sys and files). The download reads .rvz and .wia itself; for the encrypted .wbfs, .iso, .gcz and .ciso, the launcher downloads Dolphin's disc tool once and runs it in the background: nothing to install, and nothing is uploaded. On Linux, those four need an installed Dolphin (Flatpak or your distribution's package), or convert the image to .rvz once (Dolphin: right-click the game, Convert File). The launcher lists the two games: choose a game's disc, or drag either onto the window, and it builds that game from it in a few minutes. No game data is in the downloads.
 
-The games want a Wii Balance Board: a real one connected over the computer's Bluetooth, or one simulated from a gamepad's left stick. The board support is new and experimental.
+The games want a Wii Balance Board: a real one connected over the computer's Bluetooth, or a simulated one moved with a gamepad's stick and triggers or the keyboard. The board support is new and experimental.
 
 | System | Download |
 |---|---|
 | Windows | WiiFit--QilinRecomp-$version-windows-x64.zip |
 | Linux | WiiFit--QilinRecomp-$version-linux-x86_64.tar.gz, -linux-arm64.tar.gz |
 | Mac (and iPad through it) | WiiFit--QilinRecomp-$version-macos.dmg |
-| Android (experimental, ARM64) | WiiFit--QilinRecomp-$version-android-setup-windows-x64.zip, -android-arm64.zip |
+| Android (experimental, ARM64) | WiiFit--QilinRecomp-$version-wiifit-android.apk (Wii Fit), WiiFit--QilinRecomp-$version-wiifitplus-android.apk (Wii Fit Plus) |
 
 On Windows: unzip it, open the folder and double-click Play Wii Fit.
 
@@ -22,7 +22,7 @@ On Linux: unpack it and double-click Play Wii Fit. The arm64 tarball is for ARM 
 
 On a Mac (macOS 14.5 or newer, Apple silicon or Intel): open the dmg and drag Wii Fit onto Applications, then open it. The app isn't signed by an Apple developer account, so the first time macOS stops it: open System Settings, Privacy & Security, click Open Anyway beside the app's name and confirm; macOS asks only once. The games are compiled with Apple's own compiler: if the Mac doesn't have Apple's command line tools yet, the app offers Apple's installer.
 
-On Android (experimental: Android 13 or newer, ARM64, a Vulkan 1.3 GPU driver; not yet tested on a physical device by the maintainer): extract the android-setup-windows-x64.zip on a Windows PC, open Set up Wii Fit for Android, choose your extracted disc's folder and it builds a personal app for that game, which you copy to your phone with the folder. The board is the simulated one, leaned by touch. android-arm64.zip builds the same by hand (its README.txt). No game code or playable app is distributed.
+On Android (experimental: Android 13 or newer, an ARM64 phone or tablet with a Vulkan 1.3 driver; not yet tested on a real device by the maintainer): each game is its own app, wiifit-android.apk or wiifitplus-android.apk; install the APK on the phone (Android asks you to allow installs from your browser or file manager), choose your extracted disc's folder (the one holding sys and files; the app takes an extracted folder only) and tap Build game: the phone builds the game from your disc with the compiler the app carries, which takes a while and needs several GB of free space. Then tap Play. The board is the simulated one only, leaned by touch.
 
 Changes: CHANGELOG.md.
 TEXT
