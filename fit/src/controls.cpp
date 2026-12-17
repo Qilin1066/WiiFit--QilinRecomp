@@ -35,10 +35,11 @@ constexpr float kPointerPerRadian = 4.0f;  // a motion controller's turn to the 
 constexpr double kTiltFull = 85 * kDeg;   // a tilt control held: nose up nearly upright (Boxing's guard), or a deep lean
 
 // The scene the game is in, for the log and for scene-dependent controls: RPSysSceneMgr's current
-// scene's ID (+0x18), the manager's pointer at the game's Game::scene_manager; -1 before it's made.
+// scene's ID (+0x18), the manager's pointer where the build's description says (game.hpp's
+// EngineAddresses); -1 where that isn't known, or before it's made.
 bool guest_pointer(uint32_t p) { return (p >= 0x80000000u && p < 0x817FFFE0u) || (p >= 0x90000000u && p < 0x93FFFFE0u); }
 int scene() {
-    const uint32_t at = game().scene_manager;
+    const uint32_t at = game().main_program().engine.scene_manager;
     if (!rt::guest_base() || !at) return -1;
     const uint32_t mgr = rt::peek32(at);
     return guest_pointer(mgr) ? static_cast<int>(rt::peek32(mgr + 0x18)) : -1;

@@ -5,11 +5,13 @@
 // the reset code and a launch code in low memory, and can hand over to it).
 // Its data, read when a profile begins, is missing, as on a Wii without the
 // channel; the rest a start from the disc doesn't reach, and if one is
-// reached the run stops with its name rather than go on wrongly.
+// reached the run stops with its name rather than go on wrongly. Their
+// addresses are each build's description's (game.hpp's FitSdkAddresses).
 #include "sdk_fit.hpp"
 
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include "game.hpp"
 #include "os.hpp"
@@ -46,25 +48,25 @@ void channel_data(Cpu& c) {
     c.r[3] = static_cast<uint32_t>(-106);
 }
 
-const rt::Provided kFit[] = {
-    {0x801302B4u, "NAND content open (801302B4)", nand_content_open},
-    {0x80135E1Cu, "OS title launch (80135E1C)", launch_title},
-    {0x8013E8ECu, "save space check (8013E8EC)", save_space_check},
-    {0x8013F564u, "channel data read (8013F564)", channel_data},
-};
-const rt::Provided kFitPlus[] = {
-    {0x801418A0u, "NAND content open (801418A0)", nand_content_open},
-    {0x80147750u, "OS title launch (80147750)", launch_title},
-    {0x8014FF60u, "save space check (8014FF60)", save_space_check},
-    {0x80150C10u, "channel data read (80150C10)", channel_data},
-};
-
 }  // namespace
 
+// Where each is in the running build: its description's (game.hpp's FitSdkAddresses; another
+// build's found by their shape when it was lifted). One not known is left out.
 std::span<const rt::Provided> sdk_fit_replacements() {
-    if (std::strcmp(game().id, "RFNE01") == 0) return kFit;
-    if (std::strcmp(game().id, "RFPE01") == 0) return kFitPlus;
-    return {};
+    static const std::vector<rt::Provided> list = [] {
+        const FitSdkAddresses& a = game().main_program().fit_sdk;
+        const rt::Provided all[] = {
+            {a.nand_content_open, "NAND content open (the Wii Fit Channel's)", nand_content_open},
+            {a.title_launch, "OS title launch", launch_title},
+            {a.save_space_check, "save space check", save_space_check},
+            {a.channel_data, "channel data read (the Wii Fit Channel's)", channel_data},
+        };
+        std::vector<rt::Provided> out;
+        for (const rt::Provided& p : all)
+            if (p.address) out.push_back(p);
+        return out;
+    }();
+    return list;
 }
 
 }  // namespace fit

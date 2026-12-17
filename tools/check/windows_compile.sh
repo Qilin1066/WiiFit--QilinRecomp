@@ -16,7 +16,7 @@ out=${1:-build-windows-check}
 mkdir -p "$out"
 cxx="x86_64-w64-mingw32-g++-posix -std=c++23 -O2 -Wall -Wextra -Wpedantic -Wshadow -Werror -static"
 inc="-Iruntime/include -Ihost/include -Ifit/src"
-games="fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/select.cpp -DFIT_GAME=wii_fit"
+games="fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/all.cpp fit/games/select.cpp -DFIT_GAME=wii_fit"
 $cxx $inc -o "$out/threads_test.exe" fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp fit/src/priority.cpp $games runtime/src/*.cpp
 $cxx $inc -o "$out/settings_test.exe" fit/tests/settings_test.cpp fit/src/settings.cpp $games runtime/src/*.cpp
 echo "Windows build of the runtime, thread model and settings: ok ($out)"

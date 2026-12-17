@@ -78,6 +78,18 @@ int main() {
               rt::peek32(buffer) == 0x12345678u, "ESP content calls report the missing IOS service and leave the buffer alone");
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "save.dat");
     check(call("NANDCreate", path) == 0 && call("NANDCreate", path) == -6, "create and duplicate");
+    // One home for every region's disc (nand.cpp's one_home): Wii Fit's European (RFNP) and Japanese
+    // (RFNJ) title folders are the USA one's on the host; another game's aren't.
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52464e50/data/europe.dat");
+    check(call("NANDCreate", buffer) == 0 && fs::exists(folder / "nand/title/00010000/52464e45/data/europe.dat") &&
+              !fs::exists(folder / "nand/title/00010000/52464e50") && call("NANDDelete", buffer) == 0,
+          "a European disc's save is kept in the USA disc's folder");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52464e4a/data");
+    check(call("NANDChangeDir", buffer) == 0, "so is a Japanese disc's");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52535045/data");
+    check(call("NANDChangeDir", buffer) == -12, "another game's folder is its own");
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "/title/00010000/52464e45/data");
+    check(call("NANDChangeDir", buffer) == 0 && call("NANDCreate", path) == -6, "and back home");
     check(call("NANDOpen", path, info, 0) == -8 && call("NANDOpen", path, info, 4) == -8, "invalid open modes rejected");
     // A name a host would read as a separator or a drive never reaches the host's folders.
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(buffer)), "..\\..\\outside.dat");

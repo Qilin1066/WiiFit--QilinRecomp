@@ -20,6 +20,14 @@ constexpr Program kPrograms[] = {
                  .rom_copy_info = 0x80006624u, .bss_init_info = 0x800066B4u, .init_user = 0x80150F40u,
                  .main = 0x801D8B24u, .exit = 0x80150FB0u, .db_init = 0x8011E6C0u, .os_init = 0x801428F0u},
         .gx_load_pos_mtx_imm = 0x80133B80u,  // GXLoadPosMtxImm
+        // sdk_fit.cpp's: the channel's content open (from CNT 8011E2F0), the title launch, the room
+        // check before a save (from 802ECFB8) and the channel's data read.
+        .fit_sdk = {.nand_content_open = 0x801418A0u, .title_launch = 0x80147750u, .save_space_check = 0x8014FF60u,
+                    .channel_data = 0x80150C10u},
+        // KPAD's channels, as KPADSetSensorHeight (80136D90) keeps the height in them.
+        .kpad = {.base = 0x80800840u, .stride = 1392, .height = 232},
+        // WBC's zero points (WBCSetZEROPoint, 801883D0) and calibration, for FIT_BOARD_LOG.
+        .board_log = {.wbc_zero = 0x80810890u, .wbc_calibration = 0x80810830u},
     },
 };
 
@@ -33,6 +41,7 @@ const Game wii_fit_plus = {
     .region = "USA",
     .plan = "data/RFPE01/plan.tsv",
     .sdk = Sdk::rvl_2009,
+    .family = Family::wii_fit_plus,
     .languages = kLanguages,
     .programs = kPrograms,
 };

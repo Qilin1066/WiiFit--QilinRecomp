@@ -6,6 +6,13 @@
 // (Wii Fit: /title/00010000/52464e45/data); the Miis the games share on a
 // console, in /shared2/menu/FaceLib (mii_db.hpp).
 //
+// One home for every region's disc of a game: the title folders of its
+// American, European, Japanese and Korean discs (RFNE, RFNP, RFNJ, RFNK) are
+// one folder on the host, the supported build's (52464e45 for Wii Fit,
+// 52465045 for Wii Fit Plus), so a save carries over from one region's disc
+// to another's. The game is still told its own home (NANDGetHomeDir); only
+// where the files are kept is shared.
+//
 // Guest structures (RVL SDK, nand.h): a NANDFileInfo holds the file
 // descriptor at +0 (here, an index into the open files); a NANDCommandBlock
 // holds the user's data at +0 and, for an asynchronous call, its callback at
@@ -22,6 +29,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 #include <limits>
@@ -108,7 +116,31 @@ std::string absolute(const std::string& path) {
     for (const auto& p : parts) out += "/" + p;
     return out.empty() ? "/" : out;
 }
-fs::path host_path(const std::string& guest) { return g_root / absolute(guest).substr(1); }
+// An absolute guest path with any region's title folder of one of this port's games made that game's
+// supported build's (above): /title/00010000/52464e50/... (RFNP) is /title/00010000/52464e45/... (RFNE).
+std::string one_home(std::string path) {
+    static constexpr std::string_view kTitles = "/title/00010000/";
+    if (path.size() < kTitles.size() + 8 || path.compare(0, kTitles.size(), kTitles) != 0) return path;
+    if (path.size() > kTitles.size() + 8 && path[kTitles.size() + 8] != '/') return path;
+    const std::string_view title = std::string_view(path).substr(kTitles.size(), 8);
+    for (const Game* g : all_games()) {  // (the supported builds first: a game's first is its home)
+        char want[9];
+        std::snprintf(want, sizeof want, "%02x%02x%02x", unsigned(g->id[0]), unsigned(g->id[1]), unsigned(g->id[2]));
+        if (title.substr(0, 6) != want) continue;
+        for (const char region : {'E', 'P', 'J', 'K'}) {
+            char hex[3];
+            std::snprintf(hex, sizeof hex, "%02x", unsigned(region));
+            if (title.substr(6) == hex) {
+                std::snprintf(hex, sizeof hex, "%02x", unsigned(g->id[3]));
+                path.replace(kTitles.size() + 6, 2, hex);
+                break;
+            }
+        }
+        break;
+    }
+    return path;
+}
+fs::path host_path(const std::string& guest) { return g_root / one_home(absolute(guest)).substr(1); }
 // A path with a character a host reads as a separator or a drive ('\\', ':'): `..\..\x` or `C:x`
 // would leave the flash's folder on Windows. The console's own names have neither; the callers
 // answer as for any malformed path (as Rhythm Heaven Fever's NAND does).
@@ -125,7 +157,7 @@ void init_root() {
     g_root = qilin::host::user_folder() / "nand";
     g_current = home_dir();
     std::error_code ec;
-    fs::create_directories(g_root / g_current.substr(1), ec);
+    fs::create_directories(g_root / one_home(g_current).substr(1), ec);
     if (!ec) fs::create_directories(g_root / "tmp", ec);  // (not over the first's error: it clears ec when it succeeds)
     if (ec) rt::fatal(nullptr, "can't create the save folder %s: %s", qilin::utf8_path(g_root).c_str(), ec.message().c_str());
     // A safe write cut short last time: its copy goes, the save it would have replaced stays.
@@ -403,7 +435,7 @@ int32_t do_change_dir(const std::string& path) {
     if (odd_path(path)) return kInvalid;
     const std::string a = absolute(path);
     std::error_code ec;
-    if (!fs::is_directory(g_root / a.substr(1), ec)) return kNoExists;
+    if (!fs::is_directory(g_root / one_home(a).substr(1), ec)) return kNoExists;
     g_current = a;
     return kOk;
 }

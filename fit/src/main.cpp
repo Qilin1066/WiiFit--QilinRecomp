@@ -54,6 +54,7 @@
 #include "sdk_fit.hpp"
 #include "speaker.hpp"
 #include "game.hpp"
+#include "qilin/rt/lifted_build.hpp"
 #include "qilin/command_line.hpp"
 #include "qilin/host/paths.hpp"
 #include "qilin/path.hpp"
@@ -116,7 +117,12 @@ extern const ::qilin::rt::FunctionEntry kFunctions[];
 extern const unsigned kFunctionCount;
 extern const ::qilin::rt::ReplacedEntry kReplaced[];
 extern const unsigned kReplacedCount;
+// The build lifted (its build_record.cpp, lifted_build.hpp): what game() describes.
+extern const ::qilin::lifted::Build kLiftedBuild;
 }  // namespace qilin::gen
+namespace {
+[[maybe_unused]] const bool g_lifted_build_known = (qilin::lifted::g_build = &qilin::gen::kLiftedBuild, true);
+}  // namespace
 
 namespace {
 bool g_display_locked = false;  // the retraces run at the display's refresh (or a whole fraction of it)
@@ -465,7 +471,7 @@ int main(int argc, char** argv) {
     // sleep to a retrace could end a whole frame late. Ended with the process.
     timeBeginPeriod(1);
 #endif
-    fit::tune_process();  // Windows 11: no throttling when the window is hidden or covered
+    fit::tune_process();  // Windows: above-normal priority; no throttling when the window is hidden or covered
     // The main loop presents frames: ahead of shader compiles and cache saves.
     fit::set_this_thread_priority(fit::Priority::high);
     bool headless = false, offscreen = false;
@@ -799,6 +805,13 @@ int main(int argc, char** argv) {
     }
     const uint64_t every = std::max<uint64_t>(1, rt::env_integer<uint64_t>("FIT_DUMP_EVERY").value_or(60));
     uint64_t sequence = 0, shown = 0;
+    // The wait for a frame to draw ends at VI's next retrace too, which is then shown at once: a
+    // retrace while the main thread waited showed its picture only when a frame came or the
+    // wait's 4 ms ran out, so pictures reached the screen 0-5 ms after their retrace (as measured
+    // in Punch-Out!! QilinRecomp, whose fights' 1% low went from 47 to 54-57 fps with this).
+    static const uint64_t* vi_seen = nullptr;
+    vi_seen = &sequence;
+    const auto vi_ahead = +[] { return fit::xfb_sequence() != *vi_seen; };
     // Pictures between frames (interp.hpp): when the newest frame came, what VI shows, and the
     // clock for presents that nothing else paces. FIT_PRESENT_HZ stands in for a display's
     // refresh where there is none (--offscreen), for tests; FIT_DUMP_BURST: see the dump.
@@ -956,7 +969,7 @@ int main(int argc, char** argv) {
         bool frame_came = false;
         // Draw what the guest recorded, then show what VI shows.
         for (int i = 0; i < 2; ++i)  // what's queued (two at most), then on to showing
-            if (auto f = waiting_frame ? std::move(waiting_frame) : fit::gx::next_frame(between ? 0 : i == 0 ? 4 : 0)) {
+            if (auto f = waiting_frame ? std::move(waiting_frame) : fit::gx::next_frame(between ? 0 : i == 0 ? 4 : 0, vi_ahead)) {
                 for (const auto& c : f->copies)
                     if (c.to_xfb) xfb_widening[c.dest & 0x1FFFFFFFu] = f->widening;
                 if (between) {  // drawn as ever, and kept: the pictures until the next one are blended towards it
@@ -1029,7 +1042,10 @@ int main(int argc, char** argv) {
             } else if (vsynced) {
                 // The present itself waits for the display; the picture is seen at the next vblank.
                 uint64_t vblank = 0, period = 0;
-                if (fit::display_vblank(vblank, period) && period) seen = vblank + ((now > vblank ? (now - vblank) / period : 0) + 1) * period;
+                // The first vblank from now: DWM's may be one still ahead (priority.cpp), which is that one
+                // itself, not a refresh after it (that put every picture's phase a whole refresh late).
+                if (fit::display_vblank(vblank, period) && period)
+                    seen = now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period;
             } else {
                 // No vsync, or no window: a clock at the display's rate (60 if that isn't known).
                 const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : 60.0));

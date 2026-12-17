@@ -67,18 +67,11 @@ constexpr RealSample kStillRemote{{0, 0, 1}, {}};
 // puts the pointer where the player points has to use the same: it is read from KPAD's channel (the level KPADSetSensorHeight
 // keeps, negated, after the zero it keeps for x), else the console's usual 0.2.
 double sensor_height(uint32_t ch) {
-    struct Kpad {
-        const char* id;
-        uint32_t base, stride, offset;
-    };
-    // KPAD's channels and the level's place in each: KPADSetSensorHeight (Wii Fit 80126D98, Wii Fit Plus 80136D90).
-    static constexpr Kpad kKpad[] = {{"RFNE01", 0x80682300u, 1336, 188}, {"RFPE01", 0x80800840u, 1392, 232}};
-    if (rt::guest_base())
-        for (const Kpad& k : kKpad)
-            if (std::strcmp(game().id, k.id) == 0) {
-                const float h = std::bit_cast<float>(rt::peek32(k.base + ch * k.stride + k.offset));
-                if (std::isfinite(h) && std::fabs(h) < 0.7f) return h;
-            }
+    // (KPAD's channels and the level's place in each: where the build's description says, game.hpp's KpadLayout.)
+    if (const KpadLayout& k = game().main_program().kpad; rt::guest_base() && k.base) {
+        const float h = std::bit_cast<float>(rt::peek32(k.base + ch * k.stride + k.height));
+        if (std::isfinite(h) && std::fabs(h) < 0.7f) return h;
+    }
     return console_settings().sensor_bar_top ? -0.2 : 0.2;
 }
 
@@ -505,7 +498,12 @@ void WPADRead(Cpu& c) {
         std::memcpy(rt::guest_ptr(s), out, g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A});
         // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
         // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
-        if (board_log() && game().id == std::string_view{"RFPE01"}) {
+        // The games' own objects only in the builds whose description has the board log's addresses
+        // (game.hpp's BoardLogAddresses): their layouts are those builds'.
+        const BoardLogAddresses& known = game().main_program().board_log;
+        const bool fit_known = game().family == Family::wii_fit && known.calibration;
+        const bool plus_known = game().family == Family::wii_fit_plus && known.wbc_zero && known.wbc_calibration;
+        if (board_log() && plus_known) {
             // The game's own weighing (WPADRead(3, board + 19232) at 802B42D0 and 802B44E0, WBCRead at 802B415C): each
             // sensor's weight now (+19284, floats) and the mean of its last 60 (rings of 300 at +2400 + 4808 a
             // sensor, the next place at +4800), as 802B4844 sums them for the Body Test.
@@ -531,25 +529,25 @@ void WPADRead(Cpu& c) {
         static unsigned reads = 0;
         if (board_log() && ++reads % 60 == 0) {
             const board::Reading& r = g_ch[ch].board_reading;
-            if (game().id == std::string_view{"RFNE01"}) {
-                const uint32_t o = s - 0x1340;
+            if (fit_known) {
+                const uint32_t o = s - 0x1340, cal = known.calibration;
                 const auto f = [](uint32_t a) { return double(std::bit_cast<float>(rt::peek32(a))); };
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d; Wii Fit's state %u, ready %u, weight %.2f kg "
                         "(%.2f %.2f %.2f %.2f, zero %.1f), calibration %u %u %u",
                         g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, rt::peek32(o + 6020),
                         rt::peek32(o + 6116), f(o + 6232), f(o + 4980), f(o + 4984), f(o + 4988), f(o + 4992), f(o + 1224),
-                        rt::peek16(0x806934C8), rt::peek16(0x806934CA), rt::peek16(0x806934CC));
-            } else if (game().id == std::string_view{"RFPE01"}) {
-                // Wii Fit Plus: WBC's zero points (WBCSetZEROPoint, 801883D0: doubles at 80810890 + 56 a sensor)
-                // and its calibration (80810830: three readings a sensor).
+                        rt::peek16(cal), rt::peek16(cal + 2), rt::peek16(cal + 4));
+            } else if (plus_known) {
+                // Wii Fit Plus: WBC's zero points (WBCSetZEROPoint, 801883D0 in revision 0: doubles, 56 bytes a
+                // sensor) and its calibration (three readings a sensor).
                 const auto d = [](uint32_t a) { return std::bit_cast<double>(uint64_t{rt::peek32(a)} << 32 | rt::peek32(a + 4)); };
+                const uint32_t z = known.wbc_zero, k = known.wbc_calibration;
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d; WBC's zero %.1f %.1f %.1f %.1f, calibration "
                         "%u %u %u / %u %u %u / %u %u %u / %u %u %u",
-                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, d(0x80810890),
-                        d(0x808108C8), d(0x80810900), d(0x80810938), rt::peek16(0x80810830), rt::peek16(0x80810832),
-                        rt::peek16(0x80810834), rt::peek16(0x80810836), rt::peek16(0x80810838), rt::peek16(0x8081083A),
-                        rt::peek16(0x8081083C), rt::peek16(0x8081083E), rt::peek16(0x80810840), rt::peek16(0x80810842),
-                        rt::peek16(0x80810844), rt::peek16(0x80810846));
+                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, d(z), d(z + 56),
+                        d(z + 112), d(z + 168), rt::peek16(k), rt::peek16(k + 2), rt::peek16(k + 4), rt::peek16(k + 6),
+                        rt::peek16(k + 8), rt::peek16(k + 10), rt::peek16(k + 12), rt::peek16(k + 14), rt::peek16(k + 16),
+                        rt::peek16(k + 18), rt::peek16(k + 20), rt::peek16(k + 22));
             } else {
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
                         r.press[2], r.press[3], r.temperature);

@@ -96,7 +96,7 @@ inline DiscFolder find_disc_folder(std::filesystem::path given) {
 // What is wrong with `header` (sys/boot.bin, shown as `shown`) for game `g`: empty if it is g's
 // disc, its ID and revision. `all_games` are the port's games, to name the one a disc is.
 inline std::string disc_header_problem(const std::string& shown, std::span<const uint8_t> header, const Game& g,
-                                       std::initializer_list<const Game*> all_games) {
+                                       std::span<const Game* const> all_games) {
     if (header.size() < 0x20) return shown + " is too short to be a disc's header: extract the disc again";
     std::string id(reinterpret_cast<const char*>(header.data()), 6);
     for (char& ch : id)
@@ -116,6 +116,10 @@ inline std::string disc_header_problem(const std::string& shown, std::span<const
         return shown + " is " + g.title + " revision " + std::to_string(revision) + ": this port plays " + want +
                ". Dolphin shows a disc's revision on the Info tab of its Properties";
     return {};
+}
+inline std::string disc_header_problem(const std::string& shown, std::span<const uint8_t> header, const Game& g,
+                                       std::initializer_list<const Game*> all_games) {
+    return disc_header_problem(shown, header, g, std::span<const Game* const>(all_games.begin(), all_games.size()));
 }
 
 }  // namespace fit
