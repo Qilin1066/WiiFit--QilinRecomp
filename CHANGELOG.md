@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Picture: turning FSR 3 on again after a failed setup no longer writes through a null pointer; a frame-generation picture is no longer shown again between later frames once frame generation stops making them (a frozen picture flashing); texture-pack replacements are capped at 8192 a side (one at the device's 16384 could take gigabytes and end the game); a bad indirect-stage count can't shift past a register
 - Time: the guest's clock no longer overflows after 878 days of a run's host time; the poll clock sleeps while the game is paused (the menu open, the window in the background) instead of waking 250 times a second; a game whose console output never ends its line is logged in pieces instead of kept for the whole run; the idle timer's handle is let go with its thread; the main thread cancelling itself (OSCancelThread) is said, not an uncaught error; a retrace speed that isn't a number is ignored
 - A file or folder whose Windows name holds a lone surrogate (NTFS allows it) in a folder the game reads (the texture packs, the old save folder) no longer ends the game at start: such a name is written with U+FFFD
 - Scripts: `fit.sh` and the packaging and check scripts clear `CDPATH`, so with it set a relative `cd` no longer goes to a folder of that name elsewhere or prints the folder into a path (`$(cd ... && pwd)` held it twice); a new test, `fit_shell_syntax_test`, parses every shell script, not only fit.sh, with sh and bash (bash alone for bash scripts)
