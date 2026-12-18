@@ -631,15 +631,30 @@ void Menu::draw_menu() {
     ImGui::Text("%s - settings (the game is paused)", game().title);
     // Close and Quit, top right on every page (Quit was at the bottom of the Game page, easy to miss).
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float buttons = ImGui::CalcTextSize("Close (Esc)").x + ImGui::CalcTextSize("Quit the game").x +
+    // (A controller's Start closes the menu too: said, as nothing else did.)
+    constexpr const char* kCloseLabel = "Close (Esc or Start)";
+    const float buttons = ImGui::CalcTextSize(kCloseLabel).x + ImGui::CalcTextSize("Quit the game").x +
                           4 * st.FramePadding.x + st.ItemSpacing.x;
     const float available = ImGui::GetContentRegionAvail().x;
     const float offset = available - buttons;
     if (offset >= ImGui::GetItemRectMax().x - ImGui::GetCursorScreenPos().x + st.ItemSpacing.x)
         ImGui::SameLine(ImGui::GetCursorPosX() + offset);
-    if (ImGui::Button("Close (Esc)")) close_asked_ = true;  // tick() closes it, once the frame is built
+    if (ImGui::Button(kCloseLabel)) close_asked_ = true;  // tick() closes it, once the frame is built
     if (available >= buttons) ImGui::SameLine();
-    if (ImGui::Button("Quit the game")) quit_ = true;
+    // Quit asks first: it is one press beside Close, where the menu opens, and the progress since the
+    // game last saved (a whole Training session, if the game saves at its end) goes with it.
+    if (ImGui::Button("Quit the game")) ImGui::OpenPopup("Quit?");
+    if (ImGui::BeginPopupModal("Quit?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::Text("Quit %s? Progress since the game last saved is lost.", game().title);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::Button("Keep playing")) ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        if (ImGui::Button("Quit")) {
+            quit_ = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
     ImGui::Separator();
     if (ImGui::BeginTabBar("pages")) {
         if (ImGui::BeginTabItem("Controls")) {
@@ -1097,9 +1112,16 @@ void Menu::display_page() {
             ImGui::TextDisabled("With a frame rate above 60: FSR 3's frames made between the game's are the pictures between.");
         }
     }
-    float lod = float(s_.lod_bias) / 4.0f;
-    if (ImGui::SliderFloat("Texture LOD bias", &lod, -2.0f, 2.0f, s_.lod_bias == 0 ? "0 (the game's)" : "%+.2f", ImGuiSliderFlags_AlwaysClamp))
-        s_.lod_bias = int(std::lround(lod * 4.0f));
+    // In quarters, as the file keeps it: a controller's or the keyboard's step on a float slider
+    // (1% of the range) rounded back to the same quarter, so only the mouse could move it.
+    {
+        int quarters = std::clamp(s_.lod_bias, -8, 8);
+        char shown[24];
+        if (quarters == 0) std::snprintf(shown, sizeof shown, "0 (the game's)");
+        else std::snprintf(shown, sizeof shown, "%+.2f", double(quarters) / 4.0);
+        if (ImGui::SliderInt("Texture LOD bias", &quarters, -8, 8, shown, ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput))
+            s_.lod_bias = quarters;
+    }
     ImGui::TextDisabled("Below 0: sharper textures in the distance (they may shimmer); above, blurrier.");
 
     ImGui::SeparatorText("Graphics device");

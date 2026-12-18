@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Settings menu: **Quit the game asks first** (it sits beside Close, and the progress since the game last saved went with one press); the Close button says a controller's Start closes the menu too; the Texture LOD bias slider moves in quarters with a controller or the keyboard (their step rounded back to the same value, so only the mouse could move it)
 - `qilin identify` (the launcher's disc check): a named pipe or device given as the disc is refused at once instead of being waited on for ever; a folder that is there but can't be looked at says why, not that it can't be found
 - Building: a build folder whose SDL Wii driver holds an earlier version of this project's patches is patched again (SDL's file checked out afresh), so the Balance Board's calibration read tried three times reaches a build folder made before it; it was kept as it was, by its marker alone
 - Texture packs: a texture whose dump was dropped while the writer was busy (a scene loading many at once) is dumped once it catches up; it never was. A replacement counts against the texture cache as its own size. The upload buffer that grew for one frame's many textures is given back after ten seconds of needing far less, and FSR 3's GPU memory after five seconds turned off (made again when it is turned on). With one player, a chosen controller unplugged lets every controller play, instead of none
