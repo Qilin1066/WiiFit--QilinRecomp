@@ -134,12 +134,14 @@ public final class LauncherActivity extends Activity {
         copying = true;
         update();
         status.setText("Getting ready…");
+        boolean fresh = state == null;
         new Thread(() -> {
             try {
                 DeviceBuild.adoptSingleGameInstall(this, new File(discs(this), "disc"), game -> importDestination(this, game));
             } catch (RuntimeException e) {
                 android.util.Log.w("QilinImport", "Cannot take over the earlier app's game copy", e);
             }
+            if (fresh) DeviceBuild.clearInterruptedImports(this, incoming(this), "disc.importing", game -> importDestination(this, game));
             runOnUiThread(() -> {
                 copying = false;
                 update();

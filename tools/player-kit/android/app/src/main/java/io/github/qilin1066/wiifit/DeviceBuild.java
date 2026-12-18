@@ -306,6 +306,24 @@ final class DeviceBuild {
     // copy becomes that game's (without a record, the first game's: the Wii Fit app's; a personal
     // APK's, its own game's). The build is redone anyway (an update changes kitId); the saves are the
     // game's own (files/qilin/<game>) and stay where they are.
+    // A disc copy the app was closed in the middle of (swiped away, the phone restarted): its partial
+    // copy, gigabytes, stayed until that game's next import. Cleared at the app's start, when no
+    // import holds the lock.
+    static void clearInterruptedImports(Context context, File incoming, String stagingName, Destination destination) {
+        try {
+            withBuildLock(root(context), () -> {
+                clearTree(incoming.toPath());
+                for (String game : DeviceRecipe.games(context)) {
+                    File original = destination.of(game);
+                    clearTree(original.toPath().resolveSibling(stagingName));
+                    clearTree(imagePath(original, "1:").resolveSibling(stagingName));
+                }
+            });
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            Log.w("QilinImport", "An interrupted import's copy wasn't cleared now", e);
+        }
+    }
+
     static void adoptSingleGameInstall(Context context, File oldOriginal, Destination destination) {
         Path root = root(context);
         Path selection = root.resolve("image-selection");
