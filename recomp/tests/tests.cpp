@@ -17,6 +17,9 @@
 #include <string_view>
 #include <tuple>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 #include "cfg.hpp"
 #include "decoder.hpp"
@@ -884,6 +887,14 @@ void test_identify() {
 
     // Unreadable, or not the folder: exit 2, saying what to choose.
     CHECK(identify(disc.dir / "missing", "", ours).code == 2);
+#if !defined(_WIN32)
+    // A named pipe given as the disc (as an .iso): said at once (reading it waited for a writer, for ever).
+    if (::mkfifo((disc.dir / "pipe.iso").c_str(), 0600) == 0) {
+        const Identity pipe = identify(disc.dir / "pipe.iso", "", ours);
+        CHECK(pipe.code == 2 && pipe.message.contains("a pipe or a device"));
+        fs::remove(disc.dir / "pipe.iso");
+    }
+#endif
     disc.write("two.bin", {9, 0});
     CHECK(identify(disc.dir / "two.bin", "", ours).code == 2);
     const Identity dol_alone = identify(disc.dir / "sys" / "main.dol", "", ours);

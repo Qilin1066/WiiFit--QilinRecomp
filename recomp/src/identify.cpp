@@ -390,7 +390,19 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
     const std::string extract =
         " In Dolphin, right-click the game, choose Properties, and on the Filesystem tab right-click the disc and choose Extract Entire Disc.";
     std::error_code ec;
-    if (!fs::exists(input, ec)) return answer(2, "Can't find " + shown(input) + ".");
+    const bool there = fs::exists(input, ec);
+    // There, perhaps, but not to be looked at (in a folder this account may not open, on a drive
+    // that doesn't answer): the system's reason, rather than "can't find", which sent the player
+    // looking for a folder that is where they left it.
+    if (!there && ec && ec != std::errc::no_such_file_or_directory)
+        return answer(2, "Can't look at " + shown(input) + " (" + ec.message() +
+                             "): it may be in a folder you aren't allowed to open, or on a drive that isn't answering.");
+    if (!there) return answer(2, "Can't find " + shown(input) + ".");
+    // A named pipe, socket or device (a script's FIFO in the disc's place): reading it as an image
+    // waited for a writer, for ever. Not a disc, said so.
+    if (const auto type = fs::status(input, ec).type();
+        type == fs::file_type::fifo || type == fs::file_type::socket || type == fs::file_type::character)
+        return answer(2, "This is a pipe or a device, not an extracted disc's folder or a disc image file." + extract);
     if (!fs::is_directory(input, ec)) {
         std::string name = shown(input.filename()), ext = shown(input.extension());
         std::ranges::transform(name, name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
