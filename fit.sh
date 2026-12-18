@@ -15,6 +15,7 @@
 # as the memory allows (about 1.5 GB each: a 4 GB Pi 4 runs two), so a first
 # build takes 10 to 20 minutes on a desktop and about an hour on a Pi 4.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 root=$(cd "$(dirname "$0")" && pwd)
 build="$root/build-game"
 mode=play

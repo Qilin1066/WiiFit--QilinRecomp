@@ -989,12 +989,21 @@ if(QILIN_POWERSHELL)
     add_test(NAME fit_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
              -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/powershell_syntax_test.ps1)
 endif()
-# fit.sh, the Linux and macOS players' build from source, read by sh (no CI job runs it otherwise):
-# every line parses, and --help answers.
+# Every shell script (fit.sh, the packaging and checks) parsed by sh and bash: bash once failed to
+# parse a quote inside ${...} that sh took (Simpsons Road Rage's build script). fit.sh, the Linux
+# and macOS players' build from source (no CI job runs it otherwise), also answers --help.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME fit_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/shell_syntax_test.py)
+    set_tests_properties(fit_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 find_program(QILIN_SH NAMES sh)
 if(QILIN_SH)
-    add_test(NAME fit_shell_syntax_test COMMAND ${QILIN_SH} -c "sh -n \"$1\" && sh \"$1\" --help >/dev/null" sh
+    add_test(NAME fit_sh_help_test COMMAND ${QILIN_SH} -c "sh \"$1\" --help >/dev/null" sh
              ${CMAKE_CURRENT_SOURCE_DIR}/fit.sh)
+    # The sh found's folder first on PATH: from a PowerShell, Git's sh, dirname and the rest
+    # (Git\usr\bin) aren't on it, and the test failed with "sh: command not found".
+    get_filename_component(QILIN_SH_DIR "${QILIN_SH}" DIRECTORY)
+    set_tests_properties(fit_sh_help_test PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QILIN_SH_DIR}")
 endif()
 
 # Bounded DOL loading, including an allocation-limited oversized-file regression.
