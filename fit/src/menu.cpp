@@ -545,6 +545,9 @@ void Menu::finish_capture(bool exiting) {
     std::string info = std::string(game().title) + " QilinRecomp " + FIT_VERSION + " (" + qilin::rt::platform() + ")\n";
     info += "graphics device: " + display_.device_name() + "\n";
     info += "internal resolution: " + std::to_string(running_scale_) + "x\n";
+    // (The .ini holds the player's own display settings (settings_text); with Original ticked the frames
+    // were drawn without them, which the report has to say.)
+    if (s_.enhanced_display) info += "display: Original was ticked (the console's picture; the .ini holds the settings it set aside)\n";
     const host::FrameTimes::Summary ft = display_.frame_times().summary();
     char line[192];
     std::snprintf(line, sizeof line, "frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n", ft.fps,
