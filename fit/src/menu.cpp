@@ -288,6 +288,8 @@ bool Menu::handle(const void* event) {
                 note_.clear();
             } else if (name && *name && !key_reserved(name)) {
                 bind({Binding::kKey, 0, name});
+            } else if (name && *name) {  // (it waited on, saying nothing: the key seemed not to work)
+                note_ = std::string(name) + " is kept for the program (settings, frame times, capture, full screen): press another key.";
             }
         }
         return true;
