@@ -134,6 +134,23 @@ int main() {
         check(fit::parse_settings("", s, e) && same(s, d), "an empty file means the defaults");
     }
     {
+        // Saved by an editor as UTF-16 (Notepad's "Unicode", either byte order) or with a lone CR at
+        // each line's end: the same settings (each was set aside as unreadable, all back to defaults).
+        const std::string utf8 = "[display]\r\nmonitor = \"\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE\"\r\nfullscreen = true\r\n";
+        std::u16string wide = u"[display]\r\nmonitor = \"\u00C9cran #2 \U0001F3AE\"\r\nfullscreen = true\r\n";
+        std::string le = "\xFF\xFE", be = "\xFE\xFF";
+        for (char16_t c : wide) le += char(c & 0xFF), le += char(c >> 8), be += char(c >> 8), be += char(c & 0xFF);
+        std::string cr = utf8;
+        std::erase(cr, '\n');
+        fit::Settings want, s;
+        std::string e;
+        check(fit::parse_settings(utf8, want, e) && want.fullscreen && want.monitor == "\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE", ("UTF-8 with CR LF: " + e).c_str());
+        for (const auto& [text, what] : {std::pair{le, "UTF-16 LE"}, std::pair{be, "UTF-16 BE"}, std::pair{cr, "lone CR line ends"}}) {
+            s = d;
+            check(fit::parse_settings(text, s, e) && same(s, want), (std::string(what) + " reads as the same settings: " + e).c_str());
+        }
+    }
+    {
         // pad:A is the button printed A: on a Switch Pro Controller (BAYX), its east button.
         using L = host::FaceLabel;
         const auto faces = host::face_buttons({L::b, L::a, L::y, L::x});  // south, east, west, north

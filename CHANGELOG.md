@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Settings: a `wiifit.ini`/`wiifitplus.ini` saved as UTF-16 (Notepad's "Unicode") or with carriage returns alone at its line ends is read; such a file was one unreadable line, and every setting went back to its default
 - Disc: a disc file whose name holds a letter outside ASCII is read from the name an extractor gives it (Dolphin writes the disc's Windows-1252 as Unicode); its path couldn't be made on Windows and wasn't found elsewhere
 - Miis: **the game writing back the hidden Miis it was given no longer drops those the other game added meanwhile** (both changed: the shared ones are kept, and that is said); the game's own copy differing from the shared one in its hidden Miis alone is kept in its save history before it is replaced (it was written over with no copy); two databases dropped in (data folder and shared folder) import the newer and set the other aside as `.not-imported`, instead of the second silently replacing the first; bytes past a dropped database's end are left out; a file over 4 MB under the database's name is not read whole (an out-of-memory at every start)
 - Controllers: **a controller rumbling as the game ends, resets or leaves for the Wii Menu stops**; some (XInput, HIDAPI) kept buzzing after the game had closed. A remote the game disconnects stops rumbling. A Wii Remote's connection is taken at the game's next chance, not at the poll clock's next tick

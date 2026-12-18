@@ -323,10 +323,57 @@ std::string lod_text(int quarters) {
 // The frame rates, in FrameRate's order.
 constexpr const char* kFrameRates[] = {"original", "display", "unlimited"};
 
+// A file saved as UTF-16 with its byte-order mark (Notepad's "Unicode" and "Unicode big endian",
+// PowerShell 5's Out-File) as UTF-8, and one whose lines end in a carriage return alone (an old
+// Mac editor's) with line feeds; anything else as it is. Read as bytes, every line of a UTF-16 file
+// had a NUL in it and the whole file went back to the defaults; a CR-only file was one long line.
+// An odd byte at the end, or half of a surrogate pair alone, is U+FFFD, which the line's check names.
+std::string as_utf8_lines(const std::string& text) {
+    std::string out;
+    const auto b0 = text.size() >= 2 ? static_cast<unsigned char>(text[0]) : 0, b1 = text.size() >= 2 ? static_cast<unsigned char>(text[1]) : 0;
+    const bool le = b0 == 0xFF && b1 == 0xFE, be = b0 == 0xFE && b1 == 0xFF;
+    if (le || be) {
+        out.reserve(text.size());
+        const auto put = [&](uint32_t cp) {
+            if (cp < 0x80) {
+                out += static_cast<char>(cp);
+            } else if (cp < 0x800) {
+                out += static_cast<char>(0xC0 | cp >> 6), out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                out += static_cast<char>(0xE0 | cp >> 12), out += static_cast<char>(0x80 | (cp >> 6 & 0x3F)), out += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | cp >> 18), out += static_cast<char>(0x80 | (cp >> 12 & 0x3F));
+                out += static_cast<char>(0x80 | (cp >> 6 & 0x3F)), out += static_cast<char>(0x80 | (cp & 0x3F));
+            }
+        };
+        const auto unit = [&](size_t at) {
+            const auto lo = static_cast<unsigned char>(text[at + (le ? 0 : 1)]), hi = static_cast<unsigned char>(text[at + (le ? 1 : 0)]);
+            return static_cast<uint32_t>(hi << 8 | lo);
+        };
+        size_t at = 2;
+        for (; at + 1 < text.size(); at += 2) {
+            const uint32_t u = unit(at);
+            if (u >= 0xD800 && u < 0xDC00 && at + 3 < text.size()) {
+                if (const uint32_t next = unit(at + 2); next >= 0xDC00 && next < 0xE000) {
+                    put(0x10000 + ((u - 0xD800) << 10) + (next - 0xDC00));
+                    at += 2;
+                    continue;
+                }
+            }
+            put(u >= 0xD800 && u < 0xE000 ? 0xFFFD : u);
+        }
+        if (at < text.size()) put(0xFFFD);
+    } else {
+        out = text;
+    }
+    if (out.find('\r') != std::string::npos && out.find('\n') == std::string::npos) std::replace(out.begin(), out.end(), '\r', '\n');
+    return out;
+}
+
 // Every line; a bad one stops it, or with keep_going is said and skipped (the rest still read).
 bool parse_lines(const std::string& text, Settings& out, std::vector<std::string>& errors, bool legacy, bool keep_going) {
     Settings s = default_settings();
-    std::istringstream in(text);
+    std::istringstream in(as_utf8_lines(text));
     std::string line, section;
     std::set<std::string> seen;
     for (int n = 1; std::getline(in, line); ++n) {
