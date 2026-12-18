@@ -224,7 +224,10 @@ Extracted done(int code, std::string message) { return Extracted{code, std::move
 
 }  // namespace
 
-Extracted extract_image(const fs::path& image, const fs::path& out) {
+Extracted extract_image(const fs::path& image, const fs::path& given_out) {
+    // ("D:/x/WiiFit/", as a shell's completion gives it: the folder itself, not one inside it, which
+    // put the scratch folder in the target and failed its rename after all the work.)
+    const fs::path out = given_out.has_filename() || !given_out.has_relative_path() ? given_out : given_out.parent_path();
     const std::string name = shown(image.filename());
     std::error_code ec;
     if (!fs::is_regular_file(image, ec)) return done(2, "Can't find the disc image " + shown(image) + ".");
@@ -251,7 +254,13 @@ Extracted extract_image(const fs::path& image, const fs::path& out) {
         kind = std::string(compressed::name(*format));
         auto opened = compressed::Image::open([&file](uint64_t offset, std::span<uint8_t> bytes) { return file.read(offset, bytes); },
                                               file.size());
-        if (!opened) return done(2, "Can't read " + name + ", " + (kind == "RVZ" ? "an " : "a ") + kind + " image: " + opened.error() + ".");
+        if (!opened) {
+            // A WIA image compressed with bzip2 is one Dolphin's disc tool reads: 4, as for an encrypted
+            // image, so the launcher hands it over rather than call it damaged.
+            if (opened.error().find("bzip2") != std::string::npos)
+                return done(4, name + " is a " + kind + " image compressed with bzip2, which this doesn't read: Dolphin's disc tool unpacks it.");
+            return done(2, "Can't read " + name + ", " + (kind == "RVZ" ? "an " : "a ") + kind + " image: " + opened.error() + ".");
+        }
         compressed.emplace(std::move(*opened));
         const compressed::Image& c = *compressed;
         disc = [&c](uint64_t offset, std::span<uint8_t> bytes) { return c.read_disc(offset, bytes); };
@@ -355,7 +364,11 @@ Extracted extract_image(const fs::path& image, const fs::path& out) {
     }
     const fs::path parent = out.has_parent_path() ? out.parent_path() : fs::path(".");
     fs::create_directories(parent, ec);
-    Scratch scratch{parent / ("." + shown(out.filename()) + ".partial")};
+    // (Built as paths, not through a UTF-8 std::string, which Windows reads in the ANSI code page.)
+    fs::path scratch_leaf = u8".";
+    scratch_leaf += out.filename();
+    scratch_leaf += u8".partial";
+    Scratch scratch{parent / scratch_leaf};
     fs::remove_all(scratch.path, ec);  // an earlier attempt's, interrupted
     const auto made = [&](const fs::path& folder) -> bool { return fs::create_directories(folder, ec) || fs::is_directory(folder, ec); };
     if (!made(scratch.path / "sys") || !made(scratch.path / "files"))
