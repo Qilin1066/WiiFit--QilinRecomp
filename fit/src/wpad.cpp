@@ -476,9 +476,17 @@ void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
     rt::poke32(info + 0, g_ch[ch].dpd != 0);
     rt::poke32(info + 4, g_ch[ch].speaker);
     rt::poke32(info + 8, g_ch[ch].dev != kDevCore);  // something plugged in
-    rt::poke32(info + 12, 0);  // battery not low
-    rt::poke32(info + 16, 0);
-    rt::poke8(info + 20, 4);   // battery: full
+    // The battery: a real remote's as it reports it (the HOME Menu's bars, the low-battery warning);
+    // a virtual one's full. It was full for a real remote too, whose batteries then died unwarned.
+    int percent = -1;
+    {
+        std::lock_guard lock(g_input_lock);
+        if (!g_ch[ch & 3].is_board) percent = g_remote_input[ch & 3].battery;  // (the board's own is in its reports)
+    }
+    const uint8_t level = percent < 0 ? 4 : percent >= 75 ? 4 : percent >= 50 ? 3 : percent >= 25 ? 2 : percent >= 10 ? 1 : 0;
+    rt::poke32(info + 12, level <= 1);  // low
+    rt::poke32(info + 16, level == 0);  // nearly empty
+    rt::poke8(info + 20, level);        // 0 to 4
     rt::poke8(info + 21, static_cast<uint8_t>(1u << ch));  // its player's light
     later(cb, ch, kErrNone);
     c.r[3] = kErrNone;

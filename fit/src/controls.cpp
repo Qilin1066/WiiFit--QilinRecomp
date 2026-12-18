@@ -245,6 +245,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             continue;
         }
         r.native = real.present;
+        r.battery = real.present ? real.battery : -1;
         r.native_idle = real.present && !wii.present;
         r.motion_plus = real.motion_plus;
         r.nunchuk = real.present ? real.nunchuk : nunchuk;

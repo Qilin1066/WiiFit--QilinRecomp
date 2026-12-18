@@ -345,6 +345,10 @@ struct Display::Impl {
         WiiRemoteState remote_state(uint64_t now) const {
             WiiRemoteState result = wii;
             if (motion_expired(nunchuk_event_ns, now)) set_nunchuk_rest(result.nunchuk_accel);
+            if (result.present && pad) {
+                int percent = -1;
+                if (SDL_GetGamepadPowerInfo(pad, &percent) != SDL_POWERSTATE_ERROR) result.battery = percent;
+            }
             return result;
         }
 
