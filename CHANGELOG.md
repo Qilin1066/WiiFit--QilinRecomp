@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- The disc-folder advice says the launcher unpacks .rvz and .wia images itself (it said it has Dolphin extract every image)
+- `FIT_SCALE` is checked: 1 to 8, or 0 for the settings' own; anything else is logged and left out (0 or 99 were taken as 1x or 8x without a word), and an override is logged
 - Display: with Widescreen on, the 16:10 aspect ratio says it draws as the console's 16:9 (a shape narrower than the console's is drawn as the console's; it was offered as if it did something)
 - The Display page's texture-dump note gives the whole file name: paletted textures (C4, C8, C14X2) carry their palette's hash after the size, which a pack's file must keep
 - Controls: two controllers of the same kind (two Xbox pads) are numbered in the player's controller lists; both showed the same name, so the player couldn't tell which was which

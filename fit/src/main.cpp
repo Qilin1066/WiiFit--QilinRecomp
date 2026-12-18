@@ -29,6 +29,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <string>
@@ -477,7 +478,19 @@ int main(int argc, char** argv) {
     // The main loop presents frames: ahead of shader compiles and cache saves.
     fit::set_this_thread_priority(fit::Priority::high);
     bool headless = false, offscreen = false;
-    const auto scale_override = rt::env_integer<int>("FIT_SCALE");
+    // FIT_SCALE: 1 to 8, or 0 for the settings' own (auto included); anything else is said and left
+    // out, where 0 or 99 were taken as 1x or 8x and a mistyped one dropped, all without a word.
+    const auto scale_override = []() -> std::optional<int> {
+        const char* text = std::getenv("FIT_SCALE");
+        if (!text || !*text) return std::nullopt;
+        const auto n = rt::env_integer<int>("FIT_SCALE");
+        if (!n || *n < 0 || *n > 8) {
+            rt::log("FIT_SCALE=%s isn't an internal resolution (1 to 8, or 0 for the settings'): left out", text);
+            return std::nullopt;
+        }
+        if (*n == 0) return std::nullopt;
+        return n;
+    }();
     const char* folder = nullptr;
     // --bench-record <file.dff> [times]: time the recorder on a captured frame (gpu.hpp).
     const char* bench_dff = nullptr;
@@ -626,7 +639,7 @@ int main(int argc, char** argv) {
         o.picture.smooth = false;
         qilin::host::Display display(o);
         unsigned scale = 1;
-        if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
+        if (scale_override) scale = static_cast<unsigned>(*scale_override);
         fit::Renderer renderer(display.gpu(), scale, 1);
         renderer.set_true_color(std::getenv("FIT_TRUE_COLOR") != nullptr);  // (the console's 18 bits unless asked)
         // Shown at its own size, a pixel for a pixel (4:3 for a 640x480 picture, in the middle of
@@ -745,7 +758,10 @@ int main(int argc, char** argv) {
 #endif
             rt::log("internal resolution auto: %ux for a screen %d pixels high", scale, h);
         }
-        if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
+        if (scale_override) {
+            scale = static_cast<unsigned>(*scale_override);
+            rt::log("internal resolution %ux from FIT_SCALE (the settings' choice is used without it)", scale);
+        }
         renderer = std::make_unique<fit::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa);
         renderer->set_fsr3(settings.fsr3, settings.fsr3_frame_generation, float(settings.sharpness) / 100.0f);
         static fit::Renderer* saving = nullptr;  // what was compiled since the last save, kept for next time
