@@ -400,6 +400,8 @@ if(QILIN_HOST)
     add_test(NAME fit_render_test COMMAND fit_render_test)
     add_test(NAME fit_render_test_scaled_copy COMMAND fit_render_test --scaled-copy-test)
     set_tests_properties(fit_render_test_scaled_copy PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
+    add_test(NAME fit_render_test_fsr3 COMMAND fit_render_test --fsr3-test)
+    set_tests_properties(fit_render_test_fsr3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     # (25 minutes each: under ASan with lavapipe, CI's sanitizer job, they take many times a plain run.)
     set_tests_properties(fit_render_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     # The same checks on each pixel shader path: the ubershader alone, and
@@ -423,7 +425,7 @@ if(QILIN_HOST)
     set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
     if(QILIN_GRAPHICS_TEST_ENV)
         set_property(TEST qilin_vktest qilin_padtest fit_render_test fit_render_test_ubershader
-                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_render_test_scaled_copy APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_render_test_scaled_copy fit_render_test_fsr3 APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
     endif()
 
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the

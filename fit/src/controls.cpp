@@ -190,7 +190,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         display->set_input_thresholds(s.stick_threshold, s.trigger_threshold, s.pointer_deadzone);
         display->set_rumble_strength(s.rumble_strength);
     }
-    if (mode == 0) place[0] = s.controller1.empty() ? -1 : 0;
+    // (One player whose chosen controller is unplugged: every controller plays, as with none chosen,
+    // rather than none at all until that one comes back.)
+    if (mode == 0) place[0] = !s.controller1.empty() && display && display->pad_connected(0) ? 0 : -1;
     else if (mode == 1) place[0] = 0, place[1] = 1, place[2] = 2, place[3] = 3;
     else place[1] = 0, place[2] = 1, place[3] = 2;
 
