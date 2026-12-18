@@ -9,7 +9,7 @@ Both are played standing on the **Wii Balance Board**: a real one over your comp
 
 Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64, and for the iPad through the Mac download. Both games are built on Nintendo's in-house engine (RP, on EGG and the Revolution SDK), the one the family's Wii Sports and Wii Play recompilation runs, so they share one runtime (`fit/`) and come out as two executables: `wiifit` and `wiifitplus`. Any GPU with a Vulkan 1.3 driver is in scope. Macs run it through MoltenVK.
 
-> **No game data is included, and none ever will be.** You need your own copy of each game you want to play: the USA release (Wii Fit **revision 1**, Wii Fit Plus revision 0), as a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz`, `.ciso`) or extracted from your disc. The tools read `main.dol` and the disc's files from a path you give them; the launcher has your own Dolphin unpack a disc image, and nothing here decrypts a disc itself.
+> **No game data is included, and none ever will be.** You need your own copy of each game you want to play: the USA release (Wii Fit **revision 1**, Wii Fit Plus revision 0), as a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz`, `.ciso`) or extracted from your disc. The tools read `main.dol` and the disc's files from a path you give them; the launcher reads an `.rvz` or `.wia` image itself and has Dolphin's disc tool unpack the others (downloaded once, or an installed Dolphin), and nothing here decrypts a disc itself.
 
 ## Your disc
 
@@ -24,7 +24,7 @@ No Wii Fit build is described from a decompilation.
 The supported releases are the ones played and checked here. Another region or revision of the same game is not refused from its image's header: it is unpacked, and `qilin identify` then names it with its `main.dol`'s SHA-256 and says whether every SDK function the game needs was found in it by its shape. It can't be built until it has a library plan of its own (`data/RFNP01_00/plan.tsv` for a European Wii Fit revision 0); with one it would be built **unchecked**: the game's description with that build's own addresses, and what is known only of the supported build (control and engine addresses found by hand) off until found. Please report such a disc, with the SHA-256 identify gives, in an issue. Once a plan for it is in `data/<ID>_<revision>/`, `qilin identify` accepts that disc (`"checked": false`), and the downloads lift it with it: their lift step takes the plan of `main.dol`'s own build from the kit's plans (`qilin lift --plans`), and `qilin lift` refuses the supported build's plan for any other build.
 
 - **Saves:** one folder per game whatever the disc's region, in the game's data folder (below, "Settings"): `nand/title/00010000/52464e45` for every Wii Fit (`wiifit`), `nand/title/00010000/52465045` for every Wii Fit Plus (`wiifitplus`). A European, Japanese or Korean disc's own folder is kept there, so a save carries over between regions; the game is still told its own home. Whether another region's game accepts a USA save, and whether Wii Fit Plus reads Wii Fit's save across regions, is still to confirm.
-- **Another region's console:** the console the game sees follows its disc's region: the product area (Japan 0, USA 1, Europe 2, Korea 7), and on a European disc a EuRGB60 console (`SCGetEuRgb60Mode` 1, `VIGetTvFormat` EuRGB60), so it runs at 60 Hz like the others. The languages offered are the game's description's (USA: English, French, Spanish); an unchecked disc of another region gets its region's (Europe: English, German, French, Spanish, Italian, Dutch; Japan: Japanese; Korea: Korean).
+- **Another region's console:** the console the game sees follows its disc's region: the product area (Japan 0, USA 1, Europe 2, Korea 7), and on a European disc a EuRGB60 console (`SCGetEuRgb60Mode` 1, `VIGetTvFormat` EuRGB60), so it runs at 60 Hz like the others. The languages offered are the game's description's (USA: English, French, Spanish); an unchecked disc of another region gets its region's (Europe: English, German, French, Spanish and Italian to choose from, Dutch not yet; Japan and Korea: their own language, used by itself).
 - **File types:** a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz` or `.ciso`), or the folder you extracted the disc into with Dolphin (the one holding `sys` and `files`). Nothing to install, and nothing is uploaded.
 - **How they are read:** `.rvz` and `.wia` images keep the game's data unencrypted, and this download reads them itself; for the encrypted ones (`.wbfs`, `.iso`, `.gcz`, `.ciso`), which this project never decrypts, the launcher downloads Dolphin's disc tool once (Dolphin 2609 from dolphin-emu.org, checked against its SHA-256 and kept in `qilin/tools` in your data folder for every QilinRecomp game) and runs it in the background, Dolphin being free software under the [GPL, version 2 or later](https://github.com/dolphin-emu/dolphin/blob/master/COPYING) ([source](https://github.com/dolphin-emu/dolphin)) and no part of this download. On Linux, which has no Dolphin download to fetch, those four need an installed Dolphin (Flatpak or your distribution's package), or convert the image to `.rvz` once (Dolphin: right-click the game, Convert File).
 - **From your own console:** dump your disc with your Wii as in [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/) (Dolphin's Properties, Info tab, shows the disc's ID and revision).
@@ -82,7 +82,7 @@ In F1, tick **Original** to compare the original picture with your current displ
 
 **A real board:** pair it in your system's Bluetooth settings, pressing the red SYNC button under its battery cover; it takes the simulated board's place once connected. See [docs/balance-board.md](docs/balance-board.md#testing-a-real-board): this is new and untested on hardware.
 
-**The Wii Remote** (menus, the pointer): the mouse points and clicks A, or a gamepad's right stick points and A is A. A real Wii Remote connected through the system's Bluetooth settings is played as itself, with a powered sensor bar.
+**The Wii Remote** (menus, the pointer): the mouse points and clicks A, or a gamepad's right stick points and A is A. On the keyboard A is Space (or a left click), B Left Shift (or a right click), 1 and 2 are 1 and 2, + Return, − Backspace, Home H, the cross pad the arrow keys, and R (or a middle click) recentres the pointer; the settings menu's Controls page lists the rest (swings J, L, I, K; thrust U; flick Y; shake G; twist Q, E; tilt F, V; sideways Tab). A real Wii Remote connected through the system's Bluetooth settings is played as itself, with a powered sensor bar.
 
 ### The downloads
 
@@ -131,7 +131,7 @@ The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline
 
 ### Texture packs
 
-Replacement textures, as PNG files, drawn in place of the game's own at any size. To make a pack, set `texture_dump = true` in `<game>.ini` (or tick **Dump textures** on the menu's Display page), play the parts you want to change, copy the files you want from `textures/dump` to `textures/load` in the data folder, edit them keeping their names, and start the game. A file's name is the texture's identity, `<hash>_<format>_<width>x<height>.png`, the same scheme as Billy Hatcher QilinRecomp's. **Reload texture pack** on the Display page reads the folder again while the game runs.
+Replacement textures, as PNG files, drawn in place of the game's own at any size. To make a pack, set `texture_dump = true` in `<game>.ini` (or tick **Dump textures** on the menu's Display page), play the parts you want to change, copy the files you want from `textures/dump` to `textures/load` in the data folder, edit them keeping their names, and start the game. A file's name is the texture's identity, `<hash>_<format>_<width>x<height>.png` (a paletted texture's with `_<palette hash>` after the size), the same scheme as Billy Hatcher QilinRecomp's. **Reload texture pack** on the Display page reads the folder again while the game runs.
 
 ## Building
 
@@ -158,9 +158,11 @@ That builds the recompiler, the runtime and the tests, which need no game files.
 cmake -S . -B build-game -DCMAKE_BUILD_TYPE=Release \
       -DQILIN_FIT_DOL="<Wii Fit disc>/sys/main.dol" \
       -DQILIN_FIT_PLUS_DOL="<Wii Fit Plus disc>/sys/main.dol"
-cmake --build build-game --parallel --target wiifit   # or wiifitplus
-build-game/wiifit "<Wii Fit disc>"
+cmake --build build-game --parallel --config Release --target wiifit   # or wiifitplus
+build-game/wiifit "<Wii Fit disc>"   # Visual Studio: build-game/Release/wiifit.exe
 ```
+
+The easy way from source does all of that: on Windows double-click **Play Wii Fit.bat** or **Play Wii Fit Plus.bat** (Visual Studio 2022 17.10 or newer; it asks for the extracted disc the first time and remembers it), and **Update.bat** gets the latest code and rebuilds; on Linux and macOS `./fit.sh fit` or `./fit.sh plus`, with `update`, `build` or `--disc <folder>` (`./fit.sh --help`).
 
 The game takes the folder holding `sys` and `files`, the folder Dolphin's *Extract Entire Disc* made around it (it uses the `DATA` partition inside), or the disc's `sys` folder. Given a disc image, a folder missing part of the disc, the other game's disc, or another region's or revision's, it stops and says which, and what to do (on Windows in a message box too when it was started without a console to read).
 

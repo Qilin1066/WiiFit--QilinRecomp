@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 Each release is a git tag (`vX.Y.Z`) with a matching GitHub release, which carries the downloads of both games.
 
-This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinRecomp, its `main` of 2026-12-10). The entries below the `Wii Fit` heading of `[Unreleased]` are that project's history, kept for the runtime they describe. The version is set once, in `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it.
+This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinRecomp, its `main` of 2026-12-10). The entries from [0.2.4] (2026-12-08) down are that project's history (its own 0.2.0 among them), kept for the runtime they describe. The version is set once, in `project(... VERSION ...)` in `CMakeLists.txt`, and `qilin --version` prints it.
 
 ## [Unreleased]
 
@@ -24,7 +24,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - **The Controls page shows only the controller choices the second-player mode plays**: one unused (player one's with player one on the keyboard, player two's with no second player) still blocked that controller for the others, and an ini naming it twice was refused. Player four's choice is greyed while a Balance Board is in use, as the board takes the fourth Wii Remote's place, and the page says so. A real board's battery is said good or low (Wii Fit's own mark), not only as a number.
 - A real board connected whose calibration isn't read yet is said on the Controls page, instead of "no real board connected". An unknown `--option` given to `wiifit`/`wiifitplus` is said as one, not taken for the disc's folder.
 - **Two real Balance Boards connected**: the first stays in use; the board in use swapped every second, and readings went through the other board's calibration. A board whose calibration changes reconnects with its own.
-- **Restoring the Miis (RFL_DB.dat) from the Saves page takes**: at the next start the shared Miis were put back over the restored ones (and the restored copy filed in the history again). Now the restored Miis become the shared ones, for both games; the ones before are kept in the history.
+- **Restoring the Miis (RFL_DB.dat) from the Game page's Previous saves takes**: at the next start the shared Miis were put back over the restored ones (and the restored copy filed in the history again). Now the restored Miis become the shared ones, for both games; the ones before are kept in the history.
 - **A real Balance Board whose calibration read missed one reply is no longer left unusable**: each part of the calibration is asked for up to three times (one lost reply left it connected but never played, the simulated board standing in).
 - **Closing the window with the settings menu open keeps the menu's changes**: they were lost (only closing the menu, or Quit, saved them).
 - Ticking Widescreen in the menu no longer widens the picture at once: it is the game's at its next start, as the menu says, and the 4:3 game was stretched until then. The Language shown is the one the game speaks (an ini's language the disc hasn't showed that language, while the game used English). A sound device connected since the menu was first opened is listed. On Linux a relative `XDG_DATA_HOME` is ignored, as the XDG spec says (the saves went under whichever folder the game was started from).
