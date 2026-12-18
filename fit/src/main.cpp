@@ -50,6 +50,7 @@
 #include "priority.hpp"
 #include "profile.hpp"
 #include "settings.hpp"
+#include "mii_db.hpp"
 #include "save_history.hpp"
 #include "sdk_fit.hpp"
 #include "speaker.hpp"
@@ -665,12 +666,18 @@ int main(int argc, char** argv) {
     // stopped every start before (a read-only save, a sync program holding it), with nothing to do
     // but find and delete the request by hand. One that can be tried again is, at the next start.
     std::string restore_error;
-    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error)) {
+    std::filesystem::path restored_file;
+    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error, &restored_file)) {
         rt::log("save recovery: %s; the game starts with the current save", restore_error.c_str());
         restore_error = "The save you chose couldn't be restored (" + restore_error +
                         "). The game goes on with the current save; the log has more.";
     } else {
         restore_error.clear();
+        // The Miis restored: shared by both games from now (nand_init's mii::prepare), not put back.
+        std::error_code same_error;
+        if (!restored_file.empty() &&
+            std::filesystem::equivalent(restored_file, qilin::host::user_folder() / "nand" / fit::mii::kDatabasePath, same_error))
+            fit::mii::restored_from_history();
     }
     // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
     // else what is wrong with it and what to do, before any file of it is opened (disc_folder.hpp).

@@ -478,7 +478,8 @@ bool active_restore(const fs::path& folder, RestorePreparation& preparation, std
     return read_restore_backup(folder, folder / "restore-save.applying.txt", backup, error, &preparation);
 }
 
-bool apply_request(const fs::path& folder, const fs::path& request, bool& restored, bool& retry, fs::path& stage, std::string& error) {
+bool apply_request(const fs::path& folder, const fs::path& request, bool& restored, bool& retry, fs::path& stage, std::string& error,
+                   fs::path* restored_file) {
     std::error_code ec;
     fs::path backup, relative, target;
     RestorePreparation preparation;
@@ -488,6 +489,7 @@ bool apply_request(const fs::path& folder, const fs::path& request, bool& restor
 
     const auto finish_request = [&] {
         restored = true;
+        if (restored_file) *restored_file = target;
         // Clear the superseded request before discarding the in-progress proof.
         const auto queued = folder / "restore-save.txt";
         const auto status = fs::symlink_status(queued, ec);
@@ -675,7 +677,8 @@ bool cancel_save_restore(const fs::path& folder, std::string& error) {
     return true;
 }
 
-bool apply_save_restore(const fs::path& folder, std::string& error) {
+bool apply_save_restore(const fs::path& folder, std::string& error, fs::path* restored_file) {
+    if (restored_file) restored_file->clear();
     RestorePreparation preparation;
     std::string inspection;
     std::error_code request_error;
@@ -687,7 +690,7 @@ bool apply_save_restore(const fs::path& folder, std::string& error) {
     fs::path request, stage;
     bool restored = false, retry = false;
     if (claim_restore(folder, request, error)) {
-        if (request.empty() || apply_request(folder, request, restored, retry, stage, error)) {
+        if (request.empty() || apply_request(folder, request, restored, retry, stage, error, restored_file)) {
             error.clear();
             return true;
         }
