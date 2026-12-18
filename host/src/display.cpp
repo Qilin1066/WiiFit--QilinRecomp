@@ -339,9 +339,16 @@ struct Display::Impl {
             return state.motion && last_motion_event && !motion_expired(*last_motion_event, now);
         }
 
+        // A Nunchuk not reporting its accelerometer (yet) reads at rest, 1 g up, as pad.hpp's default:
+        // zeros were a Nunchuk in free fall.
+        static void set_nunchuk_rest(float* a) { a[0] = 0, a[1] = 9.80665f, a[2] = 0; }
         WiiRemoteState remote_state(uint64_t now) const {
             WiiRemoteState result = wii;
-            if (motion_expired(nunchuk_event_ns, now)) std::fill_n(result.nunchuk_accel, 3, 0.0f);
+            if (motion_expired(nunchuk_event_ns, now)) set_nunchuk_rest(result.nunchuk_accel);
+            if (result.present && pad) {
+                int percent = -1;
+                if (SDL_GetGamepadPowerInfo(pad, &percent) != SDL_POWERSTATE_ERROR) result.battery = percent;
+            }
             return result;
         }
 
@@ -353,7 +360,7 @@ struct Display::Impl {
             accel_event_ns = gyro_event_ns = nunchuk_event_ns = 0;
             accel_ready = false;
             rest = nunchuk_rest = {};
-            std::fill_n(wii.nunchuk_accel, 3, 0.0f);
+            set_nunchuk_rest(wii.nunchuk_accel);
         }
         uint32_t consumed_buttons = 0, menu_tapped = 0;
     };
@@ -363,6 +370,7 @@ struct Display::Impl {
     // Controllers SDL lists but can't open (held by another program, say): tried again at each
     // scan, a second apart, but said once, not every second.
     std::vector<SDL_JoystickID> unopenable;
+    std::vector<SDL_JoystickID> spare_boards;  // boards past the first: left alone until it goes
     SDL_Gamepad* board = nullptr;         // a Wii Balance Board: the game's, not a player's controller
     SDL_JoystickID board_id = 0;
     uint64_t others_used = 0;  // the keyboard and mouse: when last in use
@@ -410,6 +418,7 @@ struct Display::Impl {
         for (const Pad& p : pads)
             if (p.id == id) return;
         if (board && board_id == id) return;
+        if (board && std::find(spare_boards.begin(), spare_boards.end(), id) != spare_boards.end()) return;
         SDL_Gamepad* pad = SDL_OpenGamepad(id);
         if (!pad) {
             if (std::find(unopenable.begin(), unopenable.end(), id) == unopenable.end()) {
@@ -420,7 +429,15 @@ struct Display::Impl {
         }
         std::erase(unopenable, id);
         if (const char* n = SDL_GetGamepadName(pad); n && std::strcmp(n, QILIN_WII_BOARD_NAME) == 0) {
-            if (board) SDL_CloseGamepad(board);
+            // One board at a time: the first stays. A second replaced it, and the first, opened again at
+            // the next look for controllers, replaced that: the board in use swapped every second.
+            if (board) {
+                SDL_CloseGamepad(pad);
+                spare_boards.push_back(id);
+                say("controllers: another Wii Balance Board connected: the first one stays in use");
+                return;
+            }
+            spare_boards.clear();
             board = pad, board_id = id;
             say("controllers: a Wii Balance Board connected");
             return;
@@ -521,6 +538,7 @@ struct Display::Impl {
             // An id SDL no longer lists is gone for good (SDL doesn't reuse them), even if its
             // removal event was missed.
             std::erase_if(unopenable, [&](SDL_JoystickID id) { return std::find(ids, ids + n, id) == ids + n; });
+            std::erase_if(spare_boards, [&](SDL_JoystickID id) { return std::find(ids, ids + n, id) == ids + n; });
             for (int i = 0; i < n; ++i) open_pad(ids[i]);
             SDL_free(ids);
         }
@@ -1812,6 +1830,7 @@ bool Display::wii_remote_leads() const { return impl_->merged().leads; }
 BalanceBoardState Display::balance_board() const {
     BalanceBoardState b;
     if (!impl_->board) return b;
+    b.connected = true;
     const SDL_PropertiesID props = SDL_GetJoystickProperties(SDL_GetGamepadJoystick(impl_->board));
     const char* hex = props ? SDL_GetStringProperty(props, QILIN_WII_BOARD_PROP_MEMORY, nullptr) : nullptr;
     if (!hex || !qilin_wii_board_unhex(hex, b.memory.data())) return b;  // (not until its calibration is read)

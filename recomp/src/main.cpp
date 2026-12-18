@@ -32,6 +32,7 @@
 // Exit status is non-zero on any error; nothing fails silently.
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cstdio>
 #include <filesystem>
@@ -99,6 +100,7 @@ struct Args {
 };
 
 uint32_t parse_u32(std::string_view s) {
+    const std::string_view given = s;  // (said whole: "--base 0x" said "not a number: ")
     int radix = 10;
     if (s.starts_with("0x") || s.starts_with("0X")) {
         s.remove_prefix(2);
@@ -106,7 +108,7 @@ uint32_t parse_u32(std::string_view s) {
     }
     uint32_t v = 0;
     const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v, radix);
-    if (ec != std::errc{} || end != s.data() + s.size()) throw Failure{std::format("not a number: {}", s)};
+    if (s.empty() || ec != std::errc{} || end != s.data() + s.size()) throw Failure{std::format("not a number: '{}'", given)};
     return v;
 }
 
@@ -187,7 +189,19 @@ void list_words(std::FILE* out, std::span<const uint8_t> bytes, uint32_t base) {
     }
 }
 
+// An output given as the very file read (qilin insns main.dol -o main.dol): refused before the
+// game's executable is truncated and written over with text.
+void refuse_overwriting_input(const Args& a, const std::optional<std::string>& output, const char* what) {
+    std::error_code ec;
+    if (output && std::filesystem::equivalent(native_path(a.input), native_path(*output), ec))
+        throw Failure{std::format("{} {} is the input file itself: give another file", what, *output)};
+}
+
+// A disc's revision as said: "unknown" when there was no disc header to read it from (-1).
+std::string revision_text(int revision) { return revision < 0 ? std::string("unknown") : std::to_string(revision); }
+
 int cmd_info(const Args& a) {
+    refuse_overwriting_input(a, a.json, "--json");
     const Dol dol = load_dol(a.input);
     const std::string json = to_json(dol);
     if (a.json) {
@@ -199,6 +213,7 @@ int cmd_info(const Args& a) {
 }
 
 int cmd_insns(const Args& a) {
+    refuse_overwriting_input(a, a.out, "-o");
     const Dol dol = load_dol(a.input);
     Output out(a.out);
     for (const DolSection& s : dol.sections)
@@ -272,6 +287,7 @@ int cmd_profile(const Args& a) {
 }
 
 int cmd_cfg(const Args& a) {
+    refuse_overwriting_input(a, a.json, "--json");
     const Dol dol = load_dol(a.input);
     Cfg cfg(dol);
     cfg.run();
@@ -323,7 +339,12 @@ Disc disc_of(const Args& a) {
     const auto boot = native_path(a.input).parent_path() / "boot.bin";
     std::ifstream f(boot, std::ios::binary);
     char header[8] = {};
-    if (f && f.read(header, sizeof header)) {
+    std::error_code ec;
+    // One that is there but can't be read, or is cut short, is said: taken as missing, the lift went
+    // on without finding the SDK (and the build record had none of it).
+    if (std::filesystem::exists(boot, ec) && !(f && f.read(header, sizeof header)))
+        throw Failure{std::format("{} can't be read, or is too short to be a disc header: extract the disc again", utf8_path(boot))};
+    if (f) {
         d.id.assign(header, 6);
         d.revision = static_cast<unsigned char>(header[7]);
         for (const char c : d.id)
@@ -355,7 +376,7 @@ sdk::Result find_sdk(const Dol& dol, const std::string& sha1, const Disc& disc, 
 }
 // What the game needs and wasn't found, by name; where a known build's table says otherwise.
 std::string sdk_failure(const sdk::Result& r, const Disc& disc) {
-    std::string text = std::format("{} revision {} ({} {} build", disc.id, disc.revision, r.standing() == "unchecked" ? "an" : "a", r.standing());
+    std::string text = std::format("{} revision {} ({} {} build", disc.id, revision_text(disc.revision), r.standing() == "unchecked" ? "an" : "a", r.standing());
     if (r.build) text += std::format(": {}", r.build->source);
     text += ")";
     if (!r.missing.empty()) {
@@ -370,6 +391,7 @@ std::string sdk_failure(const sdk::Result& r, const Disc& disc) {
 }
 
 int cmd_sdk(const Args& a) {
+    refuse_overwriting_input(a, a.out, "-o");
     const Dol dol = load_dol(a.input);
     Disc disc = disc_of(a);
     if (disc.id.empty()) throw Failure{"no disc header beside the main.dol (sys/boot.bin): name the game with --game <ID>"};
@@ -382,7 +404,7 @@ int cmd_sdk(const Args& a) {
     const sdk::Result r = find_sdk(dol, file_sha1(a.input), disc, only);
     if (disc.revision < 0 && r.build) disc.revision = static_cast<int>(r.build->revision);
     Output out(a.out);
-    std::println(out.get(), "// {} revision {}, main.dol SHA-256 {}: {} {} build{}", disc.id, disc.revision, dol.sha256,
+    std::println(out.get(), "// {} revision {}, main.dol SHA-256 {}: {} {} build{}", disc.id, revision_text(disc.revision), dol.sha256,
                  r.standing() == "unchecked" ? "an" : "a", r.standing(),
                  r.build ? std::format(" ({})", r.build->source) : std::string());
     for (const auto& [name, address] : r.found) std::println(out.get(), "{{\"{}\", 0x{:08X}u}},", name, address);
@@ -445,7 +467,14 @@ std::vector<PlanRange> load_plan(const std::string& path) {
         }
         if (col.size() != 4 || (col[2] != "lift" && col[2] != "replace" && col[2] != "drop"))
             throw Failure{std::format("{}:{}: expected start, end, lift|replace|drop, library", path, n)};
-        PlanRange r{parse_u32("0x" + col[0]), parse_u32("0x" + col[1]), col[2], col[3]};
+        // Hexadecimal without 0x, as identify_libraries.py writes them; a bad one said with its line.
+        const auto address = [&](const std::string& text) {
+            const bool hex = !text.empty() && text.size() <= 8 &&
+                             std::ranges::all_of(text, [](char ch) { return std::isxdigit(static_cast<unsigned char>(ch)) != 0; });
+            if (!hex) throw Failure{std::format("{}:{}: '{}' isn't an address (eight hexadecimal digits, no 0x)", path, n, text)};
+            return parse_u32("0x" + text);
+        };
+        PlanRange r{address(col[0]), address(col[1]), col[2], col[3]};
         if (r.end <= r.start) throw Failure{std::format("{}:{}: empty range", path, n)};
         for (const PlanRange& o : out) {  // disjoint, or one inside the other
             if (r.start == o.start && r.end == o.end && (r.plan != o.plan || r.library != o.library))
@@ -541,7 +570,7 @@ bool take_plan(Args& a, const Dol& dol, const Disc& disc) {
     if (!std::filesystem::is_regular_file(file, ec))
         throw Failure{std::format("{} revision {} (main.dol SHA-256 {}): no library plan of its own in {} ({}.tsv). It needs one "
                                   "(data/{}/plan.tsv, made from this main.dol with tools/analysis/identify_libraries.py --plan-out)",
-                                  disc.id.empty() ? name : disc.id, disc.revision, dol.sha256, *a.plans, name, name)};
+                                  disc.id.empty() ? name : disc.id, revision_text(disc.revision), dol.sha256, *a.plans, name, name)};
     a.plan = utf8_path(file);
     a.plans.reset();
     return true;
@@ -778,6 +807,17 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--version") {
         std::println("qilin " QILIN_VERSION);
         return 0;
+    }
+    if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+        usage();
+        return 0;  // (asked for: not an error)
+    }
+    // A command that isn't one is named, not only answered with the usage (a typo looked like a
+    // missing argument).
+    static constexpr std::string_view kCommands[] = {"info", "insns", "disasm", "profile", "cfg", "coverage", "suspects", "lift", "sdk"};
+    if (argc >= 2 && std::ranges::find(kCommands, std::string_view(argv[1])) == std::end(kCommands)) {
+        std::println(stderr, "qilin: unknown command '{}'", argv[1]);
+        return usage();
     }
     if (argc < 3) return usage();
     try {

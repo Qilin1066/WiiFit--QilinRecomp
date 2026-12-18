@@ -36,8 +36,11 @@
 #   BUILD_DIR         where to build (default build-player-kit-macos)
 #   CMAKE_EXTRA       more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 version=$1
-out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+# (Apart: in one line set -e saw basename's status only, and a missing folder gave /<name>.)
+outdir=$(cd "$(dirname "$2")" && pwd)
+out=$outdir/$(basename "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
@@ -106,7 +109,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.3</string>
+	<string>14.5</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

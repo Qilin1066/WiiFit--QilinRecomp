@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 
+#include "board.hpp"
 #include "game.hpp"
 #include "input.hpp"
 #include "qilin/host/display.hpp"
@@ -189,7 +190,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         display->set_input_thresholds(s.stick_threshold, s.trigger_threshold, s.pointer_deadzone);
         display->set_rumble_strength(s.rumble_strength);
     }
-    if (mode == 0) place[0] = s.controller1.empty() ? -1 : 0;
+    // (One player whose chosen controller is unplugged: every controller plays, as with none chosen,
+    // rather than none at all until that one comes back.)
+    if (mode == 0) place[0] = !s.controller1.empty() && display && display->pad_connected(0) ? 0 : -1;
     else if (mode == 1) place[0] = 0, place[1] = 1, place[2] = 2, place[3] = 3;
     else place[1] = 0, place[2] = 1, place[3] = 2;
 
@@ -244,6 +247,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             continue;
         }
         r.native = real.present;
+        r.battery = real.present ? real.battery : -1;
         r.native_idle = real.present && !wii.present;
         r.motion_plus = real.motion_plus;
         r.nunchuk = real.present ? real.nunchuk : nunchuk;
@@ -265,6 +269,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (keyboard) pad |= mouse;
         uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
 #endif
+        // What is held by anything but LT and RT, whose own press bit comes once they pass the
+        // trigger threshold: a control bound to a trigger reads as far as it is pressed (level).
+        constexpr uint32_t kTriggers = host::kPadLT | host::kPadRT;
+        uint64_t held_not_triggers = held;
+        if (pad & kTriggers) {
+            held_not_triggers = controls_held(bindings_, pad & ~kTriggers, display, keyboard) | scripted;
+#if defined(QILIN_ANDROID)
+            held_not_triggers |= touch.controls;
+#endif
+        }
         any_held |= held;
         any_held |= wii.buttons;
         if (wait_release_) {
@@ -420,7 +434,14 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     return in.pad == host::kPadLT ? ps.left_trigger : ps.right_trigger;
             return value;
         };
-        const float left = on(kCtlTwistLeft) ? 1.0f : analog(kCtlTwistLeft, 0), right = on(kCtlTwistRight) ? 1.0f : analog(kCtlTwistRight, 0);
+        // As far as pressed: all the way when a key or a button holds it, else its trigger's travel
+        // (the trigger's own press bit, past the threshold, mustn't jump it to all the way).
+        const auto level = [&](Control c) {
+            if (wait_release_) return 0.0f;
+            if (held_not_triggers & bit(c)) return 1.0f;
+            return analog(c, on(c) ? 1.0f : 0.0f);
+        };
+        const float left = level(kCtlTwistLeft), right = level(kCtlTwistRight);
         twist += (right - left) * static_cast<float>(75 * kDeg);
         if (stick_holds) twist += ps.left_x * static_cast<float>(75 * kDeg);
         r.twist = pl.real ? pl.real_roll : twist;
@@ -435,13 +456,17 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // the weight the settings' less what stepping off takes (the left trigger: as far as pressed) and
         // more for pushing down (the right: up to half as much again, as landing from a jump).
         if (i == 0 && board) {
+            // The stick's round gate reaches only 0.71 each way on a diagonal: squared up, all the
+            // way into a corner is all the weight on that corner, as with two lean keys.
             float bx = ps.left_x, by = ps.left_y;
+            board::square_lean(bx, by);
             if (on(kCtlLeanLeft)) bx = -1;
             if (on(kCtlLeanRight)) bx = 1;
             if (on(kCtlLeanForward)) by = 1;
             if (on(kCtlLeanBack)) by = -1;
-            // The mouse, held: half the window from where it was pressed is all the way.
-            if (mouse_leans) bx = 2 * (pl.mouse_x - pl.lean_x0), by = 2 * (pl.mouse_y - pl.lean_y0);
+            // The mouse, held: half the picture from where it was pressed is all the way (the
+            // mouse's place is -1 to 1 across the picture: twice that was a quarter of it).
+            if (mouse_leans) bx = pl.mouse_x - pl.lean_x0, by = pl.mouse_y - pl.lean_y0;
 #if defined(QILIN_ANDROID)
             // The touch controls' Lean pad, where it leans further than the rest.
             if (std::fabs(touch.lean_x) > std::fabs(bx)) bx = touch.lean_x;
@@ -475,9 +500,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             }
             board_out.present = true;
             board_out.x = std::clamp(bx, -1.0f, 1.0f), board_out.y = std::clamp(by, -1.0f, 1.0f);
-            const float off = on(kCtlStepOff) ? 1.0f : analog(kCtlStepOff, 0);
-            const float push = on(kCtlPushDown) ? 1.0f : analog(kCtlPushDown, 0);
-            board_out.weight = s.board_weight * (1.0 - off) * (1.0 + 0.5 * push);
+            // While the controls wait to be let go (the menu closed, the focus back), the player stays
+            // where they stood: one stepped off isn't put back on the board for that moment.
+            if (!wait_release_) pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
+            board_out.weight = board::simulated_weight(s.board_weight, pl.board_off, pl.board_push);
             board_out.button = on(kCtlBoardButton);
         }
 

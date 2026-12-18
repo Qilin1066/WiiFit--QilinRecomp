@@ -9,6 +9,7 @@
 // instructions), on the bit-fields of RFLiCharData (RFLi_Types.h) as the
 // compiler lays them out: the first field in the top bits of its halfword.
 #include "mii_db.hpp"
+#include "save_history.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -371,6 +372,33 @@ int main() {
         s = file(shared_db);
         check(s[mii::kHiddenAt + 8 + 12] == 0x81 && mii::name(mii::slot(s, 0)) == u"Edited" && mii::valid_database(s, why),
               "a second write from the game is shared too");
+        {
+            // Another game (or an import) changes the shared hidden part while this one runs; this
+            // game then writes back the hidden part it was given, unchanged: the other's is kept
+            // (it was overwritten with the game's older copy).
+            std::vector<uint8_t> other = file(shared_db);
+            other[mii::kHiddenAt + 8 + 24] = 0x82;
+            mii::seal(other);
+            mii::write_all(shared_db, other);
+            mii::game_wrote(log);  // (the game's file is as it last shared it)
+            check(file(shared_db) == other, "a game writing back its unchanged hidden Miis leaves another's in the shared database");
+            // And the game changing its own meanwhile: the shared one is still kept, and said.
+            g = file(in_play);
+            g[mii::kHiddenAt + 8 + 36] = 0x83;
+            mii::seal(g);
+            mii::write_all(in_play, g);
+            said.clear();
+            mii::game_wrote(log);
+            bool told = false;
+            for (const std::string& line : said) told = told || line.find("changed while the game ran") != std::string::npos;
+            check(file(shared_db) == other && told, "both changed: the shared hidden Miis are kept, and that is said");
+            // The next start puts the shared database in the game's flash: the game's own hidden Miis,
+            // which only it had, go to its save history first (they were written over, kept nowhere).
+            const size_t before = fit::save_backups(play).size();
+            mii::prepare(play / "nand", play, shared, log);
+            check(file(in_play) == other && fit::save_backups(play).size() == before + 1,
+                  "the game's copy differing only in its hidden Miis is kept in its save history before it is replaced");
+        }
 
         // The next start of Wii Sports gets all of it.
         mii::prepare(sports / "nand", sports, shared, log);
@@ -391,6 +419,37 @@ int main() {
         check(!fs::exists(shared / mii::kDropName) && fs::exists(shared / "RFL_DB.dat.imported") && file(shared_db) == mine &&
                   file(in_play) == mine && mii::count_miis(file(in_play)) == 1,
               "a dropped database is imported for all games, made whole");
+        {
+            // A database dropped into both folders: the newer one imported, the other set aside (the
+            // second replaced the first without a word, and neither said so).
+            std::vector<uint8_t> first = mine, second = mine;
+            mii::put_slot(first, 8, starters[0]);
+            mii::seal(first);
+            mii::put_slot(second, 9, starters[1]);
+            mii::seal(second);
+            mii::write_all(shared / mii::kDropName, first);
+            mii::write_all(play / mii::kDropName, second);
+            fs::last_write_time(shared / mii::kDropName, fs::last_write_time(play / mii::kDropName) - std::chrono::hours(1));
+            said.clear();
+            mii::prepare(play / "nand", play, shared, log);
+            bool told = false;
+            for (const std::string& line : said) told = told || line.find("two databases were dropped") != std::string::npos;
+            check(file(shared_db) == second && file(shared / "RFL_DB.dat.not-imported") == first &&
+                      fs::exists(play / "RFL_DB.dat.imported") && !fs::exists(shared / mii::kDropName) && told,
+                  "two drops: the newer is imported, the older set aside and said");
+            mii::write_all(shared_db, mine);
+            mii::write_all(in_play, mine);
+            fs::remove(play / "RFL_DB.dat.imported");
+        }
+        {
+            // One with bytes after the file's end (a tool's padding): the database without them, so the
+            // game's flash copy stays the size RFL makes.
+            std::vector<uint8_t> long_one = mine;
+            long_one.insert(long_one.end(), 64, uint8_t{0xAB});
+            mii::write_all(shared / mii::kDropName, long_one);
+            mii::prepare(play / "nand", play, shared, log);
+            check(file(shared_db) == mine && file(in_play) == mine, "a dropped database with extra bytes is imported without them");
+        }
 #if defined(_WIN32)
         {
             // A drop held by another program for a moment as it is imported (a virus scanner reading
@@ -412,6 +471,27 @@ int main() {
                   "a drop held for a moment is imported and renamed once let go, not imported again at every start");
         }
 #endif
+
+        // The game's copy restored from its save history (an older set of Miis): shared, not put back.
+        {
+            std::vector<uint8_t> older = mii::empty_database();
+            mii::put_slot(older, 2, starters[1]);
+            mii::put_slot(older, 4, starters[2]);
+            mii::seal(older);
+            const auto before_restore = file(shared_db);
+            mii::write_all(in_play, older);
+            mii::restored_from_history();
+            mii::prepare(play / "nand", play, shared, log);
+            check(file(in_play) == older && file(shared_db) == older && mii::count_miis(file(shared_db)) == 2,
+                  "a restored database's Miis are shared, not replaced by the shared ones");
+            mii::prepare(sports / "nand", sports, shared, log);
+            check(file(in_sports) == older, "and the other game gets them");
+            mii::write_all(in_play, before_restore);  // (no restore this time: the shared ones are put back)
+            mii::prepare(play / "nand", play, shared, log);
+            check(file(in_play) == older, "a restore is shared once, at the start after it");
+            mii::write_all(shared_db, before_restore);  // (as it was, for what follows)
+            mii::write_all(in_play, before_restore);
+        }
 
         // No Miis left: the starters come back, the hidden part kept.
         std::vector<uint8_t> none = file(shared_db);
@@ -480,6 +560,15 @@ int main() {
               "a failed atomic replacement reports failure and leaves the destination alone");
         std::vector<uint8_t> readback = bytes;
         check(!mii::read_all(folder / "missing", readback) && readback == bytes, "a failed read leaves the previous buffer alone");
+        {
+            const fs::path huge = folder / "huge.dat";
+            {
+                std::ofstream out(huge, std::ios::binary);
+                const std::vector<char> block(1 << 20, 'x');
+                for (int i = 0; i < 5; ++i) out.write(block.data(), std::streamsize(block.size()));
+            }
+            check(!mii::read_all(huge, readback) && readback == bytes, "a file far larger than any Mii database isn't read whole");
+        }
 
         const fs::path shared = folder / "legacy-miis", data = folder / "legacy-game", nand = data / "nand";
         const mii::Log log = [](const std::string&) {};

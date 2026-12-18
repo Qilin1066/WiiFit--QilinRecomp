@@ -29,6 +29,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <string>
@@ -50,6 +51,7 @@
 #include "priority.hpp"
 #include "profile.hpp"
 #include "settings.hpp"
+#include "mii_db.hpp"
 #include "save_history.hpp"
 #include "sdk_fit.hpp"
 #include "speaker.hpp"
@@ -68,6 +70,7 @@
 #include "qilin/host/display.hpp"
 #include "qilin/host/pacing.hpp"
 #include "qilin/host/refresh_rate.hpp"
+#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_timer.h>
@@ -475,7 +478,19 @@ int main(int argc, char** argv) {
     // The main loop presents frames: ahead of shader compiles and cache saves.
     fit::set_this_thread_priority(fit::Priority::high);
     bool headless = false, offscreen = false;
-    const auto scale_override = rt::env_integer<int>("FIT_SCALE");
+    // FIT_SCALE: 1 to 8, or 0 for the settings' own (auto included); anything else is said and left
+    // out, where 0 or 99 were taken as 1x or 8x and a mistyped one dropped, all without a word.
+    const auto scale_override = []() -> std::optional<int> {
+        const char* text = std::getenv("FIT_SCALE");
+        if (!text || !*text) return std::nullopt;
+        const auto n = rt::env_integer<int>("FIT_SCALE");
+        if (!n || *n < 0 || *n > 8) {
+            rt::log("FIT_SCALE=%s isn't an internal resolution (1 to 8, or 0 for the settings'): left out", text);
+            return std::nullopt;
+        }
+        if (*n == 0) return std::nullopt;
+        return n;
+    }();
     const char* folder = nullptr;
     // --bench-record <file.dff> [times]: time the recorder on a captured frame (gpu.hpp).
     const char* bench_dff = nullptr;
@@ -514,16 +529,19 @@ int main(int argc, char** argv) {
     }
     // --check-speaker <disc>: the Wii Remote speaker's decoder against the game's own encoder (below).
     bool check_speaker = false;
+    const char* unknown = nullptr;  // an option this program hasn't (a mistyped --offscreen, --bench-record alone)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--check-speaker") == 0) check_speaker = headless = true;
         else if (std::strcmp(argv[i], "--headless") == 0) headless = true;
         else if (std::strcmp(argv[i], "--offscreen") == 0) offscreen = true;
+        else if (std::strncmp(argv[i], "--", 2) == 0 && !folder) unknown = argv[i], i = argc;  // (taken for the disc's folder, it said that "doesn't exist")
         else if (!folder) folder = argv[i];
         else folder = nullptr, i = argc;  // too many: usage
     }
     const char* exe = fit::game().exe;
-    if (!folder) {
+    if (!folder || unknown) {
         std::fprintf(stderr, "%s\n", rt::build());
+        if (unknown) std::fprintf(stderr, "%s: unknown option %s (or one missing what follows it)\n", exe, unknown), folder = nullptr;
         std::fprintf(stderr, "usage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
                              "       %s --bench-record <file.dff> [times] | --render-dff <file.dff> <out.ppm> [loops]\n"
                              "       %s --check-speaker <folder>\n", exe, exe, exe);
@@ -621,7 +639,7 @@ int main(int argc, char** argv) {
         o.picture.smooth = false;
         qilin::host::Display display(o);
         unsigned scale = 1;
-        if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
+        if (scale_override) scale = static_cast<unsigned>(*scale_override);
         fit::Renderer renderer(display.gpu(), scale, 1);
         renderer.set_true_color(std::getenv("FIT_TRUE_COLOR") != nullptr);  // (the console's 18 bits unless asked)
         // Shown at its own size, a pixel for a pixel (4:3 for a 640x480 picture, in the middle of
@@ -658,9 +676,23 @@ int main(int argc, char** argv) {
         std::fflush(nullptr);
         std::_Exit(0);
     }
+    // A restore that can't be carried out now is said, and the game starts with the save as it is: it
+    // stopped every start before (a read-only save, a sync program holding it), with nothing to do
+    // but find and delete the request by hand. One that can be tried again is, at the next start.
     std::string restore_error;
-    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error))
-        rt::fatal(nullptr, "save recovery: %s", restore_error.c_str());
+    std::filesystem::path restored_file;
+    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error, &restored_file)) {
+        rt::log("save recovery: %s; the game starts with the current save", restore_error.c_str());
+        restore_error = "The save you chose couldn't be restored (" + restore_error +
+                        "). The game goes on with the current save; the log has more.";
+    } else {
+        restore_error.clear();
+        // The Miis restored: shared by both games from now (nand_init's mii::prepare), not put back.
+        std::error_code same_error;
+        if (!restored_file.empty() &&
+            std::filesystem::equivalent(restored_file, qilin::host::user_folder() / "nand" / fit::mii::kDatabasePath, same_error))
+            fit::mii::restored_from_history();
+    }
     // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
     // else what is wrong with it and what to do, before any file of it is opened (disc_folder.hpp).
     const fit::DiscFolder disc = fit::find_disc_folder(qilin::native_path(folder));
@@ -726,12 +758,26 @@ int main(int argc, char** argv) {
 #endif
             rt::log("internal resolution auto: %ux for a screen %d pixels high", scale, h);
         }
-        if (scale_override) scale = static_cast<unsigned>(std::clamp(*scale_override, 1, 8));
+        if (scale_override) {
+            scale = static_cast<unsigned>(*scale_override);
+            rt::log("internal resolution %ux from FIT_SCALE (the settings' choice is used without it)", scale);
+        }
         renderer = std::make_unique<fit::Renderer>(display->gpu(), scale, settings.anisotropy, settings.msaa);
         renderer->set_fsr3(settings.fsr3, settings.fsr3_frame_generation, float(settings.sharpness) / 100.0f);
         static fit::Renderer* saving = nullptr;  // what was compiled since the last save, kept for next time
         saving = renderer.get();
-        fit::g_before_exit = [] { saving->save_now(); };
+        // The game leaving (its menu, a reset) ends the program without SDL running again: a pad
+        // rumbling then was never told to stop, and some (XInput, HIDAPI) kept buzzing. Stopped
+        // first, through SDL's own lock (this runs on a game thread).
+        fit::g_before_exit = [] {
+            int n = 0;
+            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+                for (int i = 0; i < n; ++i)
+                    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i])) SDL_RumbleGamepad(pad, 0, 0, 0);
+                SDL_free(ids);
+            }
+            saving->save_now();
+        };
         fit::gx::set_rendering(true);
         rt::log("drawing with %s, the EFB at %ux%s%s", display->device_name().c_str(), scale,
                 display->gpu().dynamic_blend ? "; blend state set per draw (no pipeline to build for a new one)" : "",
@@ -740,6 +786,7 @@ int main(int argc, char** argv) {
         if (!offscreen) {
             menu = std::make_unique<fit::Menu>(*display, settings, data);
             menu->set_running_scale(scale);
+            if (!restore_error.empty()) settings_problems.insert(settings_problems.begin(), restore_error);
             if (!settings_problems.empty()) {  // (said on screen: the log is where few players look)
                 std::string text;
                 for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
@@ -854,6 +901,7 @@ int main(int argc, char** argv) {
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (display && !display->poll()) {
             rt::log("window closed");
+            if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
             if (menu) menu->finish_pending_capture();
             fit::before_exit();
             std::fflush(nullptr);
@@ -924,7 +972,7 @@ int main(int argc, char** argv) {
         if (display) {  // the picture's shape and the HUD's place, as they are now (auto: the window's own)
             int ww = 0, wh = 0;
             if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &ww, &wh);
-            fit::enhance::set_aspect(fit::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape), console_shape, settings.hud);
+            fit::enhance::set_aspect(fit::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape, console_shape), console_shape, settings.hud);
             fit::enhance::set_hud_insets(settings);
         }
         fit::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)

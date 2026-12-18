@@ -85,6 +85,17 @@ std::array<double, 4> loads(double weight, double x, double y) {
     return out;
 }
 
+void square_lean(float& x, float& y) {
+    const float most = std::max(std::fabs(x), std::fabs(y));
+    if (!(most > 0)) return;
+    const float scale = std::min(std::sqrt(x * x + y * y) / most, 1.5f);  // (at most sqrt 2, past rounding)
+    x = std::clamp(x * scale, -1.0f, 1.0f), y = std::clamp(y * scale, -1.0f, 1.0f);
+}
+
+double simulated_weight(unsigned weight, double off, double push) {
+    return std::clamp(weight, 20u, 150u) * (1.0 - std::clamp(off, 0.0, 1.0)) * (1.0 + 0.5 * std::clamp(push, 0.0, 1.0));
+}
+
 bool parse_extension(std::span<const uint8_t> data, Reading& out) {
     if (data.size() < 11) return false;
     for (size_t s = 0; s < 4; ++s) out.press[s] = static_cast<uint16_t>(data[2 * s] << 8 | data[2 * s + 1]);

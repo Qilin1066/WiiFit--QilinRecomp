@@ -114,9 +114,16 @@ Controls
 The games want a Wii Balance Board and a Wii Remote. The board support is
 new and experimental. A real board connects over your Mac's Bluetooth:
 pair it as you would a Wii Remote, pressing the red sync button in its
-battery compartment. Without one, a simulated board is driven by a
-controller: its left stick moves your centre of balance, and your weight is
-set in the settings menu (F1).
+battery compartment. Without one, a simulated board stands in: a
+controller's left stick or W, A, S, D move your centre of balance, the left
+trigger or X steps off, the right trigger or Left Ctrl pushes down, and B is
+the board's button. Your weight is set in the settings menu (F1, Controls).
+When the game asks you to step off before it weighs you, hold the left
+trigger (or X) until it says to step on.
+
+The Wii Remote on the keyboard: A is Space or a left click, B is Left Shift
+or a right click, 1 and 2 are 1 and 2, + is Return, - is Backspace, Home is
+H, the cross pad the arrow keys; R (or a middle click) recentres the pointer.
 
 The Wii Remote's pointer and motion (swing, tilt, shake) are mapped to what
 you have: the mouse, the keyboard and a controller's sticks, buttons and
@@ -189,6 +196,7 @@ changed. A failed build leaves the working game as it was; the one before a
 new build is kept as work/<game>.previous until the new one has run and
 closed normally. "Build again from scratch" compiles that game anew.
 
-Before a game writes a save, the copy it replaces is kept: up to five of
-each save file. The settings menu's Game page, Previous saves, restores one
+Before a game writes a save, the copy it replaces is kept: the newest five
+of each save file, and the newest of each of the seven days before them, so
+a save can go back a day or a week. The settings menu's Game page, Previous saves, restores one
 and restarts (backing up the current save first).

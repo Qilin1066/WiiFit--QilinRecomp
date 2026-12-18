@@ -400,6 +400,8 @@ if(QILIN_HOST)
     add_test(NAME fit_render_test COMMAND fit_render_test)
     add_test(NAME fit_render_test_scaled_copy COMMAND fit_render_test --scaled-copy-test)
     set_tests_properties(fit_render_test_scaled_copy PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
+    add_test(NAME fit_render_test_fsr3 COMMAND fit_render_test --fsr3-test)
+    set_tests_properties(fit_render_test_fsr3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     # (25 minutes each: under ASan with lavapipe, CI's sanitizer job, they take many times a plain run.)
     set_tests_properties(fit_render_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500)
     # The same checks on each pixel shader path: the ubershader alone, and
@@ -423,7 +425,7 @@ if(QILIN_HOST)
     set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
     if(QILIN_GRAPHICS_TEST_ENV)
         set_property(TEST qilin_vktest qilin_padtest fit_render_test fit_render_test_ubershader
-                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_render_test_scaled_copy APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_render_test_scaled_copy fit_render_test_fsr3 APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
     endif()
 
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the
@@ -970,6 +972,10 @@ if(Python3_FOUND)
     add_test(NAME fit_timing_check_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/timing_check_test.py)
     # The Android setup's scripts (downloads, the SDK Manager's prompts, recovery), without downloading anything.
     add_test(NAME fit_android_builder_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_builder_test.py)
+    # The Android app's table of the games against games.sh's and package-android.py's (they're kept by hand).
+    add_test(NAME fit_android_games_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_games_test.py)
+    # The Android app's launcher and game processes: Tap the game's own, touch passed along, the game's process ended.
+    add_test(NAME fit_android_app_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/android_app_test.py)
     # The Android overlay's own pointer handling and layout, on a desktop Java where there is one.
     find_package(Java QUIET COMPONENTS Runtime Development)
     if(Java_FOUND)
@@ -984,6 +990,22 @@ find_program(QILIN_POWERSHELL NAMES pwsh powershell)
 if(QILIN_POWERSHELL)
     add_test(NAME fit_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
              -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/powershell_syntax_test.ps1)
+endif()
+# Every shell script (fit.sh, the packaging and checks) parsed by sh and bash: bash once failed to
+# parse a quote inside ${...} that sh took (Simpsons Road Rage's build script). fit.sh, the Linux
+# and macOS players' build from source (no CI job runs it otherwise), also answers --help.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME fit_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/shell_syntax_test.py)
+    set_tests_properties(fit_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+find_program(QILIN_SH NAMES sh)
+if(QILIN_SH)
+    add_test(NAME fit_sh_help_test COMMAND ${QILIN_SH} -c "sh \"$1\" --help >/dev/null" sh
+             ${CMAKE_CURRENT_SOURCE_DIR}/fit.sh)
+    # The sh found's folder first on PATH: from a PowerShell, Git's sh, dirname and the rest
+    # (Git\usr\bin) aren't on it, and the test failed with "sh: command not found".
+    get_filename_component(QILIN_SH_DIR "${QILIN_SH}" DIRECTORY)
+    set_tests_properties(fit_sh_help_test PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${QILIN_SH_DIR}")
 endif()
 
 # Bounded DOL loading, including an allocation-limited oversized-file regression.

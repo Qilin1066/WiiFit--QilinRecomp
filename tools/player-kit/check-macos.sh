@@ -11,6 +11,7 @@
 # (tools/player-kit/link_check.cpp, the lifted code's stand-in, linked with
 # the kit's libraries), then runs it.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 dmg=$1
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/games.sh"

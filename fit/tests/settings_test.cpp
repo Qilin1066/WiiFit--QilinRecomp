@@ -134,6 +134,23 @@ int main() {
         check(fit::parse_settings("", s, e) && same(s, d), "an empty file means the defaults");
     }
     {
+        // Saved by an editor as UTF-16 (Notepad's "Unicode", either byte order) or with a lone CR at
+        // each line's end: the same settings (each was set aside as unreadable, all back to defaults).
+        const std::string utf8 = "[display]\r\nmonitor = \"\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE\"\r\nfullscreen = true\r\n";
+        std::u16string wide = u"[display]\r\nmonitor = \"\u00C9cran #2 \U0001F3AE\"\r\nfullscreen = true\r\n";
+        std::string le = "\xFF\xFE", be = "\xFE\xFF";
+        for (char16_t c : wide) le += char(c & 0xFF), le += char(c >> 8), be += char(c >> 8), be += char(c & 0xFF);
+        std::string cr = utf8;
+        std::erase(cr, '\n');
+        fit::Settings want, s;
+        std::string e;
+        check(fit::parse_settings(utf8, want, e) && want.fullscreen && want.monitor == "\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE", ("UTF-8 with CR LF: " + e).c_str());
+        for (const auto& [text, what] : {std::pair{le, "UTF-16 LE"}, std::pair{be, "UTF-16 BE"}, std::pair{cr, "lone CR line ends"}}) {
+            s = d;
+            check(fit::parse_settings(text, s, e) && same(s, want), (std::string(what) + " reads as the same settings: " + e).c_str());
+        }
+    }
+    {
         // pad:A is the button printed A: on a Switch Pro Controller (BAYX), its east button.
         using L = host::FaceLabel;
         const auto faces = host::face_buttons({L::b, L::a, L::y, L::x});  // south, east, west, north
@@ -316,6 +333,8 @@ int main() {
         std::string e;
         check(d.aspect_w == 0 && d.aspect_h == 0 && !d.aspect_auto && d.hud == fit::Hud::edges, "the console's shape by default");
         check(fit::aspect_ratio(d, 3.0f) == 16.0f / 9.0f, "by default the console's 16:9 whatever the screen");
+        check(fit::aspect_ratio(d, 3.0f, 4.0f / 3.0f) == 4.0f / 3.0f,
+              "a console that started 4:3 stays 4:3 when Widescreen is ticked before its next start");
         check(fit::parse_settings("[display]\naspect = 21:9\nhud = middle\n", s, e) && s.aspect_w == 21 && s.aspect_h == 9 &&
                   s.hud == fit::Hud::middle && fit::aspect_ratio(s, 1.0f) == 21.0f / 9.0f,
               "aspect width:height and the HUD's place");
@@ -443,8 +462,19 @@ int main() {
     check(error_of("[controls]\na = pad:A\na = pad:B\n").rfind("line 3: 'a' is set twice", 0) == 0, "a control set twice");
     check(error_of("[controls]\r\na = pad:A\r\n").empty(), "Windows line endings");
 
-    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") != std::string::npos,
+    check(error_of("[controls]\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") !=
+              std::string::npos,
           "one device cannot be assigned to both players");
+    // A place the mode doesn't play may keep any controller: with player one on the keyboard,
+    // controller1 isn't read (it once refused the file after a change of mode); with no second
+    // player, controller2 isn't.
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "player one on the keyboard: controller1 is unused and may name player two's");
+    check(error_of("[controls]\nsecond_player = off\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "no second player: controller2 is unused and may name player one's");
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller2 = same\ncontroller4 = same\n").find("same explicit controller") !=
+              std::string::npos,
+          "players two and four can't share a controller");
     check(error_of("[controls]\nstick_threshold = 0\n").find("from 5 to 95") != std::string::npos, "stick threshold range");
     check(error_of("[controls]\nvolume = 101\n").find("from 0 to 100") != std::string::npos, "volume range");
     {
@@ -504,7 +534,7 @@ int main() {
         std::vector<std::string> errors;
         const fit::Settings kept = fit::parse_settings_keeping_going(
             "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
-            "a = key:Q, pad:Nope\none = key:W\ncontroller1 = same\ncontroller2 = same\n", errors);
+            "a = key:Q, pad:Nope\none = key:W\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n", errors);
         check(kept.look == qilin::host::Look::crt && kept.vsync == d.vsync && kept.anisotropy == d.anisotropy && kept.volume == 40 &&
                   kept.controls[fit::kCtlA].size() == d.controls[fit::kCtlA].size() &&
                   kept.controls[fit::kCtlOne].size() == 1 && kept.controls[fit::kCtlOne][0].key == "W" &&
@@ -546,6 +576,16 @@ int main() {
         const fit::Settings unwritable = fit::load_settings(dir / "not-a-folder", &problems);
         check(same(unwritable, d) && !problems.empty(), "a folder that can't be written: the defaults, without stopping, and said");
         check(!fit::save_settings(dir / "not-a-folder", kept), "and saving there says it failed");
+        // An earlier version's settings.ini that can't be read (here: a folder) doesn't stop every start.
+        {
+            const auto fresh = dir / "legacy";
+            std::filesystem::create_directories(fresh / "settings.ini");
+            problems.clear();
+            const fit::Settings legacy = fit::load_settings(fresh, &problems);
+            check(same(legacy, d) && !problems.empty() && std::filesystem::is_directory(fresh / "settings.ini") &&
+                      std::filesystem::exists(fresh / "wiifit.ini"),
+                  "an unreadable old settings.ini: the defaults, said, and the old one left alone");
+        }
         std::filesystem::remove_all(dir);
     }
     check_frontend_keys();

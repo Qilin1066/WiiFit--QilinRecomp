@@ -79,6 +79,7 @@ private:
         float mouse_x = 0, mouse_y = 0, lean_x0 = 0, lean_y0 = 0;
         uint32_t board_motion_instance = 0;
         motion::Vec3 pad_gravity{0, 1, 0};
+        float board_off = 0, board_push = 0;  // stepped off and pushing down (0 to 1), at the last update
     };
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];

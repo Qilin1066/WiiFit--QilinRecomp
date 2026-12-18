@@ -73,13 +73,15 @@ struct WiiRemoteState {
     struct Dot { uint16_t x = 0, y = 0, size = 0; };
     std::array<Dot, 4> dots{};
     float nunchuk_accel[3] = {0, 9.80665f, 0};  // SDL's axes, m/s^2
+    int battery = -1;  // percent, as SDL's Wii driver reads it from the remote's status; -1: not told
 };
 
 // A real Wii Balance Board over Bluetooth (SDL's Wii driver, cmake/wii-balance-board.cmake):
 // its last report and its extension memory (A40000-A4006F: the calibration at A40020-A4003F
 // and A40060-A4006F), present once that memory has been read.
 struct BalanceBoardState {
-    bool present = false;
+    bool present = false;    // connected, and its calibration read: it plays
+    bool connected = false;  // connected over Bluetooth (its calibration perhaps not read: then it doesn't play)
     std::array<uint8_t, 0x70> memory{};
     std::array<uint16_t, 4> press{};  // top right, bottom right, top left, bottom left (raw)
     int8_t temperature = 0;

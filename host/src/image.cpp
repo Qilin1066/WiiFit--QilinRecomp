@@ -1,6 +1,7 @@
 // PNG files of RGBA8 pictures (image.hpp).
 #include "qilin/host/image.hpp"
 #include "qilin/host/capture.hpp"
+#include "qilin/path.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -17,10 +18,7 @@ namespace qilin::host {
 namespace {
 
 // SDL takes UTF-8 names (on Windows too: it widens them itself).
-std::string utf8(const std::filesystem::path& p) {
-    const std::u8string s = p.u8string();
-    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
-}
+std::string utf8(const std::filesystem::path& p) { return qilin::utf8_path(p); }  // (never throws: odd Windows names)
 
 constexpr uint32_t kLargest = 16384;
 
