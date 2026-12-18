@@ -157,7 +157,10 @@ bool board_changed(uint32_t ch) {
     if (ch != board::kChannel) return false;
     std::lock_guard lock(g_input_lock);
     const Channel& p = g_ch[ch];
-    return p.is_board != g_board_input.present || (p.is_board && p.board_real != g_board_input.real);
+    // (And another real board in place of the first, two being paired: its own calibration, not the
+    // first's applied to its readings, which gave wrong weights.)
+    return p.is_board != g_board_input.present || (p.is_board && p.board_real != g_board_input.real) ||
+           (p.is_board && p.board_real && g_board_input.real_memory && g_board_input.memory != g_board_memory);
 }
 bool present(uint32_t ch) {
     if (ch == 0) return true;

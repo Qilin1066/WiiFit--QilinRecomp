@@ -443,8 +443,19 @@ int main() {
     check(error_of("[controls]\na = pad:A\na = pad:B\n").rfind("line 3: 'a' is set twice", 0) == 0, "a control set twice");
     check(error_of("[controls]\r\na = pad:A\r\n").empty(), "Windows line endings");
 
-    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") != std::string::npos,
+    check(error_of("[controls]\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") !=
+              std::string::npos,
           "one device cannot be assigned to both players");
+    // A place the mode doesn't play may keep any controller: with player one on the keyboard,
+    // controller1 isn't read (it once refused the file after a change of mode); with no second
+    // player, controller2 isn't.
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "player one on the keyboard: controller1 is unused and may name player two's");
+    check(error_of("[controls]\nsecond_player = off\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "no second player: controller2 is unused and may name player one's");
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller2 = same\ncontroller4 = same\n").find("same explicit controller") !=
+              std::string::npos,
+          "players two and four can't share a controller");
     check(error_of("[controls]\nstick_threshold = 0\n").find("from 5 to 95") != std::string::npos, "stick threshold range");
     check(error_of("[controls]\nvolume = 101\n").find("from 0 to 100") != std::string::npos, "volume range");
     {
@@ -504,7 +515,7 @@ int main() {
         std::vector<std::string> errors;
         const fit::Settings kept = fit::parse_settings_keeping_going(
             "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
-            "a = key:Q, pad:Nope\none = key:W\ncontroller1 = same\ncontroller2 = same\n", errors);
+            "a = key:Q, pad:Nope\none = key:W\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n", errors);
         check(kept.look == qilin::host::Look::crt && kept.vsync == d.vsync && kept.anisotropy == d.anisotropy && kept.volume == 40 &&
                   kept.controls[fit::kCtlA].size() == d.controls[fit::kCtlA].size() &&
                   kept.controls[fit::kCtlOne].size() == 1 && kept.controls[fit::kCtlOne][0].key == "W" &&
@@ -546,6 +557,16 @@ int main() {
         const fit::Settings unwritable = fit::load_settings(dir / "not-a-folder", &problems);
         check(same(unwritable, d) && !problems.empty(), "a folder that can't be written: the defaults, without stopping, and said");
         check(!fit::save_settings(dir / "not-a-folder", kept), "and saving there says it failed");
+        // An earlier version's settings.ini that can't be read (here: a folder) doesn't stop every start.
+        {
+            const auto fresh = dir / "legacy";
+            std::filesystem::create_directories(fresh / "settings.ini");
+            problems.clear();
+            const fit::Settings legacy = fit::load_settings(fresh, &problems);
+            check(same(legacy, d) && !problems.empty() && std::filesystem::is_directory(fresh / "settings.ini") &&
+                      std::filesystem::exists(fresh / "wiifit.ini"),
+                  "an unreadable old settings.ini: the defaults, said, and the old one left alone");
+        }
         std::filesystem::remove_all(dir);
     }
     check_frontend_keys();

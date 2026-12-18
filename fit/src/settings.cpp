@@ -613,9 +613,12 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
     }
     {
         std::string* chosen[4] = {&s.controller1, &s.controller2, &s.controller3, &s.controller4};
+        // Only the places the second-player mode reads (controls.cpp): with player one on the keyboard
+        // (2), controller1 is unused and may name the same pad as player two (it did when the mode changed).
+        const auto used = [&](int player) { return s.second_player == 1 || (s.second_player == 2 ? player > 0 : player == 0); };
         for (int i = 1; i < 4; ++i)
             for (int j = 0; j < i; ++j)
-                if (!chosen[i]->empty() && *chosen[i] == *chosen[j]) {
+                if (used(i) && used(j) && !chosen[i]->empty() && *chosen[i] == *chosen[j]) {
                     errors.push_back(i == 1 ? "player one and player two cannot use the same explicit controller"
                                             : "two players cannot use the same explicit controller");
                     if (!keep_going) return false;
@@ -900,8 +903,10 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
             s = report_recovery(old, std::move(recovered), errors, {}, true);
         }
     } else if (!legacy_missing) {
-        qilin::rt::fatal(nullptr, "cannot read the legacy settings %s (the existing settings have been kept)",
-                         qilin::utf8_path(old).c_str());
+        // (Not a reason to stop every start, as it was: the defaults, and the old file left as it is.)
+        qilin::rt::log("settings: cannot read the old settings %s: left as it is, and the defaults used", qilin::utf8_path(old).c_str());
+        if (problems) problems->push_back("settings.ini (an earlier version's settings) can't be read: playing with the defaults");
+        text.clear();
     }
     // A folder that can't be written (read-only, full) needn't stop the game: the defaults, said so.
     if (!save_settings(folder, s)) {

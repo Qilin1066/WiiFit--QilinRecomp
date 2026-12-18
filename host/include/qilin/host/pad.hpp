@@ -79,7 +79,8 @@ struct WiiRemoteState {
 // its last report and its extension memory (A40000-A4006F: the calibration at A40020-A4003F
 // and A40060-A4006F), present once that memory has been read.
 struct BalanceBoardState {
-    bool present = false;
+    bool present = false;    // connected, and its calibration read: it plays
+    bool connected = false;  // connected over Bluetooth (its calibration perhaps not read: then it doesn't play)
     std::array<uint8_t, 0x70> memory{};
     std::array<uint16_t, 4> press{};  // top right, bottom right, top left, bottom left (raw)
     int8_t temperature = 0;

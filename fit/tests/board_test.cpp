@@ -111,6 +111,31 @@ int main() {
               status[0x33] == 0x82,
           "WPADBLStatus carries them where the game reads them");
 
+    {
+        // The simulated board's lean from a stick: a full diagonal reaches the corner (all the weight on
+        // one sensor), a straight push is as it was, and a part push keeps its share.
+        float x = 0.70710678f, y = 0.70710678f;
+        square_lean(x, y);
+        check(std::fabs(x - 1) < 1e-4f && std::fabs(y - 1) < 1e-4f, "a stick's full diagonal leans into the corner");
+        const auto corner = loads(60, x, y);
+        check(std::fabs(corner[kTopRight] - 60) < 0.01 && corner[kBottomLeft] < 0.01, "and puts all the weight on that corner");
+        x = 0.5f, y = 0;
+        square_lean(x, y);
+        check(x == 0.5f && y == 0, "a straight push is unchanged");
+        x = -0.35355339f, y = 0.35355339f;
+        square_lean(x, y);
+        check(std::fabs(x + 0.5f) < 1e-4f && std::fabs(y - 0.5f) < 1e-4f, "half way on a diagonal is half way to the corner");
+        x = 0, y = 0;
+        square_lean(x, y);
+        check(x == 0 && y == 0, "a stick at rest stays in the middle");
+        // The weight: stepped off as far as the trigger goes, the menu's range kept.
+        check(simulated_weight(60, 0, 0) == 60 && simulated_weight(60, 1, 0) == 0 && std::fabs(simulated_weight(60, 0.4, 0) - 36) < 1e-9,
+              "stepping off takes that share of the weight");
+        check(simulated_weight(60, 0, 1) == 90, "pushing down adds half as much again");
+        check(simulated_weight(0, 0, 0) == 20 && simulated_weight(4294967291u, 0, 0) == 150,
+              "a weight past the menu's 20 to 150 kg (a typed one) is kept in it");
+    }
+
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

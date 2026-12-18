@@ -67,6 +67,17 @@ double load(const Calibration& c, size_t sensor, uint16_t reading);
 // the corners as a rigid plate does.
 std::array<double, 4> loads(double weight, double x, double y);
 
+// A stick's place (inside its round gate) as a lean (inside the board's square): along each
+// direction, as far as the gate reaches is all the way, so a full diagonal is a corner.
+void square_lean(float& x, float& y);
+
+// The weight on the simulated board: `weight` kg (20 to 150) less `off` stepped off (0 to 1), and
+// pushing down (`push`, 0 to 1) adds up to half as much again.
+double simulated_weight(unsigned weight, double off, double push);
+
+// The game's own low mark for a board's battery (Wii Fit 80276294).
+constexpr uint8_t kBatteryLow = 0x69;
+
 // What one report carries: the readings, temperature and battery.
 struct Reading {
     std::array<uint16_t, 4> press{};

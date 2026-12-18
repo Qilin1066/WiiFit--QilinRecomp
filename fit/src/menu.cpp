@@ -17,6 +17,7 @@
 #include <system_error>
 #include <vector>
 
+#include "board.hpp"
 #include "game.hpp"
 #include "input.hpp"
 #include "interp.hpp"
@@ -676,6 +677,11 @@ void Menu::controls_page() {
     // A controller any other player has by name can't be chosen: the settings refuse two players
     // with the same one (each place once looked at only one other's, so three could take two's).
     std::string* const chosen[4] = {&s_.controller1, &s_.controller2, &s_.controller3, &s_.controller4};
+    // The places the second-player mode uses (controls.cpp): none, one controller for player one;
+    // the second to press, all four; the first controller, players two to four (one is the keyboard).
+    const auto used = [&](int player) { return s_.second_player == 1 || (s_.second_player == 2 ? player > 0 : player == 0); };
+    // The board is WPAD's fourth channel (board.hpp): while one is in use, player four has no remote.
+    const bool board_in_use = s_.board == 1 || display_.balance_board().present;
     const auto select_pad = [&](const char* label, int player) {
         std::string& selected = *chosen[player];
         std::string preview = selected.empty() ? "Automatic" : "Saved controller (disconnected)";
@@ -684,7 +690,7 @@ void Menu::controls_page() {
             if (ImGui::Selectable("Automatic", selected.empty())) selected.clear();
             for (const auto& device : devices) {
                 bool taken = false;
-                for (int other = 0; other < 4; ++other) taken = taken || (other != player && *chosen[other] == device.key);
+                for (int other = 0; other < 4; ++other) taken = taken || (other != player && used(other) && *chosen[other] == device.key);
                 ImGui::PushID(int(device.id));
                 ImGui::BeginDisabled(taken);
                 if (ImGui::Selectable(device.name.c_str(), selected == device.key)) selected = device.key;
@@ -693,11 +699,16 @@ void Menu::controls_page() {
             ImGui::EndCombo();
         }
     };
-    select_pad("Player one controller", 0);
-    select_pad("Player two controller", 1);
-    if (s_.second_player != 0) {
-        select_pad("Player three controller", 2);
+    // Only the places the mode plays: a choice the game doesn't read mustn't take a controller from another.
+    if (used(0)) select_pad(s_.second_player == 0 ? "Controller" : "Player one controller", 0);
+    if (used(1)) select_pad("Player two controller", 1);
+    if (used(2)) select_pad("Player three controller", 2);
+    if (used(3)) {
+        ImGui::BeginDisabled(board_in_use);
         select_pad("Player four controller", 3);
+        ImGui::EndDisabled();
+        if (board_in_use)
+            ImGui::TextDisabled("Player four has no Wii Remote while a Balance Board is in use: the board takes the fourth remote's place.");
     }
     if (ImGui::Button("Reset automatic player order")) display_.reset_player_order();
     ImGui::TextDisabled("Automatic slots stay reserved while unplugged. Explicit choices are remembered.");
@@ -733,13 +744,20 @@ void Menu::controls_page() {
                                           "The first controller (player one on the keyboard)"};
     int second = static_cast<int>(std::min(s_.second_player, 2u));
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 22);
-    if (ImGui::Combo("Second player", &second, kSecond, 3)) s_.second_player = static_cast<unsigned>(second);
+    if (ImGui::Combo("Second player", &second, kSecond, 3)) {
+        s_.second_player = static_cast<unsigned>(second);
+        // Places the new mode plays may name one controller twice (kept while unused): the later one goes automatic.
+        for (int i = 1; i < 4; ++i)
+            for (int j = 0; j < i; ++j)
+                if (used(i) && used(j) && !chosen[i]->empty() && *chosen[i] == *chosen[j]) chosen[i]->clear();
+    }
     if (s_.second_player == 1)
         ImGui::TextDisabled("Player one: the first controller to have a button pressed, and the keyboard and mouse. "
                             "Players two to four: the next controllers. Now: %d have pressed one.", std::min(display_.joined_pads(), 4));
     else if (s_.second_player == 2)
-        ImGui::TextDisabled("Player one: the keyboard and mouse. Players two to four: the controllers, in the order each has a "
-                            "button pressed (%d so far).", std::min(display_.joined_pads(), 3));
+        ImGui::TextDisabled("Player one: the keyboard and mouse (the Balance Board too: W, A, S, D lean, X steps off). Players two "
+                            "to four: the controllers, in the order each has a button pressed (%d so far).",
+                            std::min(display_.joined_pads(), 3));
     bool nunchuk = s_.nunchuk == 1;
     if (s_.nunchuk == 0) {
         std::lock_guard lock(g_input_lock);
@@ -769,10 +787,16 @@ void Menu::controls_page() {
         const auto real_board = display_.balance_board();
         if (real_board.present) {
             ImGui::TextUnformatted("Active board: the real Wii Balance Board (Bluetooth).");
-            ImGui::TextDisabled("Battery %u, %u reports. A connected real board always takes the simulated one's place.",
-                                unsigned(real_board.battery), unsigned(real_board.reports));
+            const bool low = real_board.battery < board::kBatteryLow;  // (Wii Fit's own low mark)
+            if (low) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Its batteries are low: change them soon.");
+            ImGui::TextDisabled("Battery %s (%u), %u reports. A connected real board always takes the simulated one's place.",
+                                low ? "low" : "good", unsigned(real_board.battery), unsigned(real_board.reports));
         } else {
-            ImGui::TextUnformatted(s_.board == 1 ? "Active board: simulated (no real board connected)."
+            if (real_board.connected)  // (its calibration unread: it can't be handed to the game, which needs it)
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "A real Wii Balance Board is connected, but its calibration isn't read "
+                                                                   "yet. If this stays, turn the board off and connect it again.");
+            ImGui::TextUnformatted(s_.board == 1 ? (real_board.connected ? "Active board: simulated, until the real one's calibration is read."
+                                                                         : "Active board: simulated (no real board connected).")
                                                  : "Active board: none (the simulated board is off, no real board connected).");
             bool simulated = s_.board == 1;
             if (ImGui::Checkbox("Simulated board", &simulated)) s_.board = simulated ? 1u : 0u;
@@ -783,13 +807,15 @@ void Menu::controls_page() {
         }
         int weight = static_cast<int>(s_.board_weight);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
-        if (ImGui::SliderInt("Your weight (kg)", &weight, 20, 150)) s_.board_weight = static_cast<unsigned>(weight);
+        // (Clamped as typed too, Ctrl+click: the ini takes 20 to 150, and a negative one would wrap.)
+        if (ImGui::SliderInt("Your weight (kg)", &weight, 20, 150, "%d", ImGuiSliderFlags_AlwaysClamp))
+            s_.board_weight = static_cast<unsigned>(weight);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the simulated board weighs you at (%.0f lb).", weight * 2.20462);
         ImGui::Checkbox("Lean with a motion controller", &s_.board_motion);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Player one's controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con), held flat, "
                               "leans the simulated board as you tilt it: 20 degrees is all the way. With the mouse, hold "
-                              "\"Board: lean with the mouse\" (M) and move it: half the window is all the way.");
+                              "\"Board: lean with the mouse\" (M) and move it: half the picture is all the way.");
     }
 
     ImGui::SeparatorText("The Wii Remote and Nunchuk");
@@ -1110,7 +1136,9 @@ void Menu::game_page() {
             ImGui::TextWrapped("%s", backups[i].label.c_str());
             if (ImGui::Button("Restore and restart")) {
                 s_.fullscreen = display_.fullscreen();
-                if (!save_settings(folder_, s_)) restore_note_ = "Settings could not be saved; restore was not queued.";
+                // Settings that can't be saved (a folder made read-only, an unreadable ini kept as it was) are
+                // no reason to refuse the save the player asked for: their changes are what's lost, said so.
+                if (s_.save_allowed && !save_settings(folder_, s_)) restore_note_ = "Settings could not be saved; restore was not queued.";
                 else if (request_save_restore(folder_, backups[i].file, restore_note_)) {
                     restore_pending_ = true;
                     restart_program();
