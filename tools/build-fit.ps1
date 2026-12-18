@@ -60,13 +60,17 @@ if ($Play -and -not $All -and -not $Disc -and -not $ChooseDisc -and -not $Pull) 
     $built = Find-Program $Game
     if ($built -and (Test-Path -LiteralPath $discFile -PathType Leaf)) {
         $last = (Get-Content -LiteralPath $discFile -Raw).Trim()
-        if (-not (Test-Disc $last)) {
-            throw "The remembered disc is incomplete or moved: use -ChooseDisc to select an extracted disc."
+        if (Test-Disc $last) {
+            Start-Process -FilePath $built -ArgumentList (Format-Argument $last) -WorkingDirectory (Split-Path -Parent $built)
+            exit 0
         }
-        Start-Process -FilePath $built -ArgumentList (Format-Argument $last) -WorkingDirectory (Split-Path -Parent $built)
-        exit 0
+        # The disc was moved or deleted: ask for it again (below) rather than stop, and build
+        # against the folder chosen (only what changed is rebuilt).
+        Write-Host "The disc $title was built from ($last) is incomplete or has moved: choose it again." -ForegroundColor Yellow
+        $ChooseDisc = $true
+    } else {
+        Write-Host "$title isn't built yet: building it now. The first build takes 10 to 40 minutes."
     }
-    Write-Host "$title isn't built yet: building it now. The first build takes 10 to 40 minutes."
     $Run = $true
 }
 
@@ -126,6 +130,8 @@ if ($All) {
     while (-not (Test-Disc $Disc)) {
         if ($Disc) {
             if ((Split-Path -Leaf $Disc) -eq "sys" -and (Test-Path -LiteralPath (Join-Path $Disc "main.dol"))) { $Disc = Split-Path -Parent $Disc; continue }
+            # The folder Dolphin's Extract Entire Disc was given holds the disc's partitions: DATA is the game's.
+            if (Test-Disc (Join-Path $Disc "DATA")) { $Disc = Join-Path $Disc "DATA"; continue }
             Write-Host "$Disc is incomplete: choose the folder Dolphin's Extract Entire Disc made (it holds sys/main.dol, sys/fst.bin and files)." -ForegroundColor Yellow
         }
         if (-not $onWindows) { throw "give the extracted disc with -Disc <folder>" }

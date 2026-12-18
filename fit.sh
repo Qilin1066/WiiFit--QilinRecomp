@@ -44,6 +44,10 @@ disc_file="$build/disc-$exe_name.txt"
 if [ -z "$disc" ] && [ -f "$disc_file" ]; then disc=$(cat "$disc_file"); fi
 [ -n "$disc" ] || stop "which disc? Run ./fit.sh $exe_name --disc <the extracted disc's folder> (the one with sys/ and files/)"
 disc=$(cd "$disc" 2>/dev/null && pwd) || stop "the disc folder isn't there"
+# As the game takes it: the disc's sys folder stands for the disc around it, and the folder
+# Dolphin's Extract Entire Disc was given (holding DATA) for its DATA partition.
+if [ "$(basename "$disc")" = sys ] && [ -f "$disc/main.dol" ]; then disc=$(dirname "$disc"); fi
+if [ ! -d "$disc/sys" ] && [ -f "$disc/DATA/sys/main.dol" ]; then disc="$disc/DATA"; fi
 [ -d "$disc/files" ] || stop "$disc has no files folder: extract the whole disc"
 [ -f "$disc/sys/fst.bin" ] || stop "$disc has no sys/fst.bin: extract the whole disc"
 [ -f "$disc/sys/main.dol" ] || stop "$disc has no sys/main.dol: extract the whole disc (Dolphin: Extract Entire Disc)"

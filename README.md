@@ -28,11 +28,11 @@ The supported releases are the ones played and checked here. Another region or r
 - **File types:** a disc image (`.rvz`, `.wia`, `.wbfs`, `.iso`, `.gcz` or `.ciso`), or the folder you extracted the disc into with Dolphin (the one holding `sys` and `files`). Nothing to install, and nothing is uploaded.
 - **How they are read:** `.rvz` and `.wia` images keep the game's data unencrypted, and this download reads them itself; for the encrypted ones (`.wbfs`, `.iso`, `.gcz`, `.ciso`), which this project never decrypts, the launcher downloads Dolphin's disc tool once (Dolphin 2609 from dolphin-emu.org, checked against its SHA-256 and kept in `qilin/tools` in your data folder for every QilinRecomp game) and runs it in the background, Dolphin being free software under the [GPL, version 2 or later](https://github.com/dolphin-emu/dolphin/blob/master/COPYING) ([source](https://github.com/dolphin-emu/dolphin)) and no part of this download. On Linux, which has no Dolphin download to fetch, those four need an installed Dolphin (Flatpak or your distribution's package), or convert the image to `.rvz` once (Dolphin: right-click the game, Convert File).
 - **From your own console:** dump your disc with your Wii as in [Dolphin's guide to ripping games](https://dolphin-emu.org/docs/guides/ripping-games/) (Dolphin's Properties, Info tab, shows the disc's ID and revision).
-- **Checking a dump:** the launcher checks it when you choose it, and so can you, in the download folder: `kit\qilin.exe identify <image or folder> --json --build "Wii Fit (USA)"` (`kit/qilin` on Linux and macOS). An image is checked by its disc header (ID and revision), the unpacked disc by `sys/main.dol`'s SHA-256 (above). The right disc says `This is Wii Fit (USA), disc RFNE01 revision 1: the right disc.`; anything else says what it is and what is needed, for example a European disc's folder says `This is Wii Fit (Europe and Australia), disc RFNP01 revision 0, main.dol SHA-256 … (SHA-1 …): a build this project has never checked (this project supports Wii Fit (USA), disc RFNE01 revision 1).`, then whether its SDK (and the Wii Fit-only SDK calls) was found and the library plan it needs
+- **Checking a dump:** the launcher checks it when you choose it, and so can you, in the download folder: `kit\qilin.exe identify <image or folder> --json --build "Wii Fit (USA)"` (`kit/qilin` on Linux and macOS). An image is checked by its disc header (ID and revision), the unpacked disc by `sys/main.dol`'s SHA-256 (above). The right disc says `This is Wii Fit (USA), disc RFNE01 revision 1: the right disc.`; anything else says what it is and what is needed, for example a European disc's folder says `This is Wii Fit (Europe and Australia), disc RFNP01 revision 0, main.dol SHA-256 … (SHA-1 …): a build this project has never checked (this project supports Wii Fit (USA), disc RFNE01 revision 1).`, then whether its SDK (and the Wii Fit-only SDK calls) was found and the library plan it needs.
 
 ## Status
 
-Early: both games boot and run their whole first-time set-up and Body Test with the simulated board. Training hasn't been reached yet, and a real board has not been tried.
+Early: both games boot and run their whole first-time set-up and Body Test with the simulated board, and four of Training's exercises (one of each kind) have been played on it; the rest are unchecked, and a real board has not been tried.
 
 | Part | State |
 |---|---|
@@ -44,7 +44,7 @@ Early: both games boot and run their whole first-time set-up and Body Test with 
 | Balance Board, real (Bluetooth) | 🔧 written and unit-tested (SDL's Wii driver extended, the report and calibration passed on as a console does); **not yet tried with a board**: [how to test](docs/balance-board.md#testing-a-real-board) |
 | Wii Remote: pointer, buttons, a real remote | ✅ in the runtime (the games use it for their menus) |
 | Miis: eight starter Miis, a Mii maker in the menu, import and export | ✅ |
-| Player downloads: launcher, Windows, Linux (x86-64, ARM64), macOS, iPad | ✅ packaging: one download per system, both games in it (not released yet) |
+| Player downloads: launcher, Windows, Linux (x86-64, ARM64), macOS, iPad | ✅ packaging: one download per system, both games in it (released since 0.1.8) |
 | CI | ✅ Linux x64 (GCC 14, Clang 19), Linux ARM64, macOS ARM64 and x64, Windows x64, warnings as errors |
 
 ## Features
@@ -86,7 +86,7 @@ In F1, tick **Original** to compare the original picture with your current displ
 
 ### The downloads
 
-Each release will have one download per system, both games in it, `WiiFit--QilinRecomp-<version>-<system>`, on the [releases page](https://github.com/Qilin1066/WiiFit--QilinRecomp/releases):
+Each release has one download per system, both games in it, `WiiFit--QilinRecomp-<version>-<system>`, on the [releases page](https://github.com/Qilin1066/WiiFit--QilinRecomp/releases):
 
 | System | Download | Then |
 |---|---|---|
