@@ -987,6 +987,13 @@ if(QILIN_POWERSHELL)
     add_test(NAME fit_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
              -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/powershell_syntax_test.ps1)
 endif()
+# fit.sh, the Linux and macOS players' build from source, read by sh (no CI job runs it otherwise):
+# every line parses, and --help answers.
+find_program(QILIN_SH NAMES sh)
+if(QILIN_SH)
+    add_test(NAME fit_shell_syntax_test COMMAND ${QILIN_SH} -c "sh -n \"$1\" && sh \"$1\" --help >/dev/null" sh
+             ${CMAKE_CURRENT_SOURCE_DIR}/fit.sh)
+endif()
 
 # Bounded DOL loading, including an allocation-limited oversized-file regression.
 # Not under the sanitizers: the test replaces the global operator new, which their runtimes
