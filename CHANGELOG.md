@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-18
+
 - **Android: one APK for the two games**, `WiiFit--QilinRecomp-<version>-android.apk`, instead of one per game: as the desktop downloads, the app tells which game the disc you choose is (each game's `qilin identify --build`, as the launcher asks it) and builds that game on the phone. It holds both games at once, as the Toy Commander and Tokyo Bus Guide apps do: each disc added is kept as its game's, with its own copy, build, **Build**/**Play** button and saves, the compiler kit shared; choosing a game's disc again replaces that game's copy only. Starting a game first ends the last game's process if it is still closing, so a game always starts in a process of its own. One build per release instead of two, and one download.
 - **If you installed 0.2.0's per-game APKs:** the new app's id is the Wii Fit app's (`io.github.qilin1066.wiifit.device`), so it updates that app in place, its disc copy (taken as Wii Fit's, or as the game this app recorded for it) and saves kept (tap **Build Wii Fit** once). The Wii Fit Plus app (`io.github.qilin1066.wiifitplus.device`) is left as it is and keeps working; its saves are in that app's private storage, which the new app can't read, and uninstalling it deletes them: keep it installed while you want those saves.
 
