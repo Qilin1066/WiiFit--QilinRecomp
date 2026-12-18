@@ -267,6 +267,15 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
         rt::fatal(&c, "the game reads %s, which isn't there: extract the whole disc (files/ next to sys/)",
                   qilin::utf8_path(host).c_str());
     }
+    // A file shorter than the disc says (an extraction or a copy cut short) is said at once: waiting
+    // for it, and calling it a drive that stopped answering, helped nobody.
+    if (!ok) {
+        std::error_code size_error;
+        const uint64_t on_disk = std::filesystem::file_size(host, size_error);
+        if (!size_error && on_disk < e.size)
+            rt::fatal(&c, "%s is %llu bytes, but the disc says %u: the disc's extraction or copy was cut short. Extract the disc again",
+                      qilin::utf8_path(host).c_str(), static_cast<unsigned long long>(on_disk), e.size);
+    }
     // A read that fails from a file that is there is tried again for a few seconds: a folder on a
     // network or USB drive can stop answering for a moment (a drive spinning up, a network hiccup).
     // The game waits, as the console's drive retries a bad sector; only then does it stop, saying

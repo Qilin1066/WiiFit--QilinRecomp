@@ -567,6 +567,12 @@ bool apply_request(const fs::path& folder, const fs::path& request, bool& restor
     Snapshot snapshot;
     if (preparation.had_save && !make_snapshot(folder / "nand", target, snapshot, error))
         return false;
+    // A save made read-only (copied from a disc or an archive) can't be replaced on Windows: writable
+    // first (its copy is kept already, in the snapshot).
+    if (target_exists) {
+        std::error_code permission_error;
+        fs::permissions(target, fs::perms::owner_write, fs::perm_options::add, permission_error);
+    }
     qilin::rt::rename_file(temporary, target, ec);
     if (ec) {
         const auto replacement_error = ec;

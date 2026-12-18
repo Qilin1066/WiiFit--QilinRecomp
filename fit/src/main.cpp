@@ -514,16 +514,19 @@ int main(int argc, char** argv) {
     }
     // --check-speaker <disc>: the Wii Remote speaker's decoder against the game's own encoder (below).
     bool check_speaker = false;
+    const char* unknown = nullptr;  // an option this program hasn't (a mistyped --offscreen, --bench-record alone)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--check-speaker") == 0) check_speaker = headless = true;
         else if (std::strcmp(argv[i], "--headless") == 0) headless = true;
         else if (std::strcmp(argv[i], "--offscreen") == 0) offscreen = true;
+        else if (std::strncmp(argv[i], "--", 2) == 0 && !folder) unknown = argv[i], i = argc;  // (taken for the disc's folder, it said that "doesn't exist")
         else if (!folder) folder = argv[i];
         else folder = nullptr, i = argc;  // too many: usage
     }
     const char* exe = fit::game().exe;
-    if (!folder) {
+    if (!folder || unknown) {
         std::fprintf(stderr, "%s\n", rt::build());
+        if (unknown) std::fprintf(stderr, "%s: unknown option %s (or one missing what follows it)\n", exe, unknown), folder = nullptr;
         std::fprintf(stderr, "usage: %s [--headless | --offscreen] <folder with the extracted disc: sys/main.dol, sys/boot.bin, files/>\n"
                              "       %s --bench-record <file.dff> [times] | --render-dff <file.dff> <out.ppm> [loops]\n"
                              "       %s --check-speaker <folder>\n", exe, exe, exe);
@@ -658,9 +661,17 @@ int main(int argc, char** argv) {
         std::fflush(nullptr);
         std::_Exit(0);
     }
+    // A restore that can't be carried out now is said, and the game starts with the save as it is: it
+    // stopped every start before (a read-only save, a sync program holding it), with nothing to do
+    // but find and delete the request by hand. One that can be tried again is, at the next start.
     std::string restore_error;
-    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error))
-        rt::fatal(nullptr, "save recovery: %s", restore_error.c_str());
+    if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error)) {
+        rt::log("save recovery: %s; the game starts with the current save", restore_error.c_str());
+        restore_error = "The save you chose couldn't be restored (" + restore_error +
+                        "). The game goes on with the current save; the log has more.";
+    } else {
+        restore_error.clear();
+    }
     // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
     // else what is wrong with it and what to do, before any file of it is opened (disc_folder.hpp).
     const fit::DiscFolder disc = fit::find_disc_folder(qilin::native_path(folder));
@@ -740,6 +751,7 @@ int main(int argc, char** argv) {
         if (!offscreen) {
             menu = std::make_unique<fit::Menu>(*display, settings, data);
             menu->set_running_scale(scale);
+            if (!restore_error.empty()) settings_problems.insert(settings_problems.begin(), restore_error);
             if (!settings_problems.empty()) {  // (said on screen: the log is where few players look)
                 std::string text;
                 for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;

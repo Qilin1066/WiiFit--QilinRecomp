@@ -161,11 +161,15 @@ void init_root() {
     if (!ec) fs::create_directories(g_root / "tmp", ec);  // (not over the first's error: it clears ec when it succeeds)
     if (ec) rt::fatal(nullptr, "can't create the save folder %s: %s", qilin::utf8_path(g_root).c_str(), ec.message().c_str());
     // A safe write cut short last time: its copy goes, the save it would have replaced stays.
-    for (const auto& e : fs::directory_iterator(g_root / "tmp", ec))
-        if (e.path().extension() == kSafeSuffix) {
-            rt::log("saves: a save was cut short last time (%s): the one before it is kept", qilin::utf8_path(e.path().filename()).c_str());
-            fs::remove(e.path(), ec);
-        }
+    // (Stepped with an error code: a range-for's step throws, and the start ended on an uncaught
+    // exception when the folder couldn't be read on (a network drive, an entry removed meanwhile).)
+    std::vector<fs::path> cut_short;
+    for (fs::directory_iterator it(g_root / "tmp", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == kSafeSuffix) cut_short.push_back(it->path());
+    for (const fs::path& path : cut_short) {
+        rt::log("saves: a save was cut short last time (%s): the one before it is kept", qilin::utf8_path(path.filename()).c_str());
+        fs::remove(path, ec);
+    }
     rt::log("saves: %s", qilin::utf8_path(g_root).c_str());
     mii::prepare(g_root, qilin::host::user_folder(), mii::shared_folder(), [](const std::string& line) { rt::log("%s", line.c_str()); });
 }
@@ -192,7 +196,11 @@ int32_t do_create(const std::string& path) {
     if (fs::exists(p, ec)) return kExists;
     if (!fs::is_directory(p.parent_path(), ec)) return kNoExists;
     FILE* f = rt::open_file(p, "wbx");
-    if (!f) return errno == EEXIST ? kExists : kAccess;
+    if (!f) {
+        if (errno == EEXIST) return kExists;
+        save_failed(p, "creating it failed: " + errno_text(errno));
+        return kAccess;
+    }
     return std::fclose(f) == 0 ? kOk : kAccess;
 }
 int32_t do_create_dir(const std::string& path) {
@@ -201,7 +209,9 @@ int32_t do_create_dir(const std::string& path) {
     std::error_code ec;
     if (fs::exists(p, ec)) return kExists;
     if (!fs::is_directory(p.parent_path(), ec)) return kNoExists;
-    return fs::create_directory(p, ec) && !ec ? kOk : kAccess;
+    if (fs::create_directory(p, ec) && !ec) return kOk;
+    save_failed(p, "creating its folder failed: " + ec.message());
+    return kAccess;
 }
 int32_t do_delete(const std::string& path) {
     if (odd_path(path) || absolute(path) == "/") return kInvalid;
@@ -274,12 +284,19 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
         open_path = safe_copy(p, fd);
         fs::copy_file(p, open_path, fs::copy_options::overwrite_existing, ec);
         if (ec) {
+            const std::string why = ec.message();
             fs::remove(open_path, ec);  // (a copy cut short isn't left for the next start to report)
+            save_failed(p, "its copy for writing couldn't be made: " + why);
             return kAccess;
         }
+        // The copy takes a read-only save's attribute along (one copied from a disc or an archive), and
+        // then couldn't be opened to write: the copy is the game's to write, whatever the save was.
+        fs::permissions(open_path, fs::perms::owner_write, fs::perm_options::add, ec);
     }
     FILE* f = rt::open_file(open_path, mode == 1 ? "rb" : "r+b");
     if (!f) {
+        // (A save the game can't open to write is said on screen, as a write that fails is.)
+        if (mode != 1) save_failed(p, "opening it for writing failed: " + errno_text(errno));
         // The safe copy made for it goes too: left in tmp, the next start took it for a save cut short.
         if (safe) fs::remove(open_path, ec);
         return kAccess;
@@ -323,7 +340,15 @@ int32_t do_close(uint32_t info) {
     bool synced = rt::sync_file(f) && !g_write_failed[fd];
     synced = std::fclose(f) == 0 && synced;
     std::error_code ec;
-    if (!g_dirty[fd] && synced) { fs::remove(copy, ec); return ec ? kAccess : kOk; }
+    // Nothing written: the save is as it was, whether or not its unused copy can go now (a scanner
+    // holding it): told a failure, the game reported a save error for a close with nothing to save.
+    // One left behind is taken away at the next start (init_root).
+    if (!g_dirty[fd] && synced) {
+        fs::remove(copy, ec);
+        if (ec) rt::log("saves: the unused copy %s couldn't be removed (%s): it goes at the next start", qilin::utf8_path(copy).c_str(),
+                        ec.message().c_str());
+        return kOk;
+    }
     if (synced) {
         std::string error;
         if (!backup_save(g_root, target, error)) { rt::log("saves: %s", error.c_str()); synced = false; }
