@@ -1161,8 +1161,10 @@ void Menu::game_page() {
                 s_.fullscreen = display_.fullscreen();
                 // Settings that can't be saved (a folder made read-only, an unreadable ini kept as it was) are
                 // no reason to refuse the save the player asked for: their changes are what's lost, said so.
-                if (s_.save_allowed && !save_settings(folder_, s_)) restore_note_ = "Settings could not be saved; restore was not queued.";
-                else if (request_save_restore(folder_, backups[i].file, restore_note_)) {
+                // (It refused the restore when they couldn't be saved, contrary to the above.)
+                const bool settings_saved = !s_.save_allowed || save_settings(folder_, s_);
+                if (request_save_restore(folder_, backups[i].file, restore_note_)) {
+                    if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
                     restore_pending_ = true;
                     restart_program();
                 }
