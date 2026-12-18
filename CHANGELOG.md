@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- On-screen notices (a save that couldn't be written, a settings problem) wrap at the screen's width; a long one ran off the screen with its end, which says what to do, and the way to the settings is shown under it
 - Previous saves: Restore and restart works when the settings can't be saved (a locked or unreadable ini); it refused with "restore was not queued", leaving the player no way back to an older save
 - The log no longer says the host's clock moved with nothing of the game running (the PC asleep, or the program stopped) at a start that merely took a few seconds (settings, Miis and shaders loading on a busy computer); a real stop is still reported
 - Start-up: the SDK's audio start-up (AIInit) times one step of the 48 kHz sample counter to the microsecond and retries until it fits; the idle loop slept up to a millisecond a pass past it, so on a busy machine it could retry for seconds on a black screen. Reading the running counter now notes when it next steps, and the idle loop doesn't sleep when that is under 100 µs away (ported from Wii Sports)

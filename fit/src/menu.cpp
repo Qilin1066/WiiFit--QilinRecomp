@@ -609,11 +609,21 @@ void Menu::draw_hint() {
     ImGui::Begin("##hint", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+    // A notice wraps at the screen's width (a long one, a save that couldn't be written, ran off the
+    // screen with its end, which says what to do), and the way to the settings stays under it.
+    ImGui::PushTextWrapPos(std::max(ImGui::GetFontSize() * 10.0f, size.x - 4 * pad));
 #if defined(QILIN_IOS)
-    ImGui::TextUnformatted(SDL_GetTicks() < banner_until_ ? banner_.c_str() : no_controls_ ? kNoControls : kHint);
+    const char* idle = no_controls_ ? kNoControls : kHint;
 #else
-    ImGui::TextUnformatted(SDL_GetTicks() < banner_until_ ? banner_.c_str() : kHint);
+    const char* idle = kHint;
 #endif
+    if (SDL_GetTicks() < banner_until_) {
+        ImGui::TextUnformatted(banner_.c_str());
+        ImGui::TextDisabled("%s", idle);
+    } else {
+        ImGui::TextUnformatted(idle);
+    }
+    ImGui::PopTextWrapPos();
     ImGui::End();
 }
 
