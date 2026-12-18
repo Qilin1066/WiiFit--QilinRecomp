@@ -4,8 +4,11 @@
 
 Before changing a NAND file, the runtime keeps a flushed previous copy in
 `save-backups/` beside `nand/` in the user's data folder. History is bounded
-to five completed copies per file, outside the emulated NAND. Temporary
-copies are not listed as recoverable saves.
+to the five newest completed copies per file, and the newest copy of each of
+the seven days before them (Wii Fit writes its saves several times a session,
+so five alone held only the last session), outside the emulated NAND. Files in
+the NAND's `/tmp` and empty files keep no copy. Temporary copies are not
+listed as recoverable saves.
 
 A safe save writes into NAND's `/tmp`. Its close checks earlier write
 failures, flush and close, then backs up the last complete save and replaces

@@ -70,7 +70,7 @@ What the runtime offers, for every game in the project:
 - **Controls:** the Balance Board, real or simulated (weight and balance from a gamepad's stick and triggers or the keyboard, your weight a setting), and the Wii Remote's pointer and buttons from a mouse, a keyboard and any gamepad, or a real Wii Remote. Virtual inputs are rebound by pressing them in the settings menu.
 - **Players:** two or more, as the game allows, each on a controller of their own.
 - **Sound device:** the output chosen in the menu.
-- **Save protection:** up to five earlier copies of each changed save, restored from the menu.
+- **Save protection:** the five newest earlier copies of each changed save, and one a day for the week before, restored from the menu.
 - **Settings menu:** in the game (F1 or Esc), pausing it, for every option above.
 - **Platforms:** Windows, Linux on x86-64 and ARM64, macOS on Apple silicon and Intel, iPad through the Mac download, and experimental Android (ARM64): an APK that builds the game on the phone, or (the older way) a personal APK built on your PC.
 
@@ -125,7 +125,7 @@ F1 or Esc (on a controller, Back and Start together) opens the settings menu ove
 
 - **Controls:** the Balance Board (simulated or off, your weight; a real one's battery), every input of the Wii Remote and the board, rebound by pressing it; controller assignments per player; stick and trigger thresholds, pointer dead zone, rumble strength, volume and background muting, and the sound device (from the next start).
 - **Display:** full screen (also F11 or Alt+Enter) and which display; picture size, smooth or sharp, SMAA, AMD FSR 1 with its sharpness, plain or a CRT look; vsync; internal resolution, anisotropic filtering, MSAA anti-aliasing (off, 2x, 4x or 8x); the graphics device; texture packs. F3 shows the frame rate, F9 captures the next frames for a bug report. 24-bit colour is enabled by default.
-- **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists up to five earlier copies of each changed save file ([recovery details](docs/reliability-and-recovery.md)).
+- **Game:** the Wii settings the game reads (language, widescreen or 4:3, mono or stereo). Previous saves lists the five newest earlier copies of each changed save file and the newest of each of the seven days before ([recovery details](docs/reliability-and-recovery.md)).
 
 The settings (`<game>.ini`, editable by hand), the saves (`nand/`), the pipeline cache and the log live in `qilin/<game>` in your per-user application data (Windows: `%LOCALAPPDATA%\qilin\<game>`; macOS: `~/Library/Application Support/qilin/<game>`; Linux: `~/.local/share/qilin/<game>`, or under `$XDG_DATA_HOME`), with `<game>` `wiifit` or `wiifitplus`, or in `FIT_SAVE_DIR` when it is set, or `QILIN_SAVE_DIR` (the launcher's): the download's launcher gives each game `<its folder>/<game>`. A save that can't be written there (a full disk, a read-only or synced folder) is said on screen with what to do. Send a capture (F9) or `<game>.log` with any bug report.
 

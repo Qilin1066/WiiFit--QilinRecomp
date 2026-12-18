@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <algorithm>
 #include <map>
+#include <mutex>
+#include <set>
 #include <atomic>
 #include <array>
 #include <charconv>
@@ -69,7 +71,11 @@ bool is_backup_entry(const fs::directory_entry& entry) {
     return backup_name(entry.path()) && fs::is_regular_file(entry.symlink_status(ec));
 }
 
-constexpr size_t kKeep = 5;
+// The newest five copies of each save, and the newest copy of each of the seven days before them
+// that has one. Wii Fit writes its saves several times a session (each body test, each activity), so
+// five alone were all from the last session: a save that went wrong one day couldn't be taken back to
+// the day before. (About 330 KB a copy: a few MB more a save.)
+constexpr size_t kKeep = 5, kDays = 7;
 constexpr const char* kSuffix = ".history";
 bool fail(std::string& error, const std::string& text, const std::error_code& ec = {}) {
     error = text + (ec ? ": " + ec.message() : ""); return false;
@@ -181,16 +187,39 @@ bool read_restore_backup(const fs::path& folder, const fs::path& request, fs::pa
     return true;
 }
 
+// Between the game's pruning (a save made) and the menu's choosing a copy to restore (another
+// thread): a copy chosen while a save pruned it was deleted after the prune had read that no
+// request named it, and the next start's restore failed with "backup is missing".
+std::mutex g_choice_lock;
 bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
+    const std::lock_guard hold(g_choice_lock);
     std::error_code ec;
-    // The copies past the newest five go, as far as they can: the new copy is kept already, and an
-    // old one that can't be removed (held open by another program, say) mustn't refuse the save it
-    // was made for (and every later one); it is tried again at the next.
+    // The copies past those kept (kKeep, kDays) go, as far as they can: the new copy is kept already,
+    // and an old one that can't be removed (held open by another program, say) mustn't refuse the
+    // save it was made for (and every later one); it is tried again at the next. A listing cut short
+    // prunes nothing (it can't tell which copies are the newest).
     std::vector<fs::path> backups;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
         if (is_backup_entry(*it)) backups.push_back(it->path());
+    if (ec) { error.clear(); return true; }
     std::sort(backups.begin(), backups.end());
-    if (backups.size() > kKeep) {
+    std::vector<bool> keep(backups.size());
+    {
+        std::set<int64_t> days;
+        size_t daily = 0;
+        for (size_t k = 0; k < backups.size(); ++k) {
+            const size_t i = backups.size() - 1 - k;  // newest first
+            int64_t ticks = 0;
+            backup_name(backups[i], &ticks);
+            const int64_t day = ticks / (int64_t{86400} * 1000000);
+            if (k < kKeep || (daily < kDays && !days.contains(day))) {
+                if (k >= kKeep) ++daily;
+                keep[i] = true;
+                days.insert(day);
+            }
+        }
+    }
+    if (std::count(keep.begin(), keep.end(), false) > 0) {
         // A save can rotate history between selection and the next startup.
         // Keep both requests while they wait to be consumed.
         fs::path selected[2];
@@ -201,8 +230,8 @@ bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
             read_restore_backup(folder, pending, selected[0], ignored);
         if (fs::is_regular_file(fs::symlink_status(applying, ec)))
             read_restore_backup(folder, applying, selected[1], ignored);
-        for (size_t i = 0; i + kKeep < backups.size(); ++i) {
-            if (backups[i] != selected[0] && backups[i] != selected[1])
+        for (size_t i = 0; i < backups.size(); ++i) {
+            if (!keep[i] && backups[i] != selected[0] && backups[i] != selected[1])
                 fs::remove(backups[i], ec);
         }
     }
@@ -360,6 +389,10 @@ bool make_snapshot(const fs::path& nand, const fs::path& file, Snapshot& snapsho
 }  // namespace
 
 bool backup_save(const fs::path& nand, const fs::path& file, std::string& error) {
+    // An empty file (one just created, before its first write) is no save to go back to: kept, it
+    // took one of the places, pushing a real save out, and restoring it wiped the save.
+    std::error_code ec;
+    if (fs::is_regular_file(fs::symlink_status(file, ec)) && fs::file_size(file, ec) == 0 && !ec) return true;
     Snapshot snapshot;
     return make_snapshot(nand, file, snapshot, error) && prune(nand.parent_path(), snapshot.directory, error);
 }
@@ -369,14 +402,43 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
     const fs::path root = folder / "save-backups";
     std::error_code ec;
     if (!fs::exists(root, ec)) return out;
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-         !ec && it != end; it.increment(ec)) {
-        if (!is_backup_entry(*it)) continue;
+    // Walked a folder at a time: a folder that can't be read (or one a save's copy vanished from as
+    // it was read) loses only what is in it, where the one walk stopped at the first error and the
+    // list came back short, most saves missing. A walk with an error is begun again, a few times
+    // (the game saving meanwhile). The staging folders aren't entered.
+    const auto walk = [&](std::vector<fs::path>& found) {
+        bool whole = true;
+        std::vector<fs::path> folders{root};
+        while (!folders.empty()) {
+            const fs::path dir = std::move(folders.back());
+            folders.pop_back();
+            std::error_code list_error;
+            for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, list_error), end;
+                 !list_error && it != end; it.increment(list_error)) {
+                std::error_code status_error;
+                const auto status = it->symlink_status(status_error);
+                if (status_error) { whole = false; continue; }
+                if (fs::is_directory(status)) {
+                    if (!qilin::utf8_path(it->path().filename()).starts_with(".qilin-")) folders.push_back(it->path());
+                } else if (fs::is_regular_file(status) && backup_name(it->path())) {
+                    found.push_back(it->path());
+                }
+            }
+            if (list_error) whole = false;
+        }
+        return whole;
+    };
+    std::vector<fs::path> found;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        found.clear();
+        if (walk(found)) break;
+    }
+    for (const fs::path& file : found) {
         fs::path relative, target;
         std::string error;
-        if (backup_paths(folder, it->path(), relative, target, error))
+        if (backup_paths(folder, file, relative, target, error))
         {
-            const std::string stamp = qilin::utf8_path(it->path().stem()).substr(0, 20);
+            const std::string stamp = qilin::utf8_path(file.stem()).substr(0, 20);
             int64_t ticks = 0;
             const char* stamp_end = stamp.data() + stamp.size();
             const auto parsed = std::from_chars(stamp.data(), stamp_end, ticks);
@@ -402,7 +464,7 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
                                                [](char8_t ch) { return (ch >= u8'0' && ch <= u8'9') || (ch >= u8'a' && ch <= u8'f'); }) &&
                                    relative_save.compare(prefix.size() + 8, data.size(), data) == 0;
             const std::string kind = game_save ? "Game save: " : "Wii data: ";
-            out.push_back({it->path(), kind + qilin::utf8_path(target.filename()) + " / " + label});
+            out.push_back({file, kind + qilin::utf8_path(target.filename()) + " / " + label});
         }
     }
     std::sort(out.begin(), out.end(), [](const SaveBackup& a, const SaveBackup& b) {
@@ -428,6 +490,7 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
 }
 
 bool request_save_restore(const fs::path& folder, const fs::path& backup, std::string& error) {
+    const std::lock_guard hold(g_choice_lock);  // (a prune either ran before, and the copy's absence is said, or after, and keeps it)
     std::error_code inspection;
     const auto applying = fs::symlink_status(folder / "restore-save.applying.txt", inspection);
     if (applying.type() != fs::file_type::not_found) {

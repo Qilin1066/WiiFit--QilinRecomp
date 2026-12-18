@@ -1127,7 +1127,7 @@ void Menu::display_page() {
 
 void Menu::game_page() {
     ImGui::SeparatorText("Save recovery");
-    ImGui::TextWrapped("The five latest previous copies of each save are kept. Restore restarts the game; the current save is backed up first.");
+    ImGui::TextWrapped("The five latest previous copies of each save are kept, and the latest of each of the seven days before them. Restore restarts the game; the current save is backed up first.");
     if (ImGui::TreeNode("Previous saves")) {
         if (!history_loaded_ || ImGui::Button("Refresh previous saves")) { save_history_ = save_backups(folder_); history_loaded_ = true; }
         const auto& backups = save_history_;

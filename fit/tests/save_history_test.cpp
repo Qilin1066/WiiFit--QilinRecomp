@@ -287,6 +287,35 @@ int main() {
               "a start with no request clears earlier restore errors");
     }
     {
+        // Besides the newest five, the newest copy of each of the seven days before is kept: Wii Fit
+        // saves several times a session, and five alone held only the last session.
+        const fs::path daily = nand / "title/game/daily.dat", history = folder / "save-backups/title/game/daily.dat.history";
+        fs::create_directories(history);
+        const long long now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto name = [&](int days_ago) {
+            char text[32];
+            std::snprintf(text, sizeof text, "%020lld-000000.bak", now - days_ago * 86400LL * 1000000LL);
+            return history / text;
+        };
+        for (int d = 1; d <= 10; ++d) std::ofstream(name(d), std::ios::binary) << "day " << d;
+        for (int i = 0; i < 6; ++i) {
+            std::ofstream(daily, std::ios::binary) << "today " << i;
+            check(fit::backup_save(nand, daily, error), "a backup of today's save");
+        }
+        const auto count = std::distance(fs::directory_iterator(history), fs::directory_iterator());
+        check(count == 12 && fs::exists(name(1)) && fs::exists(name(7)) && !fs::exists(name(8)) && !fs::exists(name(10)),
+              "the newest five and one a day for the week before are kept");
+        // An empty file (made, not yet written) keeps no copy: it took a place, and restoring it wiped the save.
+        std::ofstream(daily, std::ios::binary | std::ios::trunc).close();
+        check(fit::backup_save(nand, daily, error) && std::distance(fs::directory_iterator(history), fs::directory_iterator()) == count,
+              "an empty file keeps no copy");
+        // Listed folder by folder: all of them.
+        const size_t listed = fit::save_backups(folder).size();
+        check(listed >= 12, "every save's copies are listed");
+        fs::remove_all(history);
+        fs::remove(daily);
+    }
+    {
         const fs::path test_folder = folder / "ordering";
         const fs::path history = test_folder / "save-backups" / "title/game";
         const fs::path a = history / "a.history" / "00000000000000000001-000000.bak";
