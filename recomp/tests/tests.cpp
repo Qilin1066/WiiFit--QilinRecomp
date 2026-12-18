@@ -892,7 +892,7 @@ void test_identify() {
     if (::mkfifo((disc.dir / "pipe.iso").c_str(), 0600) == 0) {
         const Identity pipe = identify(disc.dir / "pipe.iso", "", ours);
         CHECK(pipe.code == 2 && pipe.message.contains("a pipe or a device"));
-        fs::remove(disc.dir / "pipe.iso");
+        std::filesystem::remove(disc.dir / "pipe.iso");
     }
 #endif
     disc.write("two.bin", {9, 0});
