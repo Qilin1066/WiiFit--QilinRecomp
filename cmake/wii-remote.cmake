@@ -2,7 +2,33 @@
 # extension handshakes, MotionPlus, buttons and rumble. Four touchpad fingers
 # carry the camera's dots to the host layer, without opening the HID device twice.
 set(wii_driver "${sdl3_SOURCE_DIR}/src/joystick/hidapi/SDL_hidapi_wii.c")
+# Which patches the driver holds: these two files' contents, in a stamp beside it. A build folder
+# patched by an earlier version of them (the Balance Board's calibration read once, before it was
+# tried three times) was taken as patched, by its marker alone, and kept the old driver for good:
+# SDL's own file is checked out again first, then patched afresh.
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/wii-remote.cmake" qilin_wii_remote_hash)
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/wii-balance-board.cmake" qilin_wii_board_hash)
+set(qilin_wii_patches "${qilin_wii_remote_hash} ${qilin_wii_board_hash}")
+set(qilin_wii_stamp "${wii_driver}.qilin-patches")
+set(qilin_wii_stamped "")
+if(EXISTS "${qilin_wii_stamp}")
+    file(READ "${qilin_wii_stamp}" qilin_wii_stamped)
+endif()
 file(READ "${wii_driver}" wii_source)
+if(wii_source MATCHES "Qilin Wii" AND NOT qilin_wii_stamped STREQUAL qilin_wii_patches)
+    find_package(Git QUIET)
+    set(qilin_restored 1)
+    if(GIT_EXECUTABLE)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${sdl3_SOURCE_DIR}" checkout -- src/joystick/hidapi/SDL_hidapi_wii.c
+                        RESULT_VARIABLE qilin_restored OUTPUT_QUIET ERROR_QUIET)
+    endif()
+    if(NOT qilin_restored EQUAL 0)
+        message(FATAL_ERROR "SDL's Wii driver holds an earlier version of this project's patches and can't be checked out "
+                            "again: delete ${sdl3_SOURCE_DIR} (or the build folder) and configure again")
+    endif()
+    message(STATUS "SDL's Wii driver: patched again (its patches changed)")
+    file(READ "${wii_driver}" wii_source)
+endif()
 if(wii_source MATCHES "Qilin Wii IR support")
     return()
 endif()

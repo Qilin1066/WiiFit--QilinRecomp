@@ -124,3 +124,4 @@ static void HandleButtonData(SDL_DriverWii_Context *ctx, SDL_Joystick *joystick,
     }]=])
 
 file(WRITE "${wii_driver}" "${wii_source}")
+file(WRITE "${qilin_wii_stamp}" "${qilin_wii_patches}")  # (wii-remote.cmake's: which patches it holds)

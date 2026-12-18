@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Building: a build folder whose SDL Wii driver holds an earlier version of this project's patches is patched again (SDL's file checked out afresh), so the Balance Board's calibration read tried three times reaches a build folder made before it; it was kept as it was, by its marker alone
 - Texture packs: a texture whose dump was dropped while the writer was busy (a scene loading many at once) is dumped once it catches up; it never was. A replacement counts against the texture cache as its own size. The upload buffer that grew for one frame's many textures is given back after ten seconds of needing far less, and FSR 3's GPU memory after five seconds turned off (made again when it is turned on). With one player, a chosen controller unplugged lets every controller play, instead of none
 - Settings: a `wiifit.ini`/`wiifitplus.ini` saved as UTF-16 (Notepad's "Unicode") or with carriage returns alone at its line ends is read; such a file was one unreadable line, and every setting went back to its default
 - Disc: a disc file whose name holds a letter outside ASCII is read from the name an extractor gives it (Dolphin writes the disc's Windows-1252 as Unicode); its path couldn't be made on Windows and wasn't found elsewhere
