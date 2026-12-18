@@ -808,6 +808,17 @@ int main(int argc, char** argv) {
         std::println("qilin " QILIN_VERSION);
         return 0;
     }
+    if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+        usage();
+        return 0;  // (asked for: not an error)
+    }
+    // A command that isn't one is named, not only answered with the usage (a typo looked like a
+    // missing argument).
+    static constexpr std::string_view kCommands[] = {"info", "insns", "disasm", "profile", "cfg", "coverage", "suspects", "lift", "sdk"};
+    if (argc >= 2 && std::ranges::find(kCommands, std::string_view(argv[1])) == std::end(kCommands)) {
+        std::println(stderr, "qilin: unknown command '{}'", argv[1]);
+        return usage();
+    }
     if (argc < 3) return usage();
     try {
         const Args a = parse_args(std::span(argv, static_cast<size_t>(argc)));

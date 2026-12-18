@@ -1165,6 +1165,9 @@ void test_command_line(const std::filesystem::path& qilin_exe) {
     // With no disc header, a revision isn't "-1": the game's ID from --game, its revision unknown.
     run_program(qilin_exe, {"sdk", loose, "--game", "RFNE01"}, disc.dir / "sdk.txt");
     CHECK(file_text(disc.dir / "sdk.txt").contains("RFNE01 revision unknown"));
+    // --help is asked for (exit 0); a command that isn't one is an error, even with arguments.
+    CHECK(run_program(qilin_exe, {"--help"}, disc.dir / "help.txt") == 0);
+    CHECK(run_program(qilin_exe, {"infos", loose}, disc.dir / "typo.txt") == 2);
     // A plan's bad address is said with its file and line.
     std::ofstream(disc.dir / "bad.tsv") << "# start\tend\tplan\tlibrary\n80003100\t8000zz00\tlift\tgame\n";
     CHECK(run_program(qilin_exe, {"lift", loose, "-o", disc.dir / "gen4", "--plan", disc.dir / "bad.tsv"}, disc.dir / "lift4.txt") != 0);
