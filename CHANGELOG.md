@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- The Display page's texture-dump note gives the whole file name: paletted textures (C4, C8, C14X2) carry their palette's hash after the size, which a pack's file must keep
 - Controls: two controllers of the same kind (two Xbox pads) are numbered in the player's controller lists; both showed the same name, so the player couldn't tell which was which
 - Controls: pressing a key the program keeps (F1, F3, F9, F11) while binding a control says it is kept for the program; the binding waited on, saying nothing, as if the key didn't work
 - On-screen notices (a save that couldn't be written, a settings problem) wrap at the screen's width; a long one ran off the screen with its end, which says what to do, and the way to the settings is shown under it
