@@ -140,5 +140,25 @@ int main() {
     for (const auto& p : fit::wpad_replacements())
         if (std::strcmp(p.name, "WPADGetBLCalibration") == 0) p.fn(c);
     check(c.r[3] == 0xFFFFFFFEu, "WPADGetBLCalibration refuses an address range that wraps");
+    // A rumble on when the game disconnects the remote (as it leaves for the Wii Menu) stops.
+    c.r[3] = 1;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADEnableMotor") == 0) p.fn(c);
+    c.r[3] = 0, c.r[4] = 1;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADControlMotor") == 0) p.fn(c);
+    const bool rumbling = fit::g_rumble[0].load();
+    c.r[3] = 0;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADDisconnect") == 0) p.fn(c);
+    check(rumbling && !fit::g_rumble[0].load(), "WPADDisconnect stops the remote's rumble");
+    // A remote that comes on as the game sets its connect callback is taken at the game's next safe
+    // point, not left for the poll clock's next tick.
+    fit::g_remote_input[1].present = true;
+    rt::g_poll_due.store(false);
+    c.r[3] = 1, c.r[4] = kCallback;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADSetConnectCallback") == 0) p.fn(c);
+    check(rt::g_poll_due.load(), "a remote's connect asks for the game's next safe point");
     return failures ? 1 : 0;
 }

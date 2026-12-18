@@ -211,6 +211,11 @@ void connect(uint32_t ch) {
         if (p.connect_cb) guest_callback(c, p.connect_cb, ch, kErrNone);
         if (p.extension_cb) guest_callback(c, p.extension_cb, ch, p.dev);
     });
+    // Taken at the game's next chance (a loop going round, interrupts let in), as a raised line is: posted
+    // from the game's own WPADSetConnectCallback it was left for the poll clock's next tick, a varying
+    // while, in which the game could go on into code that set the callback's handler up but not yet what
+    // the handler reads (Wii Sports crashed at start so, now and then: its 85b34c8).
+    rt::g_poll_due.store(true, std::memory_order_relaxed);
 }
 void disconnect(uint32_t ch) {
     if (g_ch[ch].disconnecting) return;
@@ -461,7 +466,12 @@ void WPADProbe(Cpu& c) {  // (chan, s32* type) -> error
     if (c.r[4]) rt::poke32(c.r[4], on ? uint32_t{g_ch[c.r[3]].dev} : uint32_t{kDevNotFound});
     c.r[3] = on ? kErrNone : kErrNoController;
 }
-void WPADDisconnect(Cpu& c) { c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController; }  // (the player's controller stays: so does the remote)
+void WPADDisconnect(Cpu& c) {  // (the player's controller stays: so does the remote)
+    // A disconnected remote's motor stops (a game does this before leaving for the Wii Menu): a rumble
+    // on at that moment kept the player's controller buzzing.
+    if (here(c.r[3])) g_rumble[c.r[3] & 3].store(false, std::memory_order_relaxed);
+    c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController;
+}
 void WPADGetDataFormat(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].format; }
 void WPADSetDataFormat(Cpu& c) {
     g_ch[c.r[3] & 3].format = c.r[4];
