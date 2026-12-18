@@ -13,6 +13,11 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-18
+
+- Fix compiler compatibility for the Windows UTF-16 path fallback.
+- Preserve Windows save-file replacement when building with LLVM-MinGW.
+
 ## [0.2.2] - 2026-12-18
 
 - Launcher: choosing or dropping the disc's `sys` folder or its `sys/main.dol` is taken for the disc's folder (`input_inside` in `kit/game.txt`); it was refused with "That's a file, not a folder".
