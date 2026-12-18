@@ -710,18 +710,27 @@ void Menu::controls_page() {
     const auto used = [&](int player) { return s_.second_player == 1 || (s_.second_player == 2 ? player > 0 : player == 0); };
     // The board is WPAD's fourth channel (board.hpp): while one is in use, player four has no remote.
     const bool board_in_use = s_.board == 1 || display_.balance_board().present;
+    // Two controllers of one kind (two Xbox pads, the usual pair) are told apart by their order: the
+    // list showed the same name twice, and the player couldn't tell which was which.
+    const auto shown_name = [&](size_t i) {
+        size_t same = 0, nth = 0;
+        for (size_t k = 0; k < devices.size(); ++k)
+            if (devices[k].name == devices[i].name) ++same, nth += k <= i ? 1 : 0;
+        return same > 1 ? devices[i].name + " (" + std::to_string(nth) + ")" : devices[i].name;
+    };
     const auto select_pad = [&](const char* label, int player) {
         std::string& selected = *chosen[player];
         std::string preview = selected.empty() ? "Automatic" : "Saved controller (disconnected)";
-        for (const auto& device : devices) if (device.key == selected) preview = device.name;
+        for (size_t i = 0; i < devices.size(); ++i) if (devices[i].key == selected) preview = shown_name(i);
         if (ImGui::BeginCombo(label, preview.c_str())) {
             if (ImGui::Selectable("Automatic", selected.empty())) selected.clear();
-            for (const auto& device : devices) {
+            for (size_t i = 0; i < devices.size(); ++i) {
+                const auto& device = devices[i];
                 bool taken = false;
                 for (int other = 0; other < 4; ++other) taken = taken || (other != player && used(other) && *chosen[other] == device.key);
                 ImGui::PushID(int(device.id));
                 ImGui::BeginDisabled(taken);
-                if (ImGui::Selectable(device.name.c_str(), selected == device.key)) selected = device.key;
+                if (ImGui::Selectable(shown_name(i).c_str(), selected == device.key)) selected = device.key;
                 ImGui::EndDisabled(); ImGui::PopID();
             }
             ImGui::EndCombo();
