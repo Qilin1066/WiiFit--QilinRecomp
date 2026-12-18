@@ -63,6 +63,31 @@ final class DocumentTree {
         return copy(resolver, tree, parent, target, copied, ignoreHidden, interval, progress, new HashSet<>(), new byte[1024 * 1024], skip);
     }
 
+    // The bytes of every file under a folder (its documents' sizes; one whose size the provider doesn't
+    // tell counts 0), and a loop refused as copy refuses it.
+    static long size(ContentResolver resolver, Uri tree, String parent) throws IOException {
+        return size(resolver, tree, parent, new HashSet<>());
+    }
+
+    private static long size(ContentResolver resolver, Uri tree, String parent, Set<String> ancestors) throws IOException {
+        if (!ancestors.add(parent)) throw new IOException("The chosen folder contains a directory loop.");
+        long total = 0;
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_DISPLAY_NAME };
+        try (Cursor cursor = resolver.query(children, columns, null, null, null)) {
+            if (cursor == null) throw new IOException("Cannot read the chosen folder.");
+            while (cursor.moveToNext()) {
+                String id = cursor.getString(0), mime = cursor.getString(1), name = cursor.getString(3);
+                if (id == null || (name != null && name.startsWith("."))) continue;
+                if (Document.MIME_TYPE_DIR.equals(mime)) total += size(resolver, tree, id, ancestors);
+                else if (!cursor.isNull(2)) total += Math.max(0, cursor.getLong(2));
+            }
+        } finally {
+            ancestors.remove(parent);
+        }
+        return total;
+    }
+
     // The child folder named `name` (as the disc has it: exactly), or null.
     static Entry folder(ContentResolver resolver, Uri tree, String parent, String name) throws IOException {
         for (Entry entry : children(resolver, tree, parent, true))

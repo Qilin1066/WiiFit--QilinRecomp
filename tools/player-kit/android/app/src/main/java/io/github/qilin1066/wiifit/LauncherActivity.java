@@ -280,6 +280,13 @@ public final class LauncherActivity extends Activity {
                                 DeviceBuild.identifyEarly(this, discFolder);
                                 if (!filesFolder.delete()) throw new IOException("Cannot prepare the game's copy.");
                             }
+                            // Room for it, said before the copy rather than as "no space" gigabytes into it
+                            // (with 1 GB to spare: the build needs its own room after, which it checks).
+                            long needed = DocumentTree.size(getContentResolver(), uri, discFiles.id), free = temporary.getUsableSpace();
+                            if (needed + (1L << 30) > free)
+                                throw new IOException(String.format(java.util.Locale.ROOT,
+                                    "The disc's files need %.1f GB free on this device and %.1f GB are free. Free some space, then add the disc again.",
+                                    (needed + (1L << 30)) / 1e9, free / 1e9));
                             copied = copyTree(uri, discFiles.id, filesFolder, copied, java.util.Set.of());
                         }
                         // (Another layout's files folder, not the disc's: copied too, as before.)
