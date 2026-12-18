@@ -316,6 +316,8 @@ int main() {
         std::string e;
         check(d.aspect_w == 0 && d.aspect_h == 0 && !d.aspect_auto && d.hud == fit::Hud::edges, "the console's shape by default");
         check(fit::aspect_ratio(d, 3.0f) == 16.0f / 9.0f, "by default the console's 16:9 whatever the screen");
+        check(fit::aspect_ratio(d, 3.0f, 4.0f / 3.0f) == 4.0f / 3.0f,
+              "a console that started 4:3 stays 4:3 when Widescreen is ticked before its next start");
         check(fit::parse_settings("[display]\naspect = 21:9\nhud = middle\n", s, e) && s.aspect_w == 21 && s.aspect_h == 9 &&
                   s.hud == fit::Hud::middle && fit::aspect_ratio(s, 1.0f) == 21.0f / 9.0f,
               "aspect width:height and the HUD's place");

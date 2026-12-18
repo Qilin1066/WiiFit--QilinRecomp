@@ -303,8 +303,9 @@ host::Picture picture_of(const Settings& s) {
 
 float console_aspect(const Settings& s) { return s.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f; }
 
-float aspect_ratio(const Settings& s, float screen) {
-    const float console = console_aspect(s);
+float aspect_ratio(const Settings& s, float screen) { return aspect_ratio(s, screen, console_aspect(s)); }
+
+float aspect_ratio(const Settings& s, float screen, float console) {
     const float wanted = s.aspect_auto ? screen : s.aspect_w && s.aspect_h ? float(s.aspect_w) / float(s.aspect_h) : console;
     return wanted > console ? (wanted < 4.0f ? wanted : 4.0f) : console;
 }
@@ -787,7 +788,7 @@ std::string settings_text(const Settings& s) {
         "#   first controller   player one has the keyboard and mouse, the controller is the second Wii Remote\n"
         "second_player = " + std::string(s.second_player == 1 ? "second controller" : s.second_player == 2 ? "first controller" : "off") + "\n"
         "#                      (players three and four: the next controllers to have a button pressed)\n"
-        "# A Nunchuk in each Wii Remote: game (Wii Sports: for Boxing; Wii Sports Resort: yes; Wii Play: no), always, never.\n"
+        "# A Nunchuk in each Wii Remote: always, or game or never (none: Wii Fit's exercises don't use one).\n"
         "nunchuk = " + std::string(s.nunchuk == 1 ? "always" : s.nunchuk == 2 ? "never" : "game") + "\n"
         "# A controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con) is the Wii Remote's\n"
         "# accelerometer and MotionPlus, and points by turning it.\n"

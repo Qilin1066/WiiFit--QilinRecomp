@@ -95,14 +95,14 @@ void load_fst() {
         }
         const bool complete = std::feof(f) != 0 && std::ferror(f) == 0;
         std::fclose(f);
-        if (!complete) rt::fatal(nullptr, "cannot finish reading the disc's file table %s", qilin::utf8_path(path).c_str());
+        if (!complete) rt::fatal(nullptr, "cannot finish reading the disc's file table %s: extract the disc again", qilin::utf8_path(path).c_str());
     }
-    if (d.size() < 12) rt::fatal(nullptr, "cannot read the disc's file table %s", qilin::utf8_path(path).c_str());
+    if (d.size() < 12) rt::fatal(nullptr, "cannot read the disc's file table %s (missing, or cut short): extract the disc again", qilin::utf8_path(path).c_str());
     g_fst_image = d;
-    if (d[0] != 1 || be32(d, 4) != 0) rt::fatal(nullptr, "%s has an invalid root directory", qilin::utf8_path(path).c_str());
+    if (d[0] != 1 || be32(d, 4) != 0) rt::fatal(nullptr, "%s has an invalid root directory: the disc's copy is damaged, extract the disc again", qilin::utf8_path(path).c_str());
     const uint32_t count = be32(d, 8);
     const size_t strings = size_t{count} * 12;
-    if (count == 0 || strings > d.size()) rt::fatal(nullptr, "%s is malformed", qilin::utf8_path(path).c_str());
+    if (count == 0 || strings > d.size()) rt::fatal(nullptr, "%s is malformed: the disc's copy is damaged, extract the disc again", qilin::utf8_path(path).c_str());
     g_fst.resize(count);
     // Directories own the entries up to their end index; walk with a stack of them.
     std::vector<uint32_t> dirs{0};

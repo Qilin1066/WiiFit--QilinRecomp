@@ -873,6 +873,7 @@ int main(int argc, char** argv) {
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         if (display && !display->poll()) {
             rt::log("window closed");
+            if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
             if (menu) menu->finish_pending_capture();
             fit::before_exit();
             std::fflush(nullptr);
@@ -943,7 +944,7 @@ int main(int argc, char** argv) {
         if (display) {  // the picture's shape and the HUD's place, as they are now (auto: the window's own)
             int ww = 0, wh = 0;
             if (auto* w = static_cast<SDL_Window*>(display->sdl_window())) SDL_GetWindowSizeInPixels(w, &ww, &wh);
-            fit::enhance::set_aspect(fit::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape), console_shape, settings.hud);
+            fit::enhance::set_aspect(fit::aspect_ratio(settings, wh > 0 ? float(ww) / float(wh) : console_shape, console_shape), console_shape, settings.hud);
             fit::enhance::set_hud_insets(settings);
         }
         fit::g_speakers_on = settings.speaker;  // (read by the guest's sound thread: a bool, set from here alone)

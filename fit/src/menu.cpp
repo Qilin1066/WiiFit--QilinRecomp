@@ -353,6 +353,7 @@ void Menu::toggle() {
         return;
     }
     history_loaded_ = false;
+    sound_devices_loaded_ = false;  // (a headset connected since is listed)
     opening_ = true;
     request_pause(true);  // the game parks at its next retrace; tick() opens then
 }
@@ -1155,7 +1156,12 @@ void Menu::game_page() {
     }
     if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
     ImGui::SeparatorText("The Wii's own settings (read the next time the game starts)");
-    const int lang = std::clamp(int(s_.language), 1, 5);  // (the disc's own: game.hpp)
+    // The language the game uses (sc.cpp): the one asked for if the disc has it, else the disc's first
+    // (an ini's German on a USA disc showed "German", which the list doesn't offer, as the game spoke English).
+    int lang = game().languages.empty() ? 1 : game().languages[0];
+    for (const uint8_t i : game().languages)
+        if (i == s_.language) lang = i;
+    lang = std::clamp(lang, 1, 5);
     if (ImGui::BeginCombo("Language", kLanguages[lang])) {
         for (const uint8_t i : game().languages)
             if (i >= 1 && i <= 5 && ImGui::Selectable(kLanguages[i], i == lang)) s_.language = i;
