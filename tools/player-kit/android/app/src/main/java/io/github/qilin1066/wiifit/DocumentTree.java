@@ -54,18 +54,32 @@ final class DocumentTree {
 
     static long copy(ContentResolver resolver, Uri tree, String parent, File target, long copied, boolean ignoreHidden,
                      long interval, LongConsumer progress) throws IOException {
-        return copy(resolver, tree, parent, target, copied, ignoreHidden, interval, progress, new HashSet<>(), new byte[1024 * 1024]);
+        return copy(resolver, tree, parent, target, copied, ignoreHidden, interval, progress, Set.of());
+    }
+
+    // The same, leaving out the folders whose document ids are in `skip` (copied later, on their own).
+    static long copy(ContentResolver resolver, Uri tree, String parent, File target, long copied, boolean ignoreHidden,
+                     long interval, LongConsumer progress, Set<String> skip) throws IOException {
+        return copy(resolver, tree, parent, target, copied, ignoreHidden, interval, progress, new HashSet<>(), new byte[1024 * 1024], skip);
+    }
+
+    // The child folder named `name` (as the disc has it: exactly), or null.
+    static Entry folder(ContentResolver resolver, Uri tree, String parent, String name) throws IOException {
+        for (Entry entry : children(resolver, tree, parent, true))
+            if (entry.folder && entry.name.equals(name)) return entry;
+        return null;
     }
 
     private static long copy(ContentResolver resolver, Uri tree, String parent, File target, long copied, boolean ignoreHidden,
-                             long interval, LongConsumer progress, Set<String> ancestors, byte[] buffer) throws IOException {
+                             long interval, LongConsumer progress, Set<String> ancestors, byte[] buffer, Set<String> skip) throws IOException {
         if (!ancestors.add(parent)) throw new IOException("The chosen folder contains a directory loop.");
         try {
             Files.createDirectory(target.toPath());
             for (Entry entry : children(resolver, tree, parent, ignoreHidden)) {
                 File output = new File(target, entry.name);
+                if (entry.folder && skip.contains(entry.id)) continue;
                 if (entry.folder) {
-                    copied = copy(resolver, tree, entry.id, output, copied, ignoreHidden, interval, progress, ancestors, buffer);
+                    copied = copy(resolver, tree, entry.id, output, copied, ignoreHidden, interval, progress, ancestors, buffer, skip);
                     continue;
                 }
                 Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, entry.id);
