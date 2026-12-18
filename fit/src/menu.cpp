@@ -972,8 +972,15 @@ void Menu::display_page() {
         for (const Shape& k : kShapes)
             if (is(k)) current = k.name;
         if (ImGui::BeginCombo("Aspect ratio", current.c_str())) {
-            for (const Shape& k : kShapes)
-                if (ImGui::Selectable(k.name, is(k))) s_.aspect_w = k.w, s_.aspect_h = k.h, s_.aspect_auto = k.automatic;
+            // A shape narrower than the console's own (16:10 with Widescreen on) draws the console's
+            // (aspect_ratio): said beside it, where it was offered as if it did something.
+            const float console = console_aspect(s_);
+            for (const Shape& k : kShapes) {
+                const bool narrower = k.w && k.h && float(k.w) / float(k.h) < console - 0.001f;
+                std::string label = k.name;
+                if (narrower) label += " (as the console's 16:9 while Widescreen is on)";
+                if (ImGui::Selectable(label.c_str(), is(k))) s_.aspect_w = k.w, s_.aspect_h = k.h, s_.aspect_auto = k.automatic;
+            }
             ImGui::EndCombo();
         }
         static constexpr const char* kHud[] = {"At the screen's edges", "In the middle (as on the console's shape)", "Stretched (as the game draws it)"};
