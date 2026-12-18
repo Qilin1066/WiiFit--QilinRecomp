@@ -928,6 +928,10 @@ void Menu::display_page() {
     if (ImGui::Checkbox("Original", &original)) set_original_display(s_, original);
     if (original) {
         ImGui::TextWrapped("Resume the game to compare. Untick Original to use your display settings.");
+        // (Its 1x internal resolution is read at the next start: the comparison until then is drawn
+        // at the resolution running now, which the menu said nothing of.)
+        if (running_scale_ > 1)
+            ImGui::TextDisabled("The internal resolution stays at %ux until the next start: Original's 1x is used from then.", running_scale_);
         return;
     }
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the whole screen, always
@@ -967,7 +971,7 @@ void Menu::display_page() {
             const char* name;
         };
         static constexpr Shape kShapes[] = {
-            {0, 0, false, "The console's (16:9, or 4:3: Game page)"}, {0, 0, true, "Auto (the screen's shape)"},
+            {0, 0, false, "The console's (16:9, or 4:3: Game page)"}, {0, 0, true, "Auto (the window's shape)"},
             {16, 10, false, "16:10"}, {16, 9, false, "16:9"}, {64, 27, false, "21:9 ultrawide"}, {32, 9, false, "32:9 super ultrawide"},
         };
         const auto is = [&](const Shape& k) { return k.automatic ? s_.aspect_auto : !s_.aspect_auto && k.w == s_.aspect_w && k.h == s_.aspect_h; };

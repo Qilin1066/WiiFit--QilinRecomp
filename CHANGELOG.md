@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Display: ticking Original says the internal resolution stays as it is until the next start (the comparison was drawn at the running resolution without a word), and the Auto aspect ratio is named for what it follows, the window's shape
 - F9 captures say when Original was ticked: the capture's .ini holds the player's own display settings, which the frames weren't drawn with
 - The disc-folder advice says the launcher unpacks .rvz and .wia images itself (it said it has Dolphin extract every image)
 - `FIT_SCALE` is checked: 1 to 8, or 0 for the settings' own; anything else is logged and left out (0 or 99 were taken as 1x or 8x without a word), and an override is logged
