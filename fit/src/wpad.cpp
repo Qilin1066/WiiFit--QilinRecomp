@@ -60,24 +60,18 @@ constexpr uint16_t kButtonZ = 0x2000, kButtonC = 0x4000;
 constexpr uint8_t kMplsOff = 0, kMplsAlone = 4, kMplsNunchuk = 5, kMplsClassic = 7, kMplsCheck = 0x80;
 constexpr uint64_t kMplsCompletionQueued = UINT64_MAX;
 constexpr uint64_t kSampleTicks = kTimerHz / 200;  // the remote reports at 200 Hz
+constexpr uint64_t kQueuedSamples = 8;  // At most 40 ms of reports await guest interrupt delivery.
 constexpr RealSample kStillRemote{{0, 0, 1}, {}};
 // KPAD's aiming height: the pointer's middle sits this far up the camera's picture (bar below the screen) or down (above).
 // The games set their own (KPADSetSensorHeight: RP's engine asks 0.35 with the bar below, -0.15 above), and the pose that
 // puts the pointer where the player points has to use the same: it is read from KPAD's channel (the level KPADSetSensorHeight
 // keeps, negated, after the zero it keeps for x), else the console's usual 0.2.
 double sensor_height(uint32_t ch) {
-    struct Kpad {
-        const char* id;
-        uint32_t base, stride, offset;
-    };
-    // KPAD's channels and the level's place in each: KPADSetSensorHeight (Wii Fit 80126D98, Wii Fit Plus 80136D90).
-    static constexpr Kpad kKpad[] = {{"RFNE01", 0x80682300u, 1336, 188}, {"RFPE01", 0x80800840u, 1392, 232}};
-    if (rt::guest_base())
-        for (const Kpad& k : kKpad)
-            if (std::strcmp(game().id, k.id) == 0) {
-                const float h = std::bit_cast<float>(rt::peek32(k.base + ch * k.stride + k.offset));
-                if (std::isfinite(h) && std::fabs(h) < 0.7f) return h;
-            }
+    // (KPAD's channels and the level's place in each: where the build's description says, game.hpp's KpadLayout.)
+    if (const KpadLayout& k = game().main_program().kpad; rt::guest_base() && k.base) {
+        const float h = std::bit_cast<float>(rt::peek32(k.base + ch * k.stride + k.height));
+        if (std::isfinite(h) && std::fabs(h) < 0.7f) return h;
+    }
     return console_settings().sensor_bar_top ? -0.2 : 0.2;
 }
 
@@ -95,15 +89,17 @@ struct Channel {
     uint64_t mpls_due = 0;
     uint32_t mpls_cb = 0;
     uint64_t next_sample = 0;
+    uint64_t pending_samples = 0, sample_epoch = 0;
     m::Body remote, nunchuk_body;
     m::Quat rotation;
     uint32_t recentre_seq = 0;
     uint32_t seen_strike[2] = {0, 0};
     double held[2] = {0, 0};
     RealSample last_real = kStillRemote;
+    uint32_t motion_instance = 0;
     m::Sample sample;
     uint16_t buttons = 0;  // with the sample
-    bool connecting = false;     // its connection posted, not yet delivered
+    bool connecting = false, disconnecting = false;  // transitions awaiting delivery
     bool is_board = false;       // the Balance Board (channel 3), as connected
     bool board_real = false;     // ... a real one
     board::Reading board_reading;
@@ -146,9 +142,10 @@ uint8_t device_for(const Channel& c) {
 void announce_extension(Cpu& c, uint32_t ch) {
     Channel& p = g_ch[ch];
     p.dev = device_for(p);
-    if (p.extension_cb) {
-        guest_callback(c, p.extension_cb, ch, kDevInitializing);
-        guest_callback(c, p.extension_cb, ch, p.dev);
+    if (const uint32_t cb = p.extension_cb) {
+        guest_callback(c, cb, ch, kDevInitializing);
+        // The guest may unregister or replace the callback while handling initialization.
+        if (p.extension_cb == cb) guest_callback(c, cb, ch, p.dev);
     }
 }
 
@@ -156,9 +153,14 @@ bool board_present() {
     std::lock_guard lock(g_input_lock);
     return g_board_input.present;
 }
-bool board_real() {
+bool board_changed(uint32_t ch) {
+    if (ch != board::kChannel) return false;
     std::lock_guard lock(g_input_lock);
-    return g_board_input.real;
+    const Channel& p = g_ch[ch];
+    // (And another real board in place of the first, two being paired: its own calibration, not the
+    // first's applied to its readings, which gave wrong weights.)
+    return p.is_board != g_board_input.present || (p.is_board && p.board_real != g_board_input.real) ||
+           (p.is_board && p.board_real && g_board_input.real_memory && g_board_input.memory != g_board_memory);
 }
 bool present(uint32_t ch) {
     if (ch == 0) return true;
@@ -182,6 +184,7 @@ void connect(uint32_t ch) {
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
         p.connecting = false;
+        if (!p.connect_cb || !present(ch)) return;
         if (!p.connected) {
             p.next_sample = 0;
             std::lock_guard lock(g_input_lock);
@@ -191,19 +194,43 @@ void connect(uint32_t ch) {
             p.nunchuk = g_remote_input[ch].nunchuk;
             p.motion_plus_available = !g_remote_input[ch].native || g_remote_input[ch].motion_plus;
         }
+        // A real board's calibration as read, against the check Wii Fit makes of it (board.hpp): one
+        // that fails it (a read gone wrong) leaves the game waiting at the board's set-up, with
+        // nothing on screen to say why. Said once a connection, in the log.
+        if (p.is_board && p.board_real && !p.connected) {
+            const board::Calibration cal = board::calibration(g_board_memory);
+            if (board::checksum_ok(g_board_memory))
+                rt::log("board: a real Balance Board connects; its calibration passes Wii Fit's check (at 0 kg its sensors read %u %u %u %u)",
+                        unsigned(cal.at[0][0]), unsigned(cal.at[0][1]), unsigned(cal.at[0][2]), unsigned(cal.at[0][3]));
+            else
+                rt::log("board: a real Balance Board connects, but its calibration fails the checksum Wii Fit checks it by, so the game "
+                        "won't finish setting it up: its memory was likely read wrong. Turn the board off, and connect it again");
+        }
         p.connected = true;
         p.dev = device_for(p);
         if (p.connect_cb) guest_callback(c, p.connect_cb, ch, kErrNone);
         if (p.extension_cb) guest_callback(c, p.extension_cb, ch, p.dev);
     });
+    // Taken at the game's next chance (a loop going round, interrupts let in), as a raised line is: posted
+    // from the game's own WPADSetConnectCallback it was left for the poll clock's next tick, a varying
+    // while, in which the game could go on into code that set the callback's handler up but not yet what
+    // the handler reads (Wii Sports crashed at start so, now and then: its 85b34c8).
+    rt::g_poll_due.store(true, std::memory_order_relaxed);
 }
 void disconnect(uint32_t ch) {
+    if (g_ch[ch].disconnecting) return;
+    g_ch[ch].disconnecting = true;
     if (board_log() && ch == board::kChannel) rt::log("board: channel 3 disconnects");
     post_interrupt([ch](Cpu& c) {
         Channel& p = g_ch[ch];
-        if (!p.connected) return;
+        p.disconnecting = false;
+        if (!p.connected || (present(ch) && !board_changed(ch))) return;
         const uint32_t mpls_cb = p.mpls_cb;
         p.connected = false;
+        ++p.sample_epoch;
+        p.pending_samples = 0;
+        g_speakers[ch].reset();
+        g_speakers[ch].set_muted(false);
         p.is_board = p.board_real = false;
         p.board_reading = {};
         p.dpd = 0, p.speaker = false, p.mpls = kMplsOff, p.mpls_cb = 0, p.mpls_due = 0;
@@ -214,6 +241,7 @@ void disconnect(uint32_t ch) {
         p.nunchuk_body = {};
         p.held[0] = p.held[1] = 0;
         p.last_real = kStillRemote;
+        p.motion_instance = 0;
         p.rotation = {};
         {
             std::lock_guard lock(g_input_lock);
@@ -257,12 +285,15 @@ void make_sample(Cpu& c, uint32_t ch) {
     {
         std::lock_guard lock(g_input_lock);
         in = g_remote_input[ch];
+        if (in.motion_instance != p.motion_instance) {
+            p.last_real = kStillRemote;
+            p.motion_instance = in.motion_instance;
+        }
         auto& q = g_real_samples[ch];
         if (!q.empty()) {
             p.last_real = q.front();
             q.pop_front();
         }
-        while (q.size() > 8) q.pop_front();  // (more than 40 ms behind: catch up)
     }
     p.nunchuk = in.nunchuk;
     const bool motion_plus_available = !in.native || in.motion_plus;
@@ -323,8 +354,7 @@ void poll_remotes() {
             const bool there = present(ch);
             // A board taking the channel from a fourth remote, or giving it back: a new device.
             // (Likewise a real board in place of the simulated one, or the other way: its own calibration.)
-            if (there && g_ch[ch].connected && ch == board::kChannel &&
-                (g_ch[ch].is_board != board_present() || (g_ch[ch].is_board && g_ch[ch].board_real != board_real()))) {
+            if (there && g_ch[ch].connected && board_changed(ch)) {
                 disconnect(ch);
                 continue;
             }
@@ -350,12 +380,19 @@ void poll_remotes() {
             });
         }
         if (p.next_sample == 0) p.next_sample = now;
-        while (now >= p.next_sample) {
-            p.next_sample += kSampleTicks;
-            post_interrupt([ch](Cpu& c) {
-                if (!g_ch[ch].connected) return;
+        if (now < p.next_sample) continue;
+        const uint64_t elapsed = (now - p.next_sample) / kSampleTicks + 1;
+        p.next_sample += elapsed * kSampleTicks;
+        const uint64_t count = std::min(elapsed, kQueuedSamples - p.pending_samples);
+        p.pending_samples += count;
+        for (uint64_t i = 0; i < count; ++i) {
+            post_interrupt([ch, epoch = p.sample_epoch](Cpu& c) {
+                Channel& remote = g_ch[ch];
+                if (remote.sample_epoch != epoch) return;
+                --remote.pending_samples;
+                if (!remote.connected) return;
                 make_sample(c, ch);
-                if (g_ch[ch].sampling_cb) guest_callback(c, g_ch[ch].sampling_cb, ch, 0);
+                if (remote.sampling_cb) guest_callback(c, remote.sampling_cb, ch, 0);
             });
         }
     }
@@ -429,7 +466,12 @@ void WPADProbe(Cpu& c) {  // (chan, s32* type) -> error
     if (c.r[4]) rt::poke32(c.r[4], on ? uint32_t{g_ch[c.r[3]].dev} : uint32_t{kDevNotFound});
     c.r[3] = on ? kErrNone : kErrNoController;
 }
-void WPADDisconnect(Cpu& c) { c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController; }  // (the player's controller stays: so does the remote)
+void WPADDisconnect(Cpu& c) {  // (the player's controller stays: so does the remote)
+    // A disconnected remote's motor stops (a game does this before leaving for the Wii Menu): a rumble
+    // on at that moment kept the player's controller buzzing.
+    if (here(c.r[3])) g_rumble[c.r[3] & 3].store(false, std::memory_order_relaxed);
+    c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController;
+}
 void WPADGetDataFormat(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].format; }
 void WPADSetDataFormat(Cpu& c) {
     g_ch[c.r[3] & 3].format = c.r[4];
@@ -444,9 +486,17 @@ void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
     rt::poke32(info + 0, g_ch[ch].dpd != 0);
     rt::poke32(info + 4, g_ch[ch].speaker);
     rt::poke32(info + 8, g_ch[ch].dev != kDevCore);  // something plugged in
-    rt::poke32(info + 12, 0);  // battery not low
-    rt::poke32(info + 16, 0);
-    rt::poke8(info + 20, 4);   // battery: full
+    // The battery: a real remote's as it reports it (the HOME Menu's bars, the low-battery warning);
+    // a virtual one's full. It was full for a real remote too, whose batteries then died unwarned.
+    int percent = -1;
+    {
+        std::lock_guard lock(g_input_lock);
+        if (!g_ch[ch & 3].is_board) percent = g_remote_input[ch & 3].battery;  // (the board's own is in its reports)
+    }
+    const uint8_t level = percent < 0 ? 4 : percent >= 75 ? 4 : percent >= 50 ? 3 : percent >= 25 ? 2 : percent >= 10 ? 1 : 0;
+    rt::poke32(info + 12, level <= 1);  // low
+    rt::poke32(info + 16, level == 0);  // nearly empty
+    rt::poke8(info + 20, level);        // 0 to 4
     rt::poke8(info + 21, static_cast<uint8_t>(1u << ch));  // its player's light
     later(cb, ch, kErrNone);
     c.r[3] = kErrNone;
@@ -469,7 +519,12 @@ void WPADRead(Cpu& c) {
         std::memcpy(rt::guest_ptr(s), out, g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A});
         // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
         // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
-        if (board_log() && game().id == std::string_view{"RFPE01"}) {
+        // The games' own objects only in the builds whose description has the board log's addresses
+        // (game.hpp's BoardLogAddresses): their layouts are those builds'.
+        const BoardLogAddresses& known = game().main_program().board_log;
+        const bool fit_known = game().family == Family::wii_fit && known.calibration;
+        const bool plus_known = game().family == Family::wii_fit_plus && known.wbc_zero && known.wbc_calibration;
+        if (board_log() && plus_known) {
             // The game's own weighing (WPADRead(3, board + 19232) at 802B42D0 and 802B44E0, WBCRead at 802B415C): each
             // sensor's weight now (+19284, floats) and the mean of its last 60 (rings of 300 at +2400 + 4808 a
             // sensor, the next place at +4800), as 802B4844 sums them for the Body Test.
@@ -495,25 +550,25 @@ void WPADRead(Cpu& c) {
         static unsigned reads = 0;
         if (board_log() && ++reads % 60 == 0) {
             const board::Reading& r = g_ch[ch].board_reading;
-            if (game().id == std::string_view{"RFNE01"}) {
-                const uint32_t o = s - 0x1340;
+            if (fit_known) {
+                const uint32_t o = s - 0x1340, cal = known.calibration;
                 const auto f = [](uint32_t a) { return double(std::bit_cast<float>(rt::peek32(a))); };
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d; Wii Fit's state %u, ready %u, weight %.2f kg "
                         "(%.2f %.2f %.2f %.2f, zero %.1f), calibration %u %u %u",
                         g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, rt::peek32(o + 6020),
                         rt::peek32(o + 6116), f(o + 6232), f(o + 4980), f(o + 4984), f(o + 4988), f(o + 4992), f(o + 1224),
-                        rt::peek16(0x806934C8), rt::peek16(0x806934CA), rt::peek16(0x806934CC));
-            } else if (game().id == std::string_view{"RFPE01"}) {
-                // Wii Fit Plus: WBC's zero points (WBCSetZEROPoint, 801883D0: doubles at 80810890 + 56 a sensor)
-                // and its calibration (80810830: three readings a sensor).
+                        rt::peek16(cal), rt::peek16(cal + 2), rt::peek16(cal + 4));
+            } else if (plus_known) {
+                // Wii Fit Plus: WBC's zero points (WBCSetZEROPoint, 801883D0 in revision 0: doubles, 56 bytes a
+                // sensor) and its calibration (three readings a sensor).
                 const auto d = [](uint32_t a) { return std::bit_cast<double>(uint64_t{rt::peek32(a)} << 32 | rt::peek32(a + 4)); };
+                const uint32_t z = known.wbc_zero, k = known.wbc_calibration;
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d; WBC's zero %.1f %.1f %.1f %.1f, calibration "
                         "%u %u %u / %u %u %u / %u %u %u / %u %u %u",
-                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, d(0x80810890),
-                        d(0x808108C8), d(0x80810900), d(0x80810938), rt::peek16(0x80810830), rt::peek16(0x80810832),
-                        rt::peek16(0x80810834), rt::peek16(0x80810836), rt::peek16(0x80810838), rt::peek16(0x8081083A),
-                        rt::peek16(0x8081083C), rt::peek16(0x8081083E), rt::peek16(0x80810840), rt::peek16(0x80810842),
-                        rt::peek16(0x80810844), rt::peek16(0x80810846));
+                        g_ch[ch].format, r.press[0], r.press[1], r.press[2], r.press[3], r.temperature, d(z), d(z + 56),
+                        d(z + 112), d(z + 168), rt::peek16(k), rt::peek16(k + 2), rt::peek16(k + 4), rt::peek16(k + 6),
+                        rt::peek16(k + 8), rt::peek16(k + 10), rt::peek16(k + 12), rt::peek16(k + 14), rt::peek16(k + 16),
+                        rt::peek16(k + 18), rt::peek16(k + 20), rt::peek16(k + 22));
             } else {
                 rt::log("board: format %u, sensors %u %u %u %u, temperature %d", g_ch[ch].format, r.press[0], r.press[1],
                         r.press[2], r.press[3], r.temperature);
@@ -678,8 +733,8 @@ void WPADGetBLReg(Cpu& c) {  // (chan, u8* out, addr, cb): one register, A40020-
 }
 void WPADGetBLCalibration(Cpu& c) {  // (chan, u8* out, addr, len, cb): within A40024-A4003F or A40050-A4006F
     const uint32_t ch = c.r[3], out = c.r[4], addr = c.r[5], len = c.r[6] & 0xFFFF, cb = c.r[7];
-    const uint32_t last = addr + len - 1;
-    if (!len || !((addr >= 0x24 && last < 0x40) || (addr >= 0x50 && last < 0x70))) {
+    const uint32_t last = addr + len - 1;  // (an address near 2^32 wraps it: last < addr is refused too)
+    if (!len || last < addr || !((addr >= 0x24 && last < 0x40) || (addr >= 0x50 && last < 0x70))) {
         c.r[3] = kErrBusy;
         return;
     }

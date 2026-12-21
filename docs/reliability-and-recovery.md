@@ -4,8 +4,11 @@
 
 Before changing a NAND file, the runtime keeps a flushed previous copy in
 `save-backups/` beside `nand/` in the user's data folder. History is bounded
-to five completed copies per file, outside the emulated NAND. Temporary
-copies are not listed as recoverable saves.
+to the five newest completed copies per file, and the newest copy of each of
+the seven days before them (Wii Fit writes its saves several times a session,
+so five alone held only the last session), outside the emulated NAND. Files in
+the NAND's `/tmp` and empty files keep no copy. Temporary copies are not
+listed as recoverable saves.
 
 A safe save writes into NAND's `/tmp`. Its close checks earlier write
 failures, flush and close, then backs up the last complete save and replaces
@@ -51,7 +54,7 @@ for gameplay controls to be released before forwarding them again.
 
 ## Reports
 
-**F9** captures the next four pictures shown (or, with the menu open, the paused one; with the game showing no new picture for a second after F9, the picture as it is, marked as stuck) as PNG, with the log so far, the settings and what the program knows of the machine, into one tar in `captures/` in the data folder; the place is shown on screen and logged (from Mario Kart: Double Dash!!'s and Ridge Racer 7's). The log alone is `<game>.log` there (`<game>.old.log`: the run before), `<game>` being `wiisports`, `wiiplay` or `wiisportsresort`.
+**F9** captures the next four pictures shown (or, with the menu open, the paused one; with the game showing no new picture for a second after F9, the picture as it is, marked as stuck) as PNG, with the log so far, the settings and what the program knows of the machine, into one tar in `captures/` in the data folder; the place is shown on screen and logged (from Mario Kart: Double Dash!!'s and Ridge Racer 7's). The log alone is `<game>.log` there (`<game>.old.log`: the run before), `<game>` being `wiifit` or `wiifitplus`.
 
 ## Updates and checks
 

@@ -19,7 +19,17 @@ constexpr Program kPrograms[] = {
         .boot = {.stack_top = 0x806ADC20u, .sda_base = 0x8069C240u, .sda2_base = 0x8069E5E0u,
                  .rom_copy_info = 0x80006420u, .bss_init_info = 0x800064A4u, .init_user = 0x8013F890u,
                  .main = 0x80184EDCu, .exit = 0x8013F8F8u, .db_init = 0x8010EDDCu, .os_init = 0x801312F0u},
+        .camera_set_perspective = 0x8004AB0Cu,
         .gx_load_pos_mtx_imm = 0x80123CA4u,  // GXLoadPosMtxImm
+        // sdk_fit.cpp's: the channel's content open (from CNT 8010EC8C), the title launch (with "_FIT"
+        // from 80286218), the room check before a save (from 802862D8) and the channel's data read
+        // (from 80286480 and 80286534).
+        .fit_sdk = {.nand_content_open = 0x801302B4u, .title_launch = 0x80135E1Cu, .save_space_check = 0x8013E8ECu,
+                    .channel_data = 0x8013F564u},
+        // KPAD's channels, as KPADSetSensorHeight (80126D98) keeps the height in them.
+        .kpad = {.base = 0x80682300u, .stride = 1336, .height = 188},
+        // The board's calibration (three u16), for FIT_BOARD_LOG.
+        .board_log = {.calibration = 0x806934C8u},
     },
 };
 
@@ -33,6 +43,7 @@ const Game wii_fit = {
     .region = "USA",
     .plan = "data/RFNE01/plan.tsv",
     .sdk = Sdk::rvl_2007,
+    .family = Family::wii_fit,
     .languages = kLanguages,
     .programs = kPrograms,
 };

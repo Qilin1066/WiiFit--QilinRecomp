@@ -46,10 +46,11 @@ device while a board is there (in place of a fourth Wii Remote).
 memory is made with a plausible calibration (about 100 counts a kilogram on
 each sensor) and a correct checksum. Player one stands on it:
 
-- the **left stick** (as far as it's pushed) or the **lean keys** (W, A, S,
-  D by default) move the centre of balance;
+- the **left stick** (as far as it's pushed; a full diagonal reaches the
+  corner) or the **lean keys** (W, A, S, D by default) move the centre of
+  balance;
 - the **mouse**, while **M** (`board_mouse`) is held: from where it was when
-  M went down, half the window is all the way (the pointer stays put
+  M went down, half the picture is all the way (the pointer stays put
   meanwhile);
 - a **motion controller** held flat (DualSense, DualShock 4, Switch Pro,
   Joy-Con), with `board_motion = true` (*Lean with a motion controller*):
@@ -57,12 +58,20 @@ each sensor) and a correct checksum. Player one stands on it:
   far edge down leaning forward (read from gravity while it's fairly
   still);
 - the **left trigger** (X) steps off: all the way, nobody is on the board;
-  part way, part of the weight is off it;
+  part way, that much of the weight is off it (the trigger's press threshold
+  doesn't change that; X is all the way);
 - the **right trigger** (Left Ctrl) pushes down, up to half as much again
   (landing from a jump, standing up fast);
 - **B** on the keyboard (`board_button`) presses the board's power button;
 - the weight is `board_weight` (kg, 20-150), on the Controls page as *Your
   weight*.
+
+With *Second player* set to *The first controller (player one on the
+keyboard)*, player one has no controller: the board leans and steps off with
+the keyboard and mouse only (W, A, S, D, M, X, Left Ctrl). Opening the menu
+or switching windows while stepped off leaves you stepped off until you let
+go. While a board is in use it is WPAD's fourth channel, so a fourth player
+has no Wii Remote.
 
 The sensors are the loads a rigid plate puts on its corners for that weight
 and centre, converted back through the calibration, so the games read the
@@ -115,14 +124,20 @@ tried with a real board**.
    press SYNC, Connect.
 2. Start `wiifit` (or `wiifitplus`). The log (`wiifit.log` in the data
    folder) says `controllers: a Wii Balance Board connected`. Press F1:
-   the Controls page says *Real Wii Balance Board connected* with its
-   battery and a count of reports that rises while you watch.
+   the Controls page's Balance Board section says *Active board: the real
+   Wii Balance Board (Bluetooth)*, with its battery (good or low) and a
+   count of reports that rises while you watch. If it still says the
+   simulated board, the board's calibration couldn't be read (the log says
+   `Wii Balance Board: reading its calibration at ... failed`): the game
+   plays the simulated board meanwhile. Turn the board off and connect it
+   again.
 3. In Wii Fit, the board's set-up passes only if its calibration's checksum
    matches: the game's Balance Board check (step off, then on) and the
-   body test should show your weight. If the board is found but the game
-   waits forever at the board check, send the log: the calibration read
-   (`Wii Balance Board: reading its calibration ... failed` in the log) or
-   the report format may differ.
+   body test should show your weight. If the board is in use but the game
+   waits forever at the board check, send the log: it says whether the
+   calibration passes Wii Fit's checksum (`board: a real Balance Board
+   connects, but its calibration fails the checksum ...`), or the report
+   format may differ.
 4. Check the weight against a scale, and lean each way: the centre of
    balance should follow (Wii Fit's balance test, or the Yoga poses' red
    dot).

@@ -41,28 +41,36 @@ $games = [ordered]@{
     "wiifitplus" = @{ Title = "Wii Fit Plus"; Id = "RFPE01"; Revision = 0; Variable = "QILIN_FIT_PLUS_DOL" }
 }
 function Get-DiscFile([string]$name) { Join-Path $build "disc-$name.txt" }
+# Paths are taken literally (-LiteralPath): a folder named "Wii Fit [RFNE01]" isn't a wildcard.
 function Test-Disc([string]$folder) {
-    $folder -and (Test-Path (Join-Path $folder "sys/main.dol") -PathType Leaf) -and
-        (Test-Path (Join-Path $folder "sys/fst.bin") -PathType Leaf) -and (Test-Path (Join-Path $folder "files") -PathType Container)
+    $folder -and (Test-Path -LiteralPath (Join-Path $folder "sys/main.dol") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $folder "sys/fst.bin") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $folder "files") -PathType Container)
 }
+# One argument for Start-Process, quoted so the program gets it whole: a trailing backslash (a
+# drive's root, "E:\") is doubled, or it would escape the closing quote.
+function Format-Argument([string]$value) { '"' + ($value -replace '(\\+)$', '$1$1') + '"' }
 $exeSuffix = if ($onWindows) { ".exe" } else { "" }
 function Find-Program([string]$name) {
-    @((Join-Path $build "Release/$name$exeSuffix"), (Join-Path $build "$name$exeSuffix")) | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+    @((Join-Path $build "Release/$name$exeSuffix"), (Join-Path $build "$name$exeSuffix")) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
 
 $title = $games[$Game].Title
 $discFile = Get-DiscFile $Game
 if ($Play -and -not $All -and -not $Disc -and -not $ChooseDisc -and -not $Pull) {
     $built = Find-Program $Game
-    if ($built -and (Test-Path $discFile -PathType Leaf)) {
-        $last = (Get-Content $discFile -Raw).Trim()
-        if (-not (Test-Disc $last)) {
-            throw "The remembered disc is incomplete or moved: use -ChooseDisc to select an extracted disc."
+    if ($built -and (Test-Path -LiteralPath $discFile -PathType Leaf)) {
+        $last = (Get-Content -LiteralPath $discFile -Raw).Trim()
+        if (Test-Disc $last) {
+            Start-Process -FilePath $built -ArgumentList (Format-Argument $last) -WorkingDirectory (Split-Path -Parent $built)
+            exit 0
         }
-        Start-Process -FilePath $built -ArgumentList "`"$last`"" -WorkingDirectory (Split-Path -Parent $built)
-        exit 0
+        # The disc was moved or deleted: ask for it again (below) rather than stop, and build
+        # against the folder chosen (only what changed is rebuilt).
+        Write-Host "The disc $title was built from ($last) is incomplete or has moved: choose it again." -ForegroundColor Yellow
+        $ChooseDisc = $true
+    } else {
+        Write-Host "$title isn't built yet: building it now. The first build takes 10 to 40 minutes."
     }
-    Write-Host "$title isn't built yet: building it now. The first build takes 10 to 40 minutes."
     $Run = $true
 }
 
@@ -88,11 +96,16 @@ function Add-Tool([string]$name, [string[]]$folders) {
 if ($onWindows) {
     $vs = ""
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path $vswhere) { $vs = & $vswhere -latest -products * -property installationPath | Select-Object -First 1 }
+    # One with the C++ tools, 17.10 or newer (Build Tools alone, or an install without C++, isn't enough).
+    $vsVersion = ""
+    if (Test-Path $vswhere) {
+        $found = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -version "[17.10," -format json) -join "`n" | ConvertFrom-Json
+        if ($found) { $vs = @($found)[0].installationPath; $vsVersion = [string]@($found)[0].installationVersion }
+    }
     $ide = if ($vs) { Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft" } else { "" }
     $haveCmake = Add-Tool "cmake" @($(if ($ide) { Join-Path $ide "CMake\CMake\bin" }), (Join-Path $env:ProgramFiles "CMake\bin"))
     $haveGit = Add-Tool "git" @((Join-Path $env:ProgramFiles "Git\cmd"), $(if ($ide) { Join-Path $ide "TeamFoundation\Team Explorer\Git\cmd" }))
-    if (-not $vs) { throw "Visual Studio 2022 wasn't found. Install it (the free Community edition) with 'Desktop development with C++'." }
+    if (-not $vs) { throw "Visual Studio 2022 (17.10 or newer) or 2026 with C++ wasn't found. Install it (the free Community edition) with 'Desktop development with C++'." }
     if (-not $haveCmake) { throw "CMake wasn't found. In the Visual Studio Installer, add 'C++ CMake tools for Windows'." }
     if (-not $haveGit) { throw "Git wasn't found. Install Git for Windows (git-scm.com), or add 'Git for Windows' in the Visual Studio Installer." }
 } elseif (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
@@ -101,6 +114,8 @@ if ($onWindows) {
 
 if ($Pull) {
     Write-Host "== Getting the latest code" -ForegroundColor Cyan
+    & git -C $root rev-parse --git-dir 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "this folder isn't a git clone (a downloaded source zip?), so it can't update itself: download the new source, or clone it with git" }
     & git -C $root pull --ff-only
     if ($LASTEXITCODE -ne 0) { throw "git pull failed (exit code $LASTEXITCODE). If you changed files in the project folder, that's why." }
 }
@@ -110,18 +125,20 @@ $discs = [ordered]@{}
 if ($All) {
     foreach ($name in $games.Keys) {
         $file = Get-DiscFile $name
-        if (Test-Path $file -PathType Leaf) {
-            $last = (Get-Content $file -Raw).Trim()
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $last = (Get-Content -LiteralPath $file -Raw).Trim()
             if (Test-Disc $last) { $discs[$name] = $last }
             else { Write-Host "$($games[$name].Title): the remembered disc $last is incomplete or moved: skipped." -ForegroundColor Yellow }
         }
     }
     if ($discs.Count -eq 0) { throw "no game has been built here yet: double-click one of the Play .bat files first" }
 } else {
-    if (-not $Disc -and -not $ChooseDisc -and (Test-Path $discFile)) { $Disc = (Get-Content $discFile -Raw).Trim() }
+    if (-not $Disc -and -not $ChooseDisc -and (Test-Path -LiteralPath $discFile)) { $Disc = (Get-Content -LiteralPath $discFile -Raw).Trim() }
     while (-not (Test-Disc $Disc)) {
         if ($Disc) {
-            if ((Split-Path -Leaf $Disc) -eq "sys" -and (Test-Path (Join-Path $Disc "main.dol"))) { $Disc = Split-Path -Parent $Disc; continue }
+            if ((Split-Path -Leaf $Disc) -eq "sys" -and (Test-Path -LiteralPath (Join-Path $Disc "main.dol"))) { $Disc = Split-Path -Parent $Disc; continue }
+            # The folder Dolphin's Extract Entire Disc was given holds the disc's partitions: DATA is the game's.
+            if (Test-Disc (Join-Path $Disc "DATA")) { $Disc = Join-Path $Disc "DATA"; continue }
             Write-Host "$Disc is incomplete: choose the folder Dolphin's Extract Entire Disc made (it holds sys/main.dol, sys/fst.bin and files)." -ForegroundColor Yellow
         }
         if (-not $onWindows) { throw "give the extracted disc with -Disc <folder>" }
@@ -138,7 +155,16 @@ if ($All) {
 # Built for this PC's own processor (QILIN_NATIVE: AVX2 and FMA where it has them).
 $configure = @("-S", $root, "-B", $build, "-DQILIN_NATIVE=ON")
 foreach ($name in $discs.Keys) { $configure += "-D$($games[$name].Variable)=$(Join-Path $discs[$name] 'sys\main.dol')" }
-if ($onWindows -and -not (Test-Path (Join-Path $build "CMakeCache.txt"))) { $configure += @("-G", "Visual Studio 17 2022", "-A", "x64") }
+if ($onWindows -and -not (Test-Path -LiteralPath (Join-Path $build "CMakeCache.txt"))) {
+    # The generator of the Visual Studio found (2026 only: the 2022 generator can't find it).
+    $generator = if ($vsVersion.StartsWith("18.")) { "Visual Studio 18 2026" } else { "Visual Studio 17 2022" }
+    $configure += @("-G", $generator, "-A", "x64")
+}
+# One build at a time in the build folder: two Play .bat files double-clicked together ran two configures
+# and two MSBuilds over the same files. The lock goes with this process.
+New-Item -ItemType Directory -Force -Path $build | Out-Null
+try { $buildLock = [IO.File]::Open((Join-Path $build ".build-lock"), 'OpenOrCreate', 'ReadWrite', 'None') }
+catch { throw "another build is running in this folder (another Play or Update window): let it finish, then try again" }
 if (-not $onWindows) { $configure += "-DCMAKE_BUILD_TYPE=Release" }
 Invoke-Step "Configuring" "cmake" $configure
 foreach ($name in $discs.Keys) {
@@ -153,8 +179,8 @@ foreach ($name in $discs.Keys) {
     Write-Host "Built: $program" -ForegroundColor Green
     if ($Run -and -not $All) {
         Write-Host "Starting $t..."
-        Start-Process -FilePath $program -ArgumentList "`"$($discs[$name])`"" -WorkingDirectory (Split-Path -Parent $program)
+        Start-Process -FilePath $program -ArgumentList (Format-Argument $discs[$name]) -WorkingDirectory (Split-Path -Parent $program)
     } else {
-        Write-Host "Run it with:  & `"$program`" `"$($discs[$name])`""
+        Write-Host "Run it with:  & `"$program`" $(Format-Argument $discs[$name])"
     }
 }

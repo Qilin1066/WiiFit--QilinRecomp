@@ -5,6 +5,7 @@
 # one release, v<X.Y.Z>:
 #   tools/player-kit/check-tag.sh <version>
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 version=$1
 here=$(cd "$(dirname "$0")" && pwd)
 cmake_lists="$here/../../CMakeLists.txt"

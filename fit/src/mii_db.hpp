@@ -1,11 +1,11 @@
-// The Mii database (RFL_DB.dat): one for all three games, with a set of
+// The Mii database (RFL_DB.dat): one for both games, with a set of
 // starter Miis so nobody has to bring their own, and the player's own Miis
 // when they bring a copy or make them in the settings menu (mii_editor.cpp).
 //
 // The games' Mii library (RFL, RVLFaceLib, lifted) reads
 // /shared2/menu/FaceLib/RFL_DB.dat through NAND. Its face parts
 // (RFL_Res.dat) come from each game's own disc (Common/Kokeshi/common.carc),
-// so nothing else of the console's is needed. On a Wii the three games share
+// so nothing else of the console's is needed. On a Wii the two games share
 // that one file; here each game has its own flash folder, so the database
 // lives once beside the games' data folders (qilin/miis/database/RFL_DB.dat,
 // shared_folder()) and is copied into the game's flash at each start
@@ -150,9 +150,10 @@ bool write_all(const std::filesystem::path& p, std::span<const uint8_t> data);
 
 using Log = std::function<void(const std::string&)>;
 
-// Where the database shared by the three games is: qilin/miis beside the
+// Where the database shared by both games is: qilin/miis beside the
 // games' data folders (qilin/<game>), or <FIT_SAVE_DIR>/miis when that names
-// the data folder.
+// the data folder (QILIN_SAVE_DIR, the launcher's, names <its folder>/<game>:
+// the Miis are <its folder>/miis).
 std::filesystem::path shared_folder();
 std::filesystem::path shared_file(const std::filesystem::path& shared_dir);  // <dir>/database/RFL_DB.dat
 
@@ -167,6 +168,10 @@ std::filesystem::path shared_file(const std::filesystem::path& shared_dir);  // 
 //  4. the shared database is copied into the game's flash.
 void prepare(const std::filesystem::path& nand, const std::filesystem::path& data_folder,
              const std::filesystem::path& shared_dir, const Log& log);
+// The game's flash copy of the database was restored from the save history (save_history.hpp)
+// before this start: the next prepare shares its Miis (step 0, the shared ones before kept in the
+// shared save history) instead of putting the shared ones back over the restore.
+void restored_from_history();
 // The game closed the flash's database after writing it: its hidden part goes
 // to the shared one, whose Miis stay as they are now (the game writes back the
 // Miis it read at start; the settings menu may have changed them meanwhile).
@@ -182,6 +187,10 @@ unsigned import_drops(const std::filesystem::path& data_folder, const std::files
 // start (its flash copy is refreshed then).
 std::vector<uint8_t> load_shared(const std::filesystem::path& shared_dir);
 bool save_shared(const std::filesystem::path& shared_dir, std::span<const uint8_t> db, std::string& error);
+// Save only the slots changed since opening the editor. On success, edited is
+// refreshed with the committed database. A conflict leaves it untouched.
+bool save_shared_edits(const std::filesystem::path& shared_dir, std::span<const uint8_t> original,
+                       std::vector<uint8_t>& edited, std::string& error);
 // The shared database written as <dir>/export/RFL_DB.dat, a whole file a Wii
 // or Dolphin takes (Dolphin: Wii/shared2/menu/FaceLib/RFL_DB.dat).
 bool export_shared(const std::filesystem::path& shared_dir, std::filesystem::path& written, std::string& error);

@@ -5,8 +5,8 @@
 # about the games (tools/player-kit/launcher/ADOPTING.md, several games in
 # one download). The launcher lists the two games; each is built only
 # once the player chooses its extracted disc, with its own `qilin identify
-# --build` title and its own plan (data/<disc ID>/plan.tsv, installed as
-# kit/plans/<disc ID>.tsv). Each release, v<X.Y.Z>, has one download per
+# --build` title and the plan of its
+# build (data/<ID>[_<revision>]/plan.tsv, installed as kit/plans/<ID>[_<revision>].tsv). Each release, v<X.Y.Z>, has one download per
 # system.
 REPO="Qilin1066/WiiFit--QilinRecomp"
 DOWNLOAD="wiifit"                       # game.txt's game: the download's name
@@ -17,6 +17,11 @@ BOOT="main.dol"
 
 # One game's details: game_details <wiifit|wiifitplus> sets GAME_TITLE,
 # BUILD_TITLE, PRODUCT, DISC_VERSION and LIFT_FILES.
+# BUILD_TITLE and PRODUCT name the supported (USA) build, which `qilin
+# identify --build` is asked for: it also accepts the same game's disc of
+# another region or revision (the disc ID's first three letters) once this
+# download has that build's plan, unchecked ("checked": false), and refuses it
+# with its SHA-256 until then.
 game_details() {
     case "$1" in
     wiifit) GAME_TITLE="Wii Fit"; BUILD_TITLE="Wii Fit (USA)"; PRODUCT="RFNE01"; DISC_VERSION="1"; LIFT_FILES=48 ;;
@@ -41,7 +46,8 @@ fill() {
 # system), the data each game builds from (an extracted disc's folder;
 # `build` is the known build's title in recomp/src/dol.cpp, which `qilin
 # identify --build` checks), how it is recompiled (one step: qilin lift of
-# sys/main.dol with the game's plan, into LIFT_FILES files, as CMakeLists.txt's
+# sys/main.dol with its build's own plan (--plans: kit/plans/<ID>.tsv for
+# the supported disc, <ID>_<revision>.tsv for another region's or revision's), into LIFT_FILES files, as CMakeLists.txt's
 # target for the game), what a compile needs, how the game starts (<game>
 # <folder>), and its iPad app's names (ios_settings: the iOS kit's Xcode
 # project is one for the two).
@@ -58,11 +64,14 @@ write_game_txt() {
         printf 'games=%s\n' "$(printf '%s\n' $GAMES | paste -sd ';' - | sed 's/;/; /g')"
         printf 'boot=%s\n' "$BOOT"
         printf 'package=%s\nrepo=%s\nrelease_tag_prefix=v\nrelease_asset_prefix=%s-\n' "$PACKAGE" "$REPO" "$PACKAGE"
-        # A disc image is unpacked by the player's own Dolphin (DolphinTool),
-        # which the launcher finds or is shown once; an extracted disc's
-        # folder is taken as it is.
-        printf 'input=folder\ninput_noun=disc\ndolphin_images=wbfs;iso;rvz;wia;gcz;ciso\n'
-        printf 'input_hint=Choose your disc image (.wbfs, .iso or .rvz), which your own Dolphin unpacks: the launcher finds Dolphin, or asks you to show it where it is. Or choose the folder you extracted the disc into with Dolphin (Properties, Filesystem tab, Extract Entire Disc): the one holding sys and files, or the DATA folder inside it.\n'
+        # A disc image is unpacked on the player's computer: .rvz and .wia by
+        # `qilin extract`, the others by Dolphin's DolphinTool, which the
+        # launcher downloads once; an extracted disc's folder is taken as it is.
+        printf 'input=folder\ninput_noun=disc\ndolphin_images=wbfs;iso;rvz;wia;gcz;ciso\nnative_images=rvz;wia\n'
+        printf 'input_hint=Choose your disc image (.wbfs, .iso, .rvz, .wia, .gcz or .ciso), or the folder you extracted the disc into (the one holding sys and either files or root, or the DATA folder inside it), or sys/main.dol inside the extracted disc. Nothing is uploaded: an .rvz or .wia image is read by this download, the others by Dolphin\x27s disc tool, which it downloads once from dolphin-emu.org.\n'
+        # The disc's sys folder or its main.dol, chosen or dropped, stands for the disc's folder (the launcher
+        # refused them: "That's a file, not a folder"); ADOPTING.md's input_inside.
+        printf 'input_inside=sys/main.dol\n'
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         printf 'compile_memory_mb=1200\nbuild_space_mb=2048\ncache_mb=2048\nrun_args={input}\n'
         printf 'compiler=%s\n' "$3"
@@ -73,7 +82,7 @@ write_game_txt() {
         {
             printf 'game=%s\ntitle=%s\nexe=%s%s\n' "$g" "$GAME_TITLE" "$g" "$suffix"
             printf 'build=%s\nproduct=%s\ndisc_version=%s\n' "$BUILD_TITLE" "$PRODUCT" "$DISC_VERSION"
-            printf 'step.1={qilin} lift {input}/sys/main.dol -o {gen} --plan {kit}/plans/%s.tsv --files %s\n' "$PRODUCT" "$LIFT_FILES"
+            printf 'step.1={qilin} lift {input}/sys/main.dol -o {gen} --plans {kit}/plans --files %s\n' "$LIFT_FILES"
             printf 'ios_settings=QILIN_GAME=%s "QILIN_DISPLAY_NAME=%s" PRODUCT_NAME=%s\n' "$g" "$GAME_TITLE" "$g"
         } | game_txt_ends > "$kit_folder/games/$g.txt"
     done

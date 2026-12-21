@@ -8,9 +8,11 @@
 #include <mutex>
 #include <string>
 
+#include "board.hpp"
 #include "game.hpp"
 #include "input.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
 #if defined(QILIN_ANDROID)
 #include "android_touch.hpp"
@@ -34,10 +36,11 @@ constexpr float kPointerPerRadian = 4.0f;  // a motion controller's turn to the 
 constexpr double kTiltFull = 85 * kDeg;   // a tilt control held: nose up nearly upright (Boxing's guard), or a deep lean
 
 // The scene the game is in, for the log and for scene-dependent controls: RPSysSceneMgr's current
-// scene's ID (+0x18), the manager's pointer at the game's Game::scene_manager; -1 before it's made.
+// scene's ID (+0x18), the manager's pointer where the build's description says (game.hpp's
+// EngineAddresses); -1 where that isn't known, or before it's made.
 bool guest_pointer(uint32_t p) { return (p >= 0x80000000u && p < 0x817FFFE0u) || (p >= 0x90000000u && p < 0x93FFFFE0u); }
 int scene() {
-    const uint32_t at = game().scene_manager;
+    const uint32_t at = game().main_program().engine.scene_manager;
     if (!rt::guest_base() || !at) return -1;
     const uint32_t mgr = rt::peek32(at);
     return guest_pointer(mgr) ? static_cast<int>(rt::peek32(mgr + 0x18)) : -1;
@@ -49,7 +52,7 @@ Controls::Controls() {
     // FIT_INPUT="A@12,Start@20.5": each pad button held for a fifth of a second at that many seconds of game time;
     // "B@12+1.5" holds it a second and a half. A Wii Remote control by its settings name ("swing_up@14+0.3",
     // "thrust@20", "sideways@3") is held as if its binding were: a stroke drawn back while held, struck when let go.
-    const auto presses = [](const char* text) {
+    const auto presses = [](const char* variable) {
         static constexpr struct {
             const char* name;
             uint32_t bit;
@@ -59,23 +62,23 @@ Controls::Controls() {
                       {"RB", host::kPadRB},     {"LT", host::kPadLT},     {"RT", host::kPadRT},     {"L3", host::kPadL3},
                       {"R3", host::kPadR3}};
         std::vector<Press> out;
+        const char* text = std::getenv(variable);
         const std::string all = text ? text : "";
         size_t at = 0;
         while (at < all.size()) {
             const size_t end = std::min(all.find(',', at), all.size());
             const std::string item = all.substr(at, end - at);
             const size_t sep = item.find('@');
-            if (sep == std::string::npos) rt::fatal(nullptr, "FIT_INPUT: expected name@seconds at \"%s\"", item.c_str());
+            if (sep == std::string::npos) rt::fatal(nullptr, "%s: expected name@seconds at \"%s\"", variable, item.c_str());
             const std::string name = item.substr(0, sep);
-            char* rest = nullptr;
-            Press p{std::strtod(item.c_str() + sep + 1, &rest), 0.2, 0, 0};
-            if (*rest == '+') p.length = std::strtod(rest + 1, &rest);
-            if (*rest) rt::fatal(nullptr, "FIT_INPUT: unexpected \"%s\" in \"%s\"", rest, item.c_str());
+            const auto timing = rt::parse_press_timing(std::string_view(item).substr(sep + 1));
+            if (!timing) rt::fatal(nullptr, "%s: invalid press start or duration in \"%s\"", variable, item.c_str());
+            Press p{timing->start, timing->duration, 0, 0};
             for (const auto& n : kNames)
                 if (name == n.name) p.button = n.bit;
             for (unsigned c = 0; c < kControlCount; ++c)
                 if (name == control_name(static_cast<Control>(c))) p.controls = bit(static_cast<Control>(c));
-            if (!p.button && !p.controls) rt::fatal(nullptr, "FIT_INPUT: no pad button or control called \"%s\"", name.c_str());
+            if (!p.button && !p.controls) rt::fatal(nullptr, "%s: no pad button or control called \"%s\"", variable, name.c_str());
             out.push_back(p);
             at = end + 1;
         }
@@ -95,6 +98,8 @@ Controls::Controls() {
                 if (std::sscanf(at + 1, "%lf%n", &pt.at, &used) != 1) rt::fatal(nullptr, "%s: expected seconds after @", variable);
                 at += 1 + used;
             }
+            if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.at) || pt.at < 0.0)
+                rt::fatal(nullptr, "%s: coordinates and times must be finite, with nonnegative times", variable);
             if (!out.empty() && pt.at < out.back().at) rt::fatal(nullptr, "%s: times must increase", variable);
             out.push_back(pt);
             if (*at == ';') ++at;
@@ -102,8 +107,8 @@ Controls::Controls() {
         }
         return out;
     };
-    presses_[0] = presses(std::getenv("FIT_INPUT"));
-    presses_[1] = presses(std::getenv("FIT_INPUT2"));
+    presses_[0] = presses("FIT_INPUT");
+    presses_[1] = presses("FIT_INPUT2");
     scripted_second_ = std::getenv("FIT_INPUT2") != nullptr;  // (the second Wii Remote is there from the start)
     points_[0] = points("FIT_POINTER");
     points_[1] = points("FIT_POINTER2");
@@ -145,6 +150,8 @@ void Controls::release_all(host::Display* display) {
     wait_release_ = true;
     {
         std::lock_guard lock(g_input_lock);
+        for (auto& samples : g_real_samples) samples.clear();
+        g_board_input.button = false;
         for (RemoteInput& r : g_remote_input) {
             const bool was = r.present;
             const uint32_t seq[2] = {r.strike_seq[0], r.strike_seq[1]};
@@ -173,6 +180,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     const bool focused = !display || !display->sdl_window() || display->focused();
     const bool focus_lost = focused_ && !focused;
     focused_ = focused;
+    if (focus_lost) release_all(display);
     // Which controller (a place in the order they joined, display.hpp) is whose: -1 every one, -2 none.
     int place[4] = {-2, -2, -2, -2};
     if (display) {
@@ -182,7 +190,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         display->set_input_thresholds(s.stick_threshold, s.trigger_threshold, s.pointer_deadzone);
         display->set_rumble_strength(s.rumble_strength);
     }
-    if (mode == 0) place[0] = s.controller1.empty() ? -1 : 0;
+    // (One player whose chosen controller is unplugged: every controller plays, as with none chosen,
+    // rather than none at all until that one comes back.)
+    if (mode == 0) place[0] = !s.controller1.empty() && display && display->pad_connected(0) ? 0 : -1;
     else if (mode == 1) place[0] = 0, place[1] = 1, place[2] = 2, place[3] = 3;
     else place[1] = 0, place[2] = 1, place[3] = 2;
 
@@ -202,8 +212,20 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     // The simulated Balance Board leans with player one's left stick (so it isn't the cross pad then).
     const bool board = s.board == 1;
     BoardInput board_out;
+    // The merged read discards every controller's queue, including
+    // samples generated while the menu held the game paused.
+    if (wait_release_ && display) display->take_motion(-1);
+
     std::array<RemoteInput, kRemotes> out;
     std::array<std::vector<RealSample>, kRemotes> real_out;
+    std::array<bool, kRemotes> discard_real{};
+    bool analog_held = false;
+    // The press thresholds (analog.hpp's axis_pressed) in the units PadState carries: a stick's axes have
+    // the pointer dead zone taken out first, the triggers are raw.
+    const float stick_zone = static_cast<float>(std::min(s.pointer_deadzone, 95u)) / 100.0f;
+    const float stick_press = static_cast<float>(std::clamp(s.stick_threshold, 5u, 95u)) / 100.0f;
+    const float stick_held = std::max(0.0f, (stick_press - stick_zone) / (1.0f - stick_zone));
+    const float trigger_held = static_cast<float>(std::clamp(s.trigger_threshold, 5u, 95u)) / 100.0f;
     uint64_t any_held = 0;
     for (size_t i = 0; i < kRemotes; ++i) {
         Player& pl = players_[i];
@@ -216,12 +238,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // Every controller together: a real remote lying idle doesn't take the others' pointer, stick and motion.
         if (at == -1 && wii.present && !display->wii_remote_leads()) wii = {};
         r.present = i == 0 || (i == 1 && scripted_second_) || (display && at >= 0 && display->pad_connected(at));
-        if (!r.present || focus_lost) pl.wind[0] = pl.wind[1] = {};
+        const uint32_t controller_instance = display && at >= 0 ? display->player_controller_instance(at) : 0;
+        const bool controller_changed = pl.controller_instance != controller_instance;
+        pl.controller_instance = controller_instance;
+        if (!r.present || focus_lost || controller_changed) pl.wind[0] = pl.wind[1] = {};
         if (!r.present) {  // (a controller gone: what it held is let go of, and a stroke it drew back dropped)
             pl.held_before = 0;
             continue;
         }
         r.native = real.present;
+        r.battery = real.present ? real.battery : -1;
         r.native_idle = real.present && !wii.present;
         r.motion_plus = real.motion_plus;
         r.nunchuk = real.present ? real.nunchuk : nunchuk;
@@ -236,16 +262,39 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 #if defined(QILIN_ANDROID)
         // The touch controls (android_touch.hpp): player one's, as the keyboard's keys. A touch on
         // the picture is the mouse (SDL's), aiming, and clicking unless the overlay's Tap says aim only.
-        const TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
+        TouchHeld touch = keyboard ? android_touch::held(r.nunchuk) : TouchHeld{};
         if (keyboard) pad |= android_touch::tap_clicks() ? mouse : mouse & ~host::kPadClick;
         uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted | touch.controls;
 #else
         if (keyboard) pad |= mouse;
         uint64_t held = controls_held(bindings_, pad, display, keyboard) | scripted;
 #endif
+        // What is held by anything but LT and RT, whose own press bit comes once they pass the
+        // trigger threshold: a control bound to a trigger reads as far as it is pressed (level).
+        constexpr uint32_t kTriggers = host::kPadLT | host::kPadRT;
+        uint64_t held_not_triggers = held;
+        if (pad & kTriggers) {
+            held_not_triggers = controls_held(bindings_, pad & ~kTriggers, display, keyboard) | scripted;
+#if defined(QILIN_ANDROID)
+            held_not_triggers |= touch.controls;
+#endif
+        }
         any_held |= held;
         any_held |= wii.buttons;
-        if (wait_release_) held = 0;
+        if (wait_release_) {
+            // Held means past the player's own press thresholds, as for the D-pad and LT/RT: a resting
+            // trigger or a stick drifting under them never reads as pressed, so it can't keep the gate shut.
+            const auto moved = [&](float x, float y) { return std::max(std::fabs(x), std::fabs(y)) > stick_held; };
+            analog_held |= moved(ps.left_x, ps.left_y) || moved(ps.right_x, ps.right_y) || moved(wii.stick_x, wii.stick_y) ||
+                           ps.left_trigger > trigger_held || ps.right_trigger > trigger_held;
+#if defined(QILIN_ANDROID)
+            analog_held |= moved(touch.stick_x, touch.stick_y);
+            touch = {};
+#endif
+            held = 0;
+            ps = {};
+            wii = {};
+        }
         const uint64_t pressed = held & ~pl.held_before;  // (pressed since the last update)
 
         // The buttons: the cross pad as the player sees it.
@@ -300,20 +349,38 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 
         // A motion controller: its sensors are the remote's (turned into the remote's axes as it's held:
         // pointing ahead, or sideways), and its turning points.
-        pl.real = false;
-        if ((s.motion_controls || wii.present) && ps.motion && display && at != -2 &&
-            (!display->sdl_window() || display->focused())) {
-            pl.real = true;
-            for (const host::MotionReading& m : display->take_motion(at)) {
+        const bool read_motion = (s.motion_controls || wii.present) && ps.motion && display && at != -2 && focused;
+        uint32_t motion_instance = 0;
+        const auto readings = read_motion ? display->take_motion(at, &motion_instance) : std::vector<host::MotionReading>{};
+        if (pl.motion_instance != motion_instance) {
+            pl.motion_instance = motion_instance;
+            pl.real_ns = 0;
+            pl.real_due = 0;
+            pl.real_force = {0, 0, 1};
+            pl.real_rate = {};
+            pl.real_roll = 0;
+        }
+        pl.real = motion_instance != 0;
+        if (pl.real) {
+            for (const host::MotionReading& m : readings) {
                 const motion::Vec3 a{m.accel[0], m.accel[1], m.accel[2]}, g{m.gyro[0], m.gyro[1], m.gyro[2]};
                 const auto remote = [&](motion::Vec3 v) {
                     return pl.sideways && !wii.present ? motion::Vec3{-v.z, -v.x, v.y} : motion::Vec3{v.x, -v.z, v.y};
                 };
-                const double step = pl.real_ns ? std::clamp((m.ns - pl.real_ns) * 1e-9, 0.0, 0.05) : 0.0;
+                constexpr uint64_t kMaxMotionGapNs = 100'000'000;
+                const bool restart_motion = !pl.real_ns || m.ns < pl.real_ns || m.ns - pl.real_ns > kMaxMotionGapNs;
+                // The first reading after a gap gives a new pose. Its rate
+                // says nothing about the time when no readings arrived.
+                const double step = restart_motion ? 0.0 : std::min((m.ns - pl.real_ns) * 1e-9, 0.05);
                 pl.real_ns = m.ns;
+                if (restart_motion) {
+                    pl.real_due = 0;
+                    real_out[i].clear();
+                    discard_real[i] = true;
+                }
                 pl.real_force = remote(a) * (1 / motion::kGravity);
-                pl.pad_gravity = a * (1 / motion::kGravity);
                 pl.real_rate = remote(g);
+                if (restart_motion) real_out[i].push_back({pl.real_force, pl.real_rate});
                 pl.real_due += step;
                 while (pl.real_due >= 1 / motion::kSampleHz) {
                     pl.real_due -= 1 / motion::kSampleHz;
@@ -328,17 +395,20 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             const double n = f.length();
             if (n > 0.7 && n < 1.3) {
                 const float roll = static_cast<float>(pl.sideways ? std::atan2(f.y, f.z) : std::atan2(-f.x, f.z));
-                pl.real_roll += (roll - pl.real_roll) * 0.3f;
+                const double full_turn = 2 * motion::kPi;
+                const double delta = std::remainder(roll - pl.real_roll, full_turn);
+                pl.real_roll = static_cast<float>(std::remainder(pl.real_roll + delta * 0.3, full_turn));
             }
         }
         r.real = pl.real;
+        r.motion_instance = motion_instance;
 
         // The mouse aims directly. The right stick turns the virtual remote at up to 180 degrees/s.
         // (Not while the mouse leans the board: the pointer stays where it was.)
-        if (keyboard && mouse_moved) pl.mouse_x = mx, pl.mouse_y = my;
+        if (keyboard && !wait_release_ && mouse_moved) pl.mouse_x = mx, pl.mouse_y = my;
         const bool mouse_leans = keyboard && board && on(kCtlBoardMouse);
         if (mouse_leans && (pressed & bit(kCtlBoardMouse))) pl.lean_x0 = pl.mouse_x, pl.lean_y0 = pl.mouse_y;
-        if (keyboard && mouse_moved && !mouse_leans) pl.point_x = mx, pl.point_y = my;
+        if (keyboard && !wait_release_ && mouse_moved && !mouse_leans) pl.point_x = mx, pl.point_y = my;
         if (i < 2)
             for (const Point& p : points_[i])
                 if (seconds >= p.at && seconds < p.at + 0.2) pl.point_x = p.x, pl.point_y = p.y;
@@ -356,7 +426,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
 
         // The twist: a motion controller's own tilt, or the triggers (as far as pressed), the keys, the wheel.
         // (A wheel's notch is 5 degrees: Pose Mii turns the Mii four times the remote's twist, and wants it within 20.)
-        if (keyboard) pl.wheel_twist = std::clamp(pl.wheel_twist + wheel * 5.0f * static_cast<float>(kDeg), -1.6f, 1.6f);
+        if (keyboard && !wait_release_) pl.wheel_twist = std::clamp(pl.wheel_twist + wheel * 5.0f * static_cast<float>(kDeg), -1.6f, 1.6f);
         float twist = pl.wheel_twist;
         const auto analog = [&](Control c, float value) {
             for (const Input& in : bindings_[c])
@@ -364,7 +434,14 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     return in.pad == host::kPadLT ? ps.left_trigger : ps.right_trigger;
             return value;
         };
-        const float left = on(kCtlTwistLeft) ? 1.0f : analog(kCtlTwistLeft, 0), right = on(kCtlTwistRight) ? 1.0f : analog(kCtlTwistRight, 0);
+        // As far as pressed: all the way when a key or a button holds it, else its trigger's travel
+        // (the trigger's own press bit, past the threshold, mustn't jump it to all the way).
+        const auto level = [&](Control c) {
+            if (wait_release_) return 0.0f;
+            if (held_not_triggers & bit(c)) return 1.0f;
+            return analog(c, on(c) ? 1.0f : 0.0f);
+        };
+        const float left = level(kCtlTwistLeft), right = level(kCtlTwistRight);
         twist += (right - left) * static_cast<float>(75 * kDeg);
         if (stick_holds) twist += ps.left_x * static_cast<float>(75 * kDeg);
         r.twist = pl.real ? pl.real_roll : twist;
@@ -379,13 +456,17 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // the weight the settings' less what stepping off takes (the left trigger: as far as pressed) and
         // more for pushing down (the right: up to half as much again, as landing from a jump).
         if (i == 0 && board) {
+            // The stick's round gate reaches only 0.71 each way on a diagonal: squared up, all the
+            // way into a corner is all the weight on that corner, as with two lean keys.
             float bx = ps.left_x, by = ps.left_y;
+            board::square_lean(bx, by);
             if (on(kCtlLeanLeft)) bx = -1;
             if (on(kCtlLeanRight)) bx = 1;
             if (on(kCtlLeanForward)) by = 1;
             if (on(kCtlLeanBack)) by = -1;
-            // The mouse, held: half the window from where it was pressed is all the way.
-            if (mouse_leans) bx = 2 * (pl.mouse_x - pl.lean_x0), by = 2 * (pl.mouse_y - pl.lean_y0);
+            // The mouse, held: half the picture from where it was pressed is all the way (the
+            // mouse's place is -1 to 1 across the picture: twice that was a quarter of it).
+            if (mouse_leans) bx = pl.mouse_x - pl.lean_x0, by = pl.mouse_y - pl.lean_y0;
 #if defined(QILIN_ANDROID)
             // The touch controls' Lean pad, where it leans further than the rest.
             if (std::fabs(touch.lean_x) > std::fabs(bx)) bx = touch.lean_x;
@@ -394,9 +475,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
             // all the way. Right side down leans right, the far edge down leans forward.
             if (s.board_motion && ps.motion && display && at != -2 && (!display->sdl_window() || display->focused())) {
-                if (!pl.real)  // (the remote's motion didn't take them)
-                    for (const host::MotionReading& m : display->take_motion(at))
-                        pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                uint32_t board_motion_instance = motion_instance;
+                const auto board_readings = pl.real ? std::vector<host::MotionReading>{}
+                                                    : display->take_motion(at, &board_motion_instance);
+                if (pl.board_motion_instance != board_motion_instance) {
+                    pl.board_motion_instance = board_motion_instance;
+                    pl.pad_gravity = {};
+                }
+                const auto& samples = pl.real ? readings : board_readings;
+                if (!samples.empty()) {
+                    const auto& m = samples.back();
+                    pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                }
                 const motion::Vec3 g = pl.pad_gravity;
                 const double n = g.length();
                 constexpr double kFull = 0.34202014332566873;  // sin 20 degrees
@@ -404,12 +494,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     bx += static_cast<float>(-g.x / n / kFull);
                     by += static_cast<float>(g.z / n / kFull);
                 }
+            } else {
+                pl.board_motion_instance = 0;
+                pl.pad_gravity = {};
             }
             board_out.present = true;
             board_out.x = std::clamp(bx, -1.0f, 1.0f), board_out.y = std::clamp(by, -1.0f, 1.0f);
-            const float off = on(kCtlStepOff) ? 1.0f : analog(kCtlStepOff, 0);
-            const float push = on(kCtlPushDown) ? 1.0f : analog(kCtlPushDown, 0);
-            board_out.weight = s.board_weight * (1.0 - off) * (1.0 + 0.5 * push);
+            // While the controls wait to be let go (the menu closed, the focus back), the player stays
+            // where they stood: one stepped off isn't put back on the board for that moment.
+            if (!wait_release_) pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
+            board_out.weight = board::simulated_weight(s.board_weight, pl.board_off, pl.board_push);
             board_out.button = on(kCtlBoardButton);
         }
 
@@ -436,7 +530,6 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         }
         pl.held_before = held;
     }
-    if (wait_release_ && !any_held) wait_release_ = false;
     // A real Balance Board, once its calibration is read, takes the simulated one's place (board.hpp).
     if (display) {
         const host::BalanceBoardState rb = display->balance_board();
@@ -444,15 +537,15 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             board_out.present = board_out.real = board_out.real_memory = true;
             std::copy(rb.memory.begin(), rb.memory.end(), board_out.memory.begin());
             board_out.reading = {rb.press, rb.temperature, rb.battery};
+            any_held |= static_cast<uint64_t>(rb.button);
             board_out.button = rb.button && !wait_release_;
         }
     }
+    if (wait_release_ && focused && !any_held && !analog_held) wait_release_ = false;
     {
         std::lock_guard lock(g_input_lock);
-        g_remote_input = out;
         g_board_input = board_out;
-        for (size_t i = 0; i < kRemotes; ++i)
-            for (const RealSample& r : real_out[i]) g_real_samples[i].push_back(r);
+        publish_real_motion(out, real_out, discard_real);
     }
     if (display) {
         if (place[0] == -1) {

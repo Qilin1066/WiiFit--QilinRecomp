@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "board.hpp"
 #include "boot.hpp"
 #include "controls.hpp"
 #include "input.hpp"
@@ -113,6 +114,15 @@ int main() {
     check(rt::peek16(kStatus + 8) == 308 && rt::peek16(kStatus + 10) == 598 && rt::peek16(kStatus + 12) == 1,
           "a physical IR dot reaches the guest without virtual pointer movement");
     check(int16_t(rt::peek16(kStatus + 0x2A)) == -100, "the physical Nunchuk's acceleration reaches the guest");
+    // WPADGetInfo's battery: a real remote's as it reports it, a remote that tells none full.
+    constexpr uint32_t kInfo = kStatus + 0x200;
+    fit::g_remote_input[0].battery = 20;
+    call(c, "WPADGetInfoAsync", kInfo);
+    check(c.r[3] == 0 && (rt::peek16(kInfo + 20) >> 8) == 1 && rt::peek32(kInfo + 12) == 1 && rt::peek32(kInfo + 16) == 0,
+          "a real remote at 20% reads one bar, low");
+    fit::g_remote_input[0].battery = -1;
+    call(c, "WPADGetInfoAsync", kInfo);
+    check((rt::peek16(kInfo + 20) >> 8) == 4 && rt::peek32(kInfo + 12) == 0, "a remote that tells no battery reads full");
     if (mpls) {
         fit::g_remote_input[0].motion_plus = false;
         sample(c);
@@ -124,5 +134,31 @@ int main() {
         call(c, "WPADiControlMpls", 4);
         check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
     }
+    // The board's calibration read: a range that wraps past 2^32 is refused, not read from far past
+    // the board's 256 bytes of memory (the check is made before the board's presence).
+    c.r[3] = fit::board::kChannel, c.r[4] = kStatus, c.r[5] = 0xFFFFFFF0u, c.r[6] = 0x20, c.r[7] = 0;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADGetBLCalibration") == 0) p.fn(c);
+    check(c.r[3] == 0xFFFFFFFEu, "WPADGetBLCalibration refuses an address range that wraps");
+    // A rumble on when the game disconnects the remote (as it leaves for the Wii Menu) stops.
+    c.r[3] = 1;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADEnableMotor") == 0) p.fn(c);
+    c.r[3] = 0, c.r[4] = 1;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADControlMotor") == 0) p.fn(c);
+    const bool rumbling = fit::g_rumble[0].load();
+    c.r[3] = 0;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADDisconnect") == 0) p.fn(c);
+    check(rumbling && !fit::g_rumble[0].load(), "WPADDisconnect stops the remote's rumble");
+    // A remote that comes on as the game sets its connect callback is taken at the game's next safe
+    // point, not left for the poll clock's next tick.
+    fit::g_remote_input[1].present = true;
+    rt::g_poll_due.store(false);
+    c.r[3] = 1, c.r[4] = kCallback;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADSetConnectCallback") == 0) p.fn(c);
+    check(rt::g_poll_due.load(), "a remote's connect asks for the game's next safe point");
     return failures ? 1 : 0;
 }

@@ -60,6 +60,7 @@ private:
         float point_x = 0, point_y = 0;
         float wheel_twist = 0;
         bool sideways = false;
+        uint32_t controller_instance = 0;
         uint64_t held_before = 0;     // the controls held at the last update
         uint32_t recentre_seq = 0;
         motion::GestureCommand wind[2];
@@ -67,6 +68,7 @@ private:
         motion::GestureCommand strike[2];
         // A motion controller: its readings turned to 200 a second, the pointer's turning, and
         // its tilt (from gravity) for the twist.
+        uint32_t motion_instance = 0;
         uint64_t real_ns = 0;
         double real_due = 0;
         motion::Vec3 real_force{0, 0, 1}, real_rate;
@@ -75,7 +77,9 @@ private:
         // The mouse (where it was last, and where it was when the board's mouse lean was pressed)
         // and a motion controller's gravity, in SDL's axes, for leaning the simulated board.
         float mouse_x = 0, mouse_y = 0, lean_x0 = 0, lean_y0 = 0;
+        uint32_t board_motion_instance = 0;
         motion::Vec3 pad_gravity{0, 1, 0};
+        float board_off = 0, board_push = 0;  // stepped off and pushing down (0 to 1), at the last update
     };
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];

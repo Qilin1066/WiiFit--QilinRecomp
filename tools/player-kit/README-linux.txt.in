@@ -12,22 +12,23 @@ computer, drawn with Vulkan. One download for the two: it lists them, and
 builds each game you have the disc for.
 
 No game data is included. You need your own copy of each game you want to
-play, the USA release, as a disc image (.wbfs, .iso or .rvz) or extracted
-into a folder with Dolphin: Wii Fit (disc RFNE01, revision 1), Wii Fit Plus
-(RFPE01, revision 0).
+play, the USA release, as a disc image (.wbfs, .iso, .rvz, .wia, .gcz or
+.ciso) or extracted into a folder with Dolphin: Wii Fit (disc RFNE01,
+revision 1), Wii Fit Plus (RFPE01, revision 0). An .rvz or .wia image needs
+nothing else, and nothing is uploaded ("Your games" below).
 
 
 Your games
 ----------
-A disc image is simplest: choose your .wbfs, .iso or .rvz file, and the
-launcher has your own Dolphin unpack it (a minute or two, once). The
-unpacked game goes in the launcher's data folder, or, if that drive is too
-full, in a "QilinRecomp discs" folder beside the image; it needs about as
-much free space as the image's size. It looks for Dolphin where it is
-usually installed; if it can't find it, it asks you to drag Dolphin's
-dolphin-tool, or the folder it is in, onto its window once, and remembers
-it. (Dolphin's Flatpak is found too.) Nothing is decrypted by this download
-itself: reading the disc is Dolphin's.
+A disc image is simplest: choose it, and the launcher unpacks it (a minute
+or two, once) into its data folder (or, that drive too full, a "QilinRecomp
+discs" folder beside the image). An .rvz or .wia image is read by this
+download itself. For a .wbfs, .iso, .gcz or .ciso, which hold the encrypted
+disc, it needs a Dolphin installed here (Flatpak, or your distribution's
+package), whose disc tool reads it: Dolphin has no Linux download the
+launcher could fetch. Or convert the image to .rvz once, in Dolphin on any
+computer (right-click the game, Convert File). This download decrypts
+nothing itself.
 
 Or extract the disc yourself: in Dolphin, right-click the game in the list,
 choose Properties, open the Filesystem tab, right-click the disc at the top
@@ -103,9 +104,16 @@ Controls
 The games want a Wii Balance Board and a Wii Remote. The board support is
 new and experimental. A real board connects over your computer's Bluetooth:
 pair it as you would a Wii Remote, pressing the red sync button in its
-battery compartment. Without one, a simulated board is driven by a
-controller: its left stick moves your centre of balance, and your weight is
-set in the settings menu (F1).
+battery compartment. Without one, a simulated board stands in: a
+controller's left stick or W, A, S, D move your centre of balance, the left
+trigger or X steps off, the right trigger or Left Ctrl pushes down, and B is
+the board's button. Your weight is set in the settings menu (F1, Controls).
+When the game asks you to step off before it weighs you, hold the left
+trigger (or X) until it says to step on.
+
+The Wii Remote on the keyboard: A is Space or a left click, B is Left Shift
+or a right click, 1 and 2 are 1 and 2, + is Return, - is Backspace, Home is
+H, the cross pad the arrow keys; R (or a middle click) recentres the pointer.
 
 The Wii Remote's pointer and motion (swing, tilt, shake) are mapped to what
 you have: the mouse, the keyboard and a controller's sticks, buttons and
@@ -170,6 +178,7 @@ game as it was; the one before a new build is kept as
 work/<game>/<game>.previous until the new one has run and closed normally.
 "Build again from scratch" compiles that game anew.
 
-Before a game writes a save, the copy it replaces is kept: up to five of
-each save file. The settings menu's Game page, Previous saves, restores one
+Before a game writes a save, the copy it replaces is kept: the newest five
+of each save file, and the newest of each of the seven days before them, so
+a save can go back a day or a week. The settings menu's Game page, Previous saves, restores one
 and restarts (backing up the current save first).

@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -16,6 +17,7 @@
 
 #include "settings.hpp"
 #include "qilin/host/pad.hpp"
+#include "qilin/rt/options.hpp"
 
 namespace {
 
@@ -27,9 +29,9 @@ void check(bool ok, const char* what) {
 }
 
 bool same(const fit::Settings& a, const fit::Settings& b) {
-    if (a.scale != b.scale || a.preset != b.preset || a.fullscreen != b.fullscreen || a.monitor != b.monitor ||
+    if (a.scale != b.scale || a.fullscreen != b.fullscreen || a.monitor != b.monitor ||
         a.scaling != b.scaling || a.smooth != b.smooth || a.smaa != b.smaa || a.fsr != b.fsr || a.sharpness != b.sharpness || a.look != b.look || a.scanlines != b.scanlines || a.mask != b.mask ||
-        a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker ||
+        a.anisotropy != b.anisotropy || a.msaa != b.msaa || a.fsr3 != b.fsr3 || a.fsr3_frame_generation != b.fsr3_frame_generation || a.draw_distance != b.draw_distance || a.lod_bias != b.lod_bias || a.true_color != b.true_color || a.vsync != b.vsync || a.low_latency != b.low_latency || a.gpu != b.gpu || a.rumble != b.rumble || a.second_player != b.second_player || a.speaker != b.speaker ||
         a.controller1 != b.controller1 || a.controller2 != b.controller2 || a.stick_threshold != b.stick_threshold ||
         a.trigger_threshold != b.trigger_threshold || a.pointer_deadzone != b.pointer_deadzone || a.rumble_strength != b.rumble_strength ||
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
@@ -56,10 +58,67 @@ std::string error_of(const std::string& text, bool legacy = false) {
 
 #include "settings_cross_regressions.inc"
 
+// Every setting recomplauncher.json (the RecompLauncher frontend's description) writes into the
+// game's settings file, as "section/name": a slider's key at its minimum, or a choice's value,
+// must read: a section or name the game doesn't know sets the whole file aside as .ini.bad.
+void check_frontend_keys() {
+    std::ifstream in(std::filesystem::path(FIT_SOURCE_DIR) / "recomplauncher.json", std::ios::binary);
+    const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(!json.empty(), "recomplauncher.json is read");
+    // "key": "section/name", ... "min": N (a slider), and "section/name": "value" (defaults and choices).
+    const std::regex slider(R"re("key"\s*:\s*"([a-z_]+)/([a-z_0-9]+)"[^}]*?"min"\s*:\s*(-?[0-9.]+))re");
+    const std::regex value(R"re("([a-z_]+)/([a-z_0-9]+)"\s*:\s*"([^"]*)")re");
+    int keys = 0;
+    for (const std::regex* r : {&slider, &value})
+        for (auto it = std::sregex_iterator(json.begin(), json.end(), *r); it != std::sregex_iterator(); ++it) {
+            const std::smatch& m = *it;
+            const std::string text = "[" + m[1].str() + "]\n" + m[2].str() + " = " + m[3].str() + "\n";
+            const std::string error = error_of(text);
+            if (!error.empty()) std::printf("  %s/%s = %s: %s\n", m[1].str().c_str(), m[2].str().c_str(), m[3].str().c_str(), error.c_str());
+            check(error.empty(), "a setting recomplauncher.json writes is one the game reads");
+            ++keys;
+        }
+    check(keys > 0, "recomplauncher.json has settings to check");
+}
+
 }  // namespace
 
 int main() {
+    {
+        using qilin::rt::parse_press_timing;
+        const auto tap = parse_press_timing("2.5");
+        const auto held = parse_press_timing("1e+2+1.25");
+        check(tap && tap->start == 2.5 && tap->duration == 0.2 &&
+                  held && held->start == 100.0 && held->duration == 1.25,
+              "press schedules read default and explicit durations, including exponential start times");
+        check(!parse_press_timing("") && !parse_press_timing("4+") && !parse_press_timing("4+0") &&
+                  !parse_press_timing("nan") && !parse_press_timing("4+inf") && !parse_press_timing("1e308+1e308"),
+              "press schedules require complete, finite start and duration values");
+    }
+    {
+        fit::Settings display;
+        display.scale = 3;
+        display.anisotropy = 8;
+        display.scaling = qilin::host::Scaling::stretch;
+        const std::string saved = fit::settings_text(display);
+        fit::set_original_display(display, true);
+        check(display.scaling == qilin::host::Scaling::fit, "Original keeps the console picture's shape");
+        check(display.scale == 1 && display.anisotropy == 1, "Original uses native resolution and filtering");
+        check(fit::settings_text(display) == saved, "Original does not change the saved picture settings");
+        fit::set_original_display(display, false);
+        check(display.scaling == qilin::host::Scaling::stretch, "leaving Original restores stretch scaling");
+        check(display.scale == 3 && display.anisotropy == 8, "leaving Original restores the enhanced settings");
+    }
     test_cross_game_settings();
+    {
+        std::vector<std::string> errors;
+        const auto settings = fit::parse_settings_keeping_going("[display]\nvsync = invalid\nvsync = false\nvsync = true\n", errors);
+        check(!settings.vsync && errors.size() == 2 && errors.back().find("set twice") != std::string::npos,
+              "settings recovery keeps the first valid declaration of a key");
+        errors.clear();
+        const auto recovered = fit::parse_settings_keeping_going("[old]\nfuture = \"unterminated\n  [display]\nvsync = false\n", errors);
+        check(!recovered.vsync && errors.size() == 1, "recovery skips unknown section contents until the next header");
+    }
     using fit::Binding;
     namespace host = qilin::host;
     const fit::Settings d = fit::default_settings();
@@ -73,6 +132,33 @@ int main() {
         fit::Settings s;
         std::string e;
         check(fit::parse_settings("", s, e) && same(s, d), "an empty file means the defaults");
+    }
+    {
+        // Saved by an editor as UTF-16 (Notepad's "Unicode", either byte order) or with a lone CR at
+        // each line's end: the same settings (each was set aside as unreadable, all back to defaults).
+        const std::string utf8 = "[display]\r\nmonitor = \"\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE\"\r\nfullscreen = true\r\n";
+        std::u16string wide = u"[display]\r\nmonitor = \"\u00C9cran #2 \U0001F3AE\"\r\nfullscreen = true\r\n";
+        std::string le = "\xFF\xFE", be = "\xFE\xFF";
+        for (char16_t c : wide) le += char(c & 0xFF), le += char(c >> 8), be += char(c >> 8), be += char(c & 0xFF);
+        std::string cr = utf8;
+        std::erase(cr, '\n');
+        fit::Settings want, s;
+        std::string e;
+        check(fit::parse_settings(utf8, want, e) && want.fullscreen && want.monitor == "\xC3\x89" "cran #2 \xF0\x9F\x8E\xAE", ("UTF-8 with CR LF: " + e).c_str());
+        for (const auto& [text, what] : {std::pair{le, "UTF-16 LE"}, std::pair{be, "UTF-16 BE"}, std::pair{cr, "lone CR line ends"}}) {
+            s = d;
+            check(fit::parse_settings(text, s, e) && same(s, want), (std::string(what) + " reads as the same settings: " + e).c_str());
+        }
+    }
+    {
+        // pad:A is the button printed A: on a Switch Pro Controller (BAYX), its east button.
+        using L = host::FaceLabel;
+        const auto faces = host::face_buttons({L::b, L::a, L::y, L::x});  // south, east, west, north
+        check(!d.controls[fit::kCtlA].empty() && d.controls[fit::kCtlA][0].pad == faces[1] &&
+                  !d.controls[fit::kCtlB].empty() && d.controls[fit::kCtlB][0].pad == faces[0],
+              "the defaults put the remote's A on a Switch pad's A (east) and B on its B (south)");
+        check(d.controls[fit::kCtlOne][0].pad == faces[3] && d.controls[fit::kCtlTwo][0].pad == faces[2],
+              "and 1 on its X (north), 2 on its Y (west)");
     }
     {
         fit::Settings s, written = d, back;
@@ -158,7 +244,7 @@ int main() {
         fit::Settings s;
         std::string e;
         const bool ok = fit::parse_settings("[display]\npreset = desktop\nanisotropy = 4\n", s, e);
-        check(ok && s.scale == 0 && s.anisotropy == 4 && s.preset == "desktop", "a preset, then a key that overrides it");
+        check(ok && s.scale == 0 && s.anisotropy == 4, "a preset, then a key that overrides it");
         check(!fit::parse_settings("[display]\npreset = huge\n", s, e) && e.find("presets are") != std::string::npos,
               "an unknown preset");
         check(error_of("[display]\nanisotropy = 3\n").find("1, 2, 4, 8 or 16") != std::string::npos, "anisotropy is a power of two");
@@ -178,6 +264,19 @@ int main() {
                   error_of("[display]\nmsaa = 16\n").find("msaa is off, 2, 4 or 8") != std::string::npos &&
                   error_of("[display]\nmsaa = lots\n").find("msaa is off, 2, 4 or 8") != std::string::npos,
               "msaa that isn't off or a power of two up to 8");
+        check(fit::Settings{}.fsr3 == fit::Fsr3::off && !fit::Settings{}.fsr3_frame_generation &&
+                  fit::settings_text(fit::Settings{}).find("\nfsr3 = off\nfsr3_frame_generation = false\n") != std::string::npos,
+              "FSR 3: off by default, and written so");
+        check(fit::parse_settings("[display]\nfsr3 = quality\nfsr3_frame_generation = true\n", s, e) && s.fsr3 == fit::Fsr3::quality &&
+                  s.fsr3_frame_generation && fit::settings_text(s).find("\nfsr3 = quality\nfsr3_frame_generation = true\n") != std::string::npos &&
+                  error_of("[display]\nfsr3 = ultra\n").find("fsr3 is off, native") != std::string::npos,
+              "fsr3: its modes, written back as read");
+        check(!fit::fsr3_allowed(fit::Fsr3::native, 1) && fit::fsr3_allowed(fit::Fsr3::native, 2) &&
+                  !fit::fsr3_allowed(fit::Fsr3::quality, 2) && fit::fsr3_allowed(fit::Fsr3::quality, 3) &&
+                  !fit::fsr3_allowed(fit::Fsr3::balanced, 3) && fit::fsr3_allowed(fit::Fsr3::balanced, 4) &&
+                  !fit::fsr3_allowed(fit::Fsr3::performance, 3) && fit::fsr3_allowed(fit::Fsr3::performance, 4) &&
+                  !fit::fsr3_allowed(fit::Fsr3::off, 8),
+              "FSR 3 is offered where it's given at least twice the console's resolution");
         fit::Settings o, l, t;
         std::string eo;
         check(fit::parse_settings("[display]\npreset = original\n", o, eo) && !o.true_color &&
@@ -187,8 +286,8 @@ int main() {
     }
     {
         fit::Settings s = d;
-        s.preset = "desktop", s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
-        s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8;
+        s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
+        s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8, s.fsr3 = fit::Fsr3::balanced, s.fsr3_frame_generation = true;
         s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.second_player = 1, s.speaker = false, s.language = 3, s.widescreen = false, s.sound = 0;
         s.controller1 = "guid:n:70616431:0", s.controller2 = "guid:n:70616432:0";
         s.stick_threshold = 20, s.trigger_threshold = 30, s.pointer_deadzone = 10, s.rumble_strength = 45;
@@ -198,7 +297,7 @@ int main() {
         s.hud_placement = fit::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
         s.aspect_w = 64, s.aspect_h = 27, s.hud = fit::Hud::middle, s.frame_rate = fit::FrameRate::unlimited;
         s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
-        s.texture_dump = true, s.texture_load = false, s.lod_bias = -3, s.true_color = false;
+        s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
         s.board = 0, s.board_weight = 75, s.board_motion = true;
         for (unsigned c = 0; c < fit::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
@@ -234,6 +333,8 @@ int main() {
         std::string e;
         check(d.aspect_w == 0 && d.aspect_h == 0 && !d.aspect_auto && d.hud == fit::Hud::edges, "the console's shape by default");
         check(fit::aspect_ratio(d, 3.0f) == 16.0f / 9.0f, "by default the console's 16:9 whatever the screen");
+        check(fit::aspect_ratio(d, 3.0f, 4.0f / 3.0f) == 4.0f / 3.0f,
+              "a console that started 4:3 stays 4:3 when Widescreen is ticked before its next start");
         check(fit::parse_settings("[display]\naspect = 21:9\nhud = middle\n", s, e) && s.aspect_w == 21 && s.aspect_h == 9 &&
                   s.hud == fit::Hud::middle && fit::aspect_ratio(s, 1.0f) == 21.0f / 9.0f,
               "aspect width:height and the HUD's place");
@@ -333,6 +434,13 @@ int main() {
                   !std::filesystem::exists(dir / "wiifit.ini.tmp"),
               "saving, then loading, in a Unicode-named folder");
         {
+            const auto old_temporary = dir / "wiifit.ini.tmp";
+            std::filesystem::create_directory(old_temporary);
+            check(fit::save_settings(dir, changed) && std::filesystem::is_directory(old_temporary),
+                  "saving uses a fresh temporary without consuming an existing .tmp path");
+            std::filesystem::remove(old_temporary);
+        }
+        {
             // wiifit.ini held for a moment while it's replaced (a virus scanner or the search indexer reading
             // it, as they do a file just written; the C runtime's open doesn't share deletion, as theirs
             // don't): the save waits for it. (It failed at once.)
@@ -354,8 +462,19 @@ int main() {
     check(error_of("[controls]\na = pad:A\na = pad:B\n").rfind("line 3: 'a' is set twice", 0) == 0, "a control set twice");
     check(error_of("[controls]\r\na = pad:A\r\n").empty(), "Windows line endings");
 
-    check(error_of("[controls]\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") != std::string::npos,
+    check(error_of("[controls]\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n").find("same explicit controller") !=
+              std::string::npos,
           "one device cannot be assigned to both players");
+    // A place the mode doesn't play may keep any controller: with player one on the keyboard,
+    // controller1 isn't read (it once refused the file after a change of mode); with no second
+    // player, controller2 isn't.
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "player one on the keyboard: controller1 is unused and may name player two's");
+    check(error_of("[controls]\nsecond_player = off\ncontroller1 = same\ncontroller2 = same\n").empty(),
+          "no second player: controller2 is unused and may name player one's");
+    check(error_of("[controls]\nsecond_player = first controller\ncontroller2 = same\ncontroller4 = same\n").find("same explicit controller") !=
+              std::string::npos,
+          "players two and four can't share a controller");
     check(error_of("[controls]\nstick_threshold = 0\n").find("from 5 to 95") != std::string::npos, "stick threshold range");
     check(error_of("[controls]\nvolume = 101\n").find("from 0 to 100") != std::string::npos, "volume range");
     {
@@ -415,7 +534,7 @@ int main() {
         std::vector<std::string> errors;
         const fit::Settings kept = fit::parse_settings_keeping_going(
             "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
-            "a = key:Q, pad:Nope\none = key:W\ncontroller1 = same\ncontroller2 = same\n", errors);
+            "a = key:Q, pad:Nope\none = key:W\nsecond_player = second controller\ncontroller1 = same\ncontroller2 = same\n", errors);
         check(kept.look == qilin::host::Look::crt && kept.vsync == d.vsync && kept.anisotropy == d.anisotropy && kept.volume == 40 &&
                   kept.controls[fit::kCtlA].size() == d.controls[fit::kCtlA].size() &&
                   kept.controls[fit::kCtlOne].size() == 1 && kept.controls[fit::kCtlOne][0].key == "W" &&
@@ -457,8 +576,19 @@ int main() {
         const fit::Settings unwritable = fit::load_settings(dir / "not-a-folder", &problems);
         check(same(unwritable, d) && !problems.empty(), "a folder that can't be written: the defaults, without stopping, and said");
         check(!fit::save_settings(dir / "not-a-folder", kept), "and saving there says it failed");
+        // An earlier version's settings.ini that can't be read (here: a folder) doesn't stop every start.
+        {
+            const auto fresh = dir / "legacy";
+            std::filesystem::create_directories(fresh / "settings.ini");
+            problems.clear();
+            const fit::Settings legacy = fit::load_settings(fresh, &problems);
+            check(same(legacy, d) && !problems.empty() && std::filesystem::is_directory(fresh / "settings.ini") &&
+                      std::filesystem::exists(fresh / "wiifit.ini"),
+                  "an unreadable old settings.ini: the defaults, said, and the old one left alone");
+        }
         std::filesystem::remove_all(dir);
     }
+    check_frontend_keys();
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
     return g_failures ? 1 : 0;
 }

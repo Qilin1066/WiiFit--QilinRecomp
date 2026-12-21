@@ -41,7 +41,9 @@ board_replace([=[
 } SDL_DriverWii_Context;]=])
 
 board_replace("static EWiiExtensionControllerType ReadExtensionControllerType(SDL_HIDAPI_Device *device)\n{" [=[
-// Qilin: the board's calibration, 16 bytes a read (A40020, A40030, A40060).
+// Qilin: the board's calibration, 16 bytes a read (A40020, A40030, A40060), each tried
+// three times: one lost reply (Bluetooth just connected, a status report in between) left the
+// board connected but never usable, as nothing read it again.
 static void QilinReadBoardMemory(SDL_DriverWii_Context *ctx)
 {
     static const Uint16 blocks[] = { 0x20, 0x30, 0x60 };
@@ -50,8 +52,13 @@ static void QilinReadBoardMemory(SDL_DriverWii_Context *ctx)
     for (i = 0; i < SDL_arraysize(blocks); ++i) {
         const Uint8 *r = ctx->m_rgucReadBuffer;
         int n;
-        if (!ReadRegister(ctx, 0xA40000 | blocks[i], 16, true) || r[0] != k_eWiiInputReportIDs_ReadMemory ||
-            (r[3] & 0x0F) != 0 || r[4] != 0x00 || r[5] != blocks[i]) {
+        int attempt;
+        bool read = false;
+        for (attempt = 0; attempt < 3 && !read; ++attempt) {
+            read = ReadRegister(ctx, 0xA40000 | blocks[i], 16, true) && r[0] == k_eWiiInputReportIDs_ReadMemory &&
+                   (r[3] & 0x0F) == 0 && r[4] == 0x00 && r[5] == blocks[i];
+        }
+        if (!read) {
             SDL_Log("Wii Balance Board: reading its calibration at %06X failed", 0xA40000 | blocks[i]);
             return;
         }
@@ -117,3 +124,4 @@ static void HandleButtonData(SDL_DriverWii_Context *ctx, SDL_Joystick *joystick,
     }]=])
 
 file(WRITE "${wii_driver}" "${wii_source}")
+file(WRITE "${qilin_wii_stamp}" "${qilin_wii_patches}")  # (wii-remote.cmake's: which patches it holds)

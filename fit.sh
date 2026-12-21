@@ -15,6 +15,7 @@
 # as the memory allows (about 1.5 GB each: a 4 GB Pi 4 runs two), so a first
 # build takes 10 to 20 minutes on a desktop and about an hour on a Pi 4.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 root=$(cd "$(dirname "$0")" && pwd)
 build="$root/build-game"
 mode=play
@@ -44,6 +45,10 @@ disc_file="$build/disc-$exe_name.txt"
 if [ -z "$disc" ] && [ -f "$disc_file" ]; then disc=$(cat "$disc_file"); fi
 [ -n "$disc" ] || stop "which disc? Run ./fit.sh $exe_name --disc <the extracted disc's folder> (the one with sys/ and files/)"
 disc=$(cd "$disc" 2>/dev/null && pwd) || stop "the disc folder isn't there"
+# As the game takes it: the disc's sys folder stands for the disc around it, and the folder
+# Dolphin's Extract Entire Disc was given (holding DATA) for its DATA partition.
+if [ "$(basename "$disc")" = sys ] && [ -f "$disc/main.dol" ]; then disc=$(dirname "$disc"); fi
+if [ ! -d "$disc/sys" ] && [ -f "$disc/DATA/sys/main.dol" ]; then disc="$disc/DATA"; fi
 [ -d "$disc/files" ] || stop "$disc has no files folder: extract the whole disc"
 [ -f "$disc/sys/fst.bin" ] || stop "$disc has no sys/fst.bin: extract the whole disc"
 [ -f "$disc/sys/main.dol" ] || stop "$disc has no sys/main.dol: extract the whole disc (Dolphin: Extract Entire Disc)"
@@ -53,13 +58,15 @@ if [ "$mode" = play ] && [ -x "$exe" ] && [ -f "$disc_file" ] && [ "$(cat "$disc
     exec "$exe" "$disc"
 fi
 
+# Tools: git (CMake fetches SDL3, the Vulkan headers and volk with it), CMake 3.25+, make, and GCC 14+ or Clang 19+.
+command -v git >/dev/null || stop "git isn't installed (Debian, Ubuntu, Raspberry Pi OS: sudo apt install git)"
 if [ "$mode" = update ]; then
-    command -v git >/dev/null || stop "git isn't installed"
+    git -C "$root" rev-parse --git-dir >/dev/null 2>&1 ||
+        stop "this folder isn't a git clone (a downloaded source zip?), so it can't update itself: download the new source, or clone it with git"
     git -C "$root" pull --ff-only || stop "git pull failed (local changes?)"
 fi
-
-# Tools: CMake 3.25+, and GCC 14+ or Clang 19+.
 command -v cmake >/dev/null || stop "CMake isn't installed (Debian, Ubuntu, Raspberry Pi OS: sudo apt install cmake)"
+command -v make >/dev/null || stop "make isn't installed (Debian, Ubuntu, Raspberry Pi OS: sudo apt install make)"
 if [ -z "${CXX:-}" ]; then
     for c in g++-14 g++-15 clang++-19 clang++-20 clang++ g++; do
         command -v "$c" >/dev/null && { CXX=$c; break; }
@@ -104,8 +111,17 @@ if [ -r /proc/meminfo ]; then
 fi
 
 mkdir -p "$build"
+# One build at a time in the build folder (two started together built over each other's files);
+# the lock is let go before the game starts.
+if command -v flock >/dev/null; then
+    exec 9>"$build/.build-lock"
+    flock -n 9 || stop "another build is running in $build: let it finish, then try again"
+fi
 echo "Building $title with $CXX, $jobs at a time (the first build lifts the whole game to C++)."
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DQILIN_NATIVE=ON "-D$dol_variable=$disc/sys/main.dol" >/dev/null ||
+# The compiler is passed, not only exported: CMake reads CC and CXX at a build folder's first configure
+# only, so after one stopped on a compiler too old, the newer one installed was never used.
+cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DQILIN_NATIVE=ON "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" \
+    "-D$dol_variable=$disc/sys/main.dol" >/dev/null ||
     stop "CMake couldn't configure the build (its messages are above)"
 cmake --build "$build" --target "$exe_name" --parallel "$jobs" || stop "the build failed (its messages are above)"
 # Remember only a successfully built disc. A failed change of disc must not
@@ -113,4 +129,5 @@ cmake --build "$build" --target "$exe_name" --parallel "$jobs" || stop "the buil
 printf '%s' "$disc" > "$disc_file.tmp"
 mv -f "$disc_file.tmp" "$disc_file"
 [ "$mode" = build ] && { echo "Built: $exe"; exit 0; }
+exec 9>&-
 exec "$exe" "$disc"

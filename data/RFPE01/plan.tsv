@@ -6,7 +6,9 @@
 80004480	800062B4	drop	.init: debugger stub and interrupt vectors
 800062C0	80006624	replace	.init: OS start-up
 80007280	80007B50	lift	Game (the game's own code)
-80007B50	8007B7FC	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+80007B50	8004FE80	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+8004FE80	8004FEB8	replace	NW4R/g3d: Camera::SetPerspective (draw distance)
+8004FEB8	8007B7FC	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 8007B800	8007B898	lift	Game (the game's own code)
 8007B8A0	8009B7D4	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 8009B7D4	800C9020	lift	EGG (Nintendo's EGG framework, under the RP engine)
