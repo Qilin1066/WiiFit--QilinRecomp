@@ -13,6 +13,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-21
+
+- Expand disc inputs and graphics controls for Wii Fit and Wii Fit Plus.
+- Improve ARM64 and sanitizer build reliability.
+- Redact local profile paths in crash reports and GPU captures.
+
 ## [0.2.3] - 2026-12-18
 
 - Fix compiler compatibility for the Windows UTF-16 path fallback.
