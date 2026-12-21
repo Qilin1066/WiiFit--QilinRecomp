@@ -95,7 +95,7 @@ void load_game(const std::filesystem::path& folder) {
     const std::vector<uint8_t> boot = read_file(boot_path);
     // Which disc it is, before main.dol's SHA-256, which only says "not the supported build".
     // (The game is the build this program was lifted from, game.hpp's choose_game: its disc's ID and revision.)
-    if (const std::string problem = disc_header_problem(qilin::utf8_path(boot_path), boot, g, all_games()); !problem.empty())
+    if (const std::string problem = disc_header_problem(qilin::utf8_path(boot_path), boot, g, all_games(), false); !problem.empty())
         rt::fatal(nullptr, "%s", problem.c_str());
     const auto dol_path = folder / program.dol;
     auto dol = qilin::Dol::load(dol_path);
@@ -108,6 +108,8 @@ void load_game(const std::filesystem::path& folder) {
                   "it is that disc, so its main.dol was changed (a mod, or a bad extraction): extract the disc again from an unmodified "
                   "image, or build the game again from this disc",
                   qilin::utf8_path(dol_path).c_str(), g.title, g.region, g.id, unsigned(g.revision), dol->sha256.c_str());
+    if (boot[7] != g.revision)
+        rt::log("disc: partition revision %u has the same main.dol as this build", unsigned(boot[7]));
     if (g.standing != Standing::supported)
         rt::log("disc: %s (%s, %s revision %u) is %s: not tried with this port, its addresses found by their shape when it was "
                 "built. Anything that goes wrong may be this build's own.",

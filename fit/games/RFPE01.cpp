@@ -19,6 +19,7 @@ constexpr Program kPrograms[] = {
         .boot = {.stack_top = 0x808338B0u, .sda_base = 0x8081BAA0u, .sda2_base = 0x8081F980u,
                  .rom_copy_info = 0x80006624u, .bss_init_info = 0x800066B4u, .init_user = 0x80150F40u,
                  .main = 0x801D8B24u, .exit = 0x80150FB0u, .db_init = 0x8011E6C0u, .os_init = 0x801428F0u},
+        .camera_set_perspective = 0x8004FE80u,
         .gx_load_pos_mtx_imm = 0x80133B80u,  // GXLoadPosMtxImm
         // sdk_fit.cpp's: the channel's content open (from CNT 8011E2F0), the title launch, the room
         // check before a save (from 802ECFB8) and the channel's data read.
