@@ -22,6 +22,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Discs: a file named `foo/` in a game's path is no longer opened as a folder's; a file system table placed outside memory stops with a message.
 - Disc identification: archives (zip, 7z, rar and the like), WAD files, split WBFS parts and split ISO parts are named for what they are; a disc image with another extension is recognised from its header; a CISO or WBFS image with no readable header says so; an RVZ or WIA image's main.dol is checked before unpacking.
 - Disc unpacking: names with accented letters are kept (they were refused); a Japanese disc whose names need Shift-JIS goes to the fallback unpacker; an image from a newer Dolphin or one this can't read goes to the fallback; a GameCube image cut short is refused; GCZ blocks that decompress to less than a block are read.
+- Saves: a full disk is reported to the game as no room left (it was an access error); a new save file or folder survives a power cut (its folder is synced); a read-only save is replaced as it should be; names with characters the host can't hold are stored escaped; paths longer than the console's limit are refused as on the console.
+- Miis: when the Mii database can't be locked, the hidden Miis are still taken from the game's copy; the Mii editor's *Import now* saves first and imports nothing if the save failed.
+- Save history: old backups are thinned by local calendar day (a day boundary in UTC split a day's backups).
 
 ## [0.2.5] - 2026-12-21
 

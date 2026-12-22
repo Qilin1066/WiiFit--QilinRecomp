@@ -211,7 +211,19 @@ bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
             const size_t i = backups.size() - 1 - k;  // newest first
             int64_t ticks = 0;
             backup_name(backups[i], &ticks);
-            const int64_t day = ticks / (int64_t{86400} * 1000000);
+            // The local calendar day, as the Saves page labels it (a UTC day split an evening's saves in two
+            // west of Greenwich, and kept the wrong one of a local day's copies).
+            int64_t day = ticks / (int64_t{86400} * 1000000);
+            if (ticks >= 0 && std::in_range<std::time_t>(ticks / 1000000)) {
+                const auto seconds = static_cast<std::time_t>(ticks / 1000000);
+                std::tm local{};
+#if defined(_WIN32)
+                const bool converted = localtime_s(&local, &seconds) == 0;
+#else
+                const bool converted = localtime_r(&seconds, &local) != nullptr;
+#endif
+                if (converted) day = int64_t{local.tm_year} * 400 + local.tm_yday;
+            }
             if (k < kKeep || (daily < kDays && !days.contains(day))) {
                 if (k >= kKeep) ++daily;
                 keep[i] = true;

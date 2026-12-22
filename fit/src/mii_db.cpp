@@ -715,6 +715,11 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
     const SharedWriteLock lock(shared_dir);
     if (!lock) {
         log("Miis: the shared database could not be locked; this game's copy is unchanged");
+        // (The hidden Miis it reads are its own copy's: its write is shared over those alone. Left unset,
+        // its write later went over the shared hidden Miis the other game added meanwhile.)
+        std::vector<uint8_t> given;
+        std::string why;
+        if (read_all(nand / kDatabasePath, given) && valid_database(given, why)) g_given_hidden = hidden_part(given);
         return;
     }
     const fs::path file = shared_file(shared_dir), target = nand / kDatabasePath;

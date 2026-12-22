@@ -65,7 +65,15 @@ namespace fs = std::filesystem;
 namespace {
 
 // NAND_RESULT_* (nand.h).
-constexpr int32_t kOk = 0, kAccess = -1, kExists = -6, kInvalid = -8, kMaxFd = -10, kNoExists = -12;
+constexpr int32_t kOk = 0, kAccess = -1, kExists = -6, kInvalid = -8, kMaxBlocks = -9, kMaxFd = -10, kNoExists = -12;
+// A failed write or create as the console says it: a full disk is its flash's MAXBLOCKS (the game's "not
+// enough room" path), anything else ACCESS. (Every failure was ACCESS: no room read as refused.)
+int32_t failure(int error) {
+#if defined(ENOSPC) && defined(EDQUOT)
+    if (error == EDQUOT) return kMaxBlocks;
+#endif
+    return error == ENOSPC ? kMaxBlocks : kAccess;
+}
 // The game's home directory.
 std::string home_dir() {
     char dir[40];
@@ -152,7 +160,24 @@ std::string one_home(std::string path) {
     }
     return path;
 }
-fs::path host_path(const std::string& guest) { return g_root / one_home(absolute(guest)).substr(1); }
+// The console's names may hold characters a host's file names can't (Windows refuses < > " | ? * and the
+// controls): each such byte is written "__XX__" (its hex), the same on every host. Such a name failed to
+// be made, with a warning to free disk space.
+std::string host_safe_name(const std::string& path) {
+    std::string out;
+    for (const char ch : path) {
+        const auto b = static_cast<unsigned char>(ch);
+        if (b < 0x20 || std::string_view("<>\"|?*").find(ch) != std::string_view::npos) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "__%02x__", unsigned(b));
+            out += hex;
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+}
+fs::path host_path(const std::string& guest) { return g_root / host_safe_name(one_home(absolute(guest)).substr(1)); }
 // A path with a character a host reads as a separator or a drive ('\\', ':'): `..\..\x` or `C:x`
 // would leave the flash's folder on Windows. The console's own names have neither; the callers
 // answer as for any malformed path (as Rhythm Heaven Fever's NAND does).
@@ -161,6 +186,8 @@ fs::path host_path(const std::string& guest) { return g_root / one_home(absolute
 // names are none of these.
 bool odd_path(const std::string& guest) {
     if (guest.find_first_of("\\:") != std::string::npos) return true;
+    // (A path the console's NAND_MAX_PATH, 64 with its end, can't hold is refused there as invalid.)
+    if (absolute(guest).size() >= 64) return true;
     for (size_t at = 0; at <= guest.size();) {
         const size_t end = std::min(guest.find('/', at), guest.size());
         const std::string_view part = std::string_view(guest).substr(at, end - at);
@@ -231,7 +258,11 @@ void swap_in(const fs::path& from, const fs::path& to, std::error_code& ec) {
                 const std::wstring& name = target.native();
                 std::vector<unsigned char> buffer(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t));
                 auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
-                info->Flags = 0x1 | 0x2;  // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
+                // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS |
+                // FILE_RENAME_FLAG_IGNORE_READONLY_ATTRIBUTE: a save made read-only (a copy from a CD, a
+                // restore) is replaced as on the console; it failed every save. (Windows before 10 1809
+                // refuses the flag, and the rename below is tried.)
+                info->Flags = 0x1 | 0x2 | 0x40;
                 info->RootDirectory = nullptr;
                 info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
                 std::memcpy(info->FileName, name.data(), name.size() * sizeof(wchar_t));
@@ -305,10 +336,13 @@ int32_t do_create(const std::string& path) {
     FILE* f = rt::open_file(p, "wbx");
     if (!f) {
         if (errno == EEXIST) return kExists;
-        save_failed(p, "creating it failed: " + errno_text(errno));
-        return kAccess;
+        const int error = errno;
+        save_failed(p, "creating it failed: " + errno_text(error));
+        return failure(error);
     }
-    return std::fclose(f) == 0 ? kOk : kAccess;
+    if (std::fclose(f) != 0) return failure(errno);
+    rt::sync_folder(p.parent_path());  // (its name on the disk too: a save made and closed survives a power cut)
+    return kOk;
 }
 int32_t do_create_dir(const std::string& path) {
     if (odd_path(path) || last_name(path).size() > kNameMax) return kInvalid;
@@ -316,9 +350,12 @@ int32_t do_create_dir(const std::string& path) {
     std::error_code ec;
     if (fs::exists(p, ec)) return kExists;
     if (!fs::is_directory(p.parent_path(), ec)) return kNoExists;
-    if (fs::create_directory(p, ec) && !ec) return kOk;
+    if (fs::create_directory(p, ec) && !ec) {
+        rt::sync_folder(p.parent_path());
+        return kOk;
+    }
     save_failed(p, "creating its folder failed: " + ec.message());
-    return kAccess;
+    return ec == std::errc::no_space_on_device ? kMaxBlocks : kAccess;
 }
 // A host file or folder removed, each file in it kept in the save history first, as a write's old
 // file is (and a delete on the GameCube ports' memory cards): a game that deletes its save before
@@ -519,9 +556,10 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
     }
     const size_t n = std::fwrite(rt::guest_ptr(buf), 1, len, f);
     const bool flushed = std::fflush(f) == 0;
+    const int error = errno;
     g_dirty[fd] = true;
     if (!flushed || n != len) failed("writing it failed: ");
-    return flushed && n == len ? static_cast<int32_t>(n) : kAccess;
+    return flushed && n == len ? static_cast<int32_t>(n) : failure(error);
 }
 int32_t do_seek(uint32_t info, int32_t offset, uint32_t whence) {  // 0 start, 1 current, 2 end
     FILE* f = file_of(info);

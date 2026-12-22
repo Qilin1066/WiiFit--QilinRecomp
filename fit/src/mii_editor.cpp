@@ -343,7 +343,8 @@ void mii_page() {
 
     // Import and export.
     ImGui::SeparatorText("Bring Miis, or take them along");
-    if (ImGui::Button("Import now")) {
+    // (Edits not yet saved would be replaced without a word by the Miis imported: saved first, as Export does.)
+    if (ImGui::Button("Import now") && (!e.dirty || e.save())) {
         std::string said;
         const unsigned n = mii::import_drops(qilin::host::user_folder(), e.dir, [&](const std::string& line) { said += line + "\n"; });
         if (n) e.load();
