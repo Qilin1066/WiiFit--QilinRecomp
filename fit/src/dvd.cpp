@@ -201,8 +201,9 @@ int32_t path_to_entry(std::string_view path) {
             continue;
         }
         bool found = false;
+        const bool as_dir = slash != std::string_view::npos;  // (a '/' after the name: only a directory, as the SDK looks)
         for (uint32_t i = dir + 1; i < g_fst[dir].size;) {
-            if (same_name(g_fst[i].name, part)) {
+            if (same_name(g_fst[i].name, part) && (g_fst[i].dir || !as_dir)) {
                 if (!g_fst[i].dir && !path.empty()) return -1;  // a file used as a directory
                 dir = i;
                 found = true;
@@ -545,7 +546,12 @@ void place_fst() {
     // the arena's top lowered to it, its place and size in the boot information.
     load_fst();
     const uint32_t size = static_cast<uint32_t>(g_fst_image.size());
-    const uint32_t at = (rt::peek32(0x80000034u) - size) & ~31u;
+    const uint32_t top = rt::peek32(0x80000034u);
+    // (A file table too large for MEM1 under the arena's top, from a damaged sys/fst.bin, wrapped below
+    // guest memory and was copied over the host's.)
+    if (top < 0x80004000u || top > 0x81800000u || size > top - 0x80004000u)
+        rt::fatal(nullptr, "the disc's file table (sys/fst.bin, %u bytes) doesn't fit in the console's memory: extract the disc again", size);
+    const uint32_t at = (top - size) & ~31u;
     std::memcpy(rt::guest_ptr(at), g_fst_image.data(), size);
     rt::poke32(0x80000034u, at);
     rt::poke32(0x80003110u, at);  // (the MEM1 arena's end OSInit takes)

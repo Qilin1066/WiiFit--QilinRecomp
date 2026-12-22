@@ -97,11 +97,14 @@ private:
     std::mutex mutex_;
 };
 
-// Whether an FST name can be a file's name on every host: printable ASCII,
-// none of / \ : * ? " < > |, no trailing space or full stop, no device name.
+// Whether an FST name can be a file's name on every host: printable (ASCII, or Windows-1252's letters
+// above it), none of / \ : * ? " < > |, no trailing space or full stop, no device name.
 bool host_safe(std::string_view name) {
     if (name.empty() || name == "." || name == ".." || name.back() == ' ' || name.back() == '.') return false;
-    if (std::ranges::any_of(name, [](char c) { return c < 0x20 || c > 0x7E || std::string_view("/\\:*?\"<>|").contains(c); }))
+    if (std::ranges::any_of(name, [](char c) {
+            const auto b = static_cast<unsigned char>(c);
+            return b < 0x20 || b == 0x7F || std::string_view("/\\:*?\"<>|").contains(c);
+        }))
         return false;
     std::string stem(name.substr(0, name.find('.')));
     for (char& c : stem)
@@ -110,6 +113,24 @@ bool host_safe(std::string_view name) {
     if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" || stem == "conout$") return false;
     return !(stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.back() >= '0' && stem.back() <= '9');
 }
+
+// An FST name as the file's name: the disc's bytes are Windows-1252, written as Unicode as Dolphin
+// writes them (the runtime looks for them so: fit/src/dvd.cpp's host_name). A name outside ASCII was
+// refused, and the launcher then called a good image damaged.
+fs::path host_name(std::string_view name) {
+    if (std::ranges::all_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return fs::path(std::string(name));
+    static constexpr char16_t kHigh[32] = {u'\u20AC', 0x81, u'\u201A', u'\u0192', u'\u201E', u'\u2026', u'\u2020', u'\u2021',
+                                           u'\u02C6', u'\u2030', u'\u0160', u'\u2039', u'\u0152', 0x8D, u'\u017D', 0x8F,
+                                           0x90, u'\u2018', u'\u2019', u'\u201C', u'\u201D', u'\u2022', u'\u2013', u'\u2014',
+                                           u'\u02DC', u'\u2122', u'\u0161', u'\u203A', u'\u0153', 0x9D, u'\u017E', u'\u0178'};
+    std::u16string wide;
+    for (const char ch : name) {
+        const auto b = static_cast<unsigned char>(ch);
+        wide += b >= 0x80 && b < 0xA0 ? kHigh[b - 0x80] : static_cast<char16_t>(b);
+    }
+    return fs::path(wide);
+}
+constexpr std::string_view kNeedsDolphin = "needs Dolphin: ";
 
 std::string lower(std::string_view text) {
     std::string out(text);
@@ -125,7 +146,7 @@ struct Item {
 };
 
 // The FST: its entries as paths, files' offsets as bytes (a Wii disc stores them >> 2).
-Result<std::vector<Item>> parse_fst(std::span<const uint8_t> fst, unsigned shift, uint64_t volume_size) {
+Result<std::vector<Item>> parse_fst(std::span<const uint8_t> fst, unsigned shift, uint64_t volume_size, bool japanese) {
     if (fst.size() < 12 || fst[0] != 1) return fail("its file system table is malformed (no root directory)");
     const uint32_t count = be32(fst.data() + 8);
     if (count == 0 || uint64_t{count} * 12 > fst.size()) return fail("its file system table is malformed (" + std::to_string(count) + " entries)");
@@ -146,11 +167,14 @@ Result<std::vector<Item>> parse_fst(std::span<const uint8_t> fst, unsigned shift
         if (!end) return fail(std::format("its file system table's entry {} has no name", i));
         const std::string name(text, static_cast<const char*>(end));
         if (!host_safe(name)) return fail(std::format("its file system table names a file \"{}\", which can't be a file's name here", name));
+        // (A Japanese disc's names are Shift-JIS, which this doesn't convert: Dolphin's tool names them.)
+        if (japanese && std::ranges::any_of(name, [](char c) { return static_cast<unsigned char>(c) >= 0x80; }))
+            return fail(std::string(kNeedsDolphin) + "its file names are Japanese (Shift-JIS)");
         if (!seen.back().insert(lower(name)).second)
             return fail(std::format("its file system table has two entries called \"{}\" in one folder", name));
         Item item;
         item.directory = e[0] == 1;
-        item.path = open.back().second / name;
+        item.path = open.back().second / host_name(name);
         if (item.directory) {
             const uint32_t next = be32(e + 8);
             if (next <= i || next > open.back().first || open.size() > 64)
@@ -255,7 +279,13 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
         auto opened = compressed::Image::open([&file](uint64_t offset, std::span<uint8_t> bytes) { return file.read(offset, bytes); },
                                               file.size());
         if (!opened) {
-            return done(2, "Can't read " + name + ", " + (kind == "RVZ" ? "an " : "a ") + kind + " image: " + opened.error() + ".");
+            // An image of a newer version or with a compression this doesn't read isn't damaged: Dolphin's
+            // tool may read it (it was "damaged, make it again", with no fallback).
+            const std::string& why = opened.error();
+            if (why.contains("newer version") || why.contains("which this can't read") || why.contains("doesn't have"))
+                return done(4, "Can't read " + name + ", " + (kind == "RVZ" ? "an " : "a ") + kind + " image, here: " + why +
+                                   ". Dolphin's disc tool unpacks it.");
+            return done(2, "Can't read " + name + ", " + (kind == "RVZ" ? "an " : "a ") + kind + " image: " + why + ".");
         }
         compressed.emplace(std::move(*opened));
         const compressed::Image& c = *compressed;
@@ -326,8 +356,19 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     auto fst = take(volume, uint64_t{be32(boot->data() + 0x424)} << shift, uint64_t{be32(boot->data() + 0x428)} << shift, volume_size,
                     "file system table");
     if (!fst) return unreadable(fst.error());
-    auto items = parse_fst(*fst, shift, volume_size);
-    if (!items) return unreadable(items.error());
+    auto items = parse_fst(*fst, shift, volume_size, (*boot)[3] == 'J');
+    if (!items) {
+        if (items.error().starts_with(kNeedsDolphin))
+            return done(4, "Can't extract " + name + " here: " + items.error().substr(kNeedsDolphin.size()) + ". Dolphin's disc tool unpacks it.");
+        return unreadable(items.error());
+    }
+    // A GameCube ISO is trimmed only after its last file: one whose files run past its end was cut short
+    // (a download or copy interrupted), and their missing bytes were extracted as zeros without a word.
+    if (!compressed && kind == "ISO")
+        for (const Item& item : *items)
+            if (!item.directory && item.offset + item.size > file.size())
+                return unreadable(std::format("the image is cut short ({} bytes; files/{} ends at {}): copy or download it again",
+                                              file.size(), shown(item.path.generic_u8string()), item.offset + item.size));
     // A Wii disc's own header and its game partition's header: plain on the disc.
     struct Extra {
         const char* path;

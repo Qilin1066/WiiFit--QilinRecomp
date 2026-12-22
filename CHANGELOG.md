@@ -19,6 +19,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Settings: a control added since the file was written no longer takes an input the file gives another control as well.
 - Real Balance Board: a calibration that couldn't be read as the board connected is read again every two seconds for a minute; the board stayed simulated until turned off and on.
 - Settings: `language` takes Dutch (6) and Korean (9) as well, and the Display page offers them; a refused `draw_distance` is no longer kept, and the Original preset compares at the console's draw distance.
+- Discs: a file named `foo/` in a game's path is no longer opened as a folder's; a file system table placed outside memory stops with a message.
+- Disc identification: archives (zip, 7z, rar and the like), WAD files, split WBFS parts and split ISO parts are named for what they are; a disc image with another extension is recognised from its header; a CISO or WBFS image with no readable header says so; an RVZ or WIA image's main.dol is checked before unpacking.
+- Disc unpacking: names with accented letters are kept (they were refused); a Japanese disc whose names need Shift-JIS goes to the fallback unpacker; an image from a newer Dolphin or one this can't read goes to the fallback; a GameCube image cut short is refused; GCZ blocks that decompress to less than a block are read.
 
 ## [0.2.5] - 2026-12-21
 

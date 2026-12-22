@@ -480,10 +480,13 @@ struct Image::Impl {
         if (end < start || end - start > kMaxChunk) return fail("block " + num(index) + "'s place in the image is invalid");
         auto bytes = file(data_start + start, end - start);
         if (!bytes) return fail(std::move(bytes.error()));
-        auto out = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(size));
-        mz_ulong out_size = static_cast<mz_ulong>(size);
+        // (Room for a whole block: an older writer compressed the last one padded to the block size, and
+        // a disc that isn't a whole number of blocks then read as damaged. What's past the disc is cut.)
+        auto out = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(block_size));
+        mz_ulong out_size = static_cast<mz_ulong>(block_size);
         const int r = mz_uncompress(out->data(), &out_size, bytes->data(), static_cast<mz_ulong>(bytes->size()));
-        if (r != MZ_OK || out_size != size) return fail("block " + num(index) + " is damaged (its zlib data doesn't decompress)");
+        if (r != MZ_OK || out_size < size) return fail("block " + num(index) + " is damaged (its zlib data doesn't decompress)");
+        out->resize(static_cast<size_t>(size));
         return out;
     }
 

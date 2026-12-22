@@ -249,6 +249,41 @@ std::optional<DiscHeader> image_disc_header(const fs::path& file, std::string& f
     return parse_disc_header(*bytes);
 }
 
+// The SHA-256 of the main.dol in an RVZ or WIA image's game partition, read straight from the image (its
+// header, boot.bin and the DOL's sections: no unpacking); empty if it can't be read so.
+std::string image_dol_sha256(const fs::path& file) {
+    std::FILE* f = rt::open_file(file, "rb");
+    if (!f) return {};
+    std::error_code ec;
+    const uint64_t size = fs::file_size(file, ec);
+    std::string out;
+    if (auto image = compressed::Image::open(
+            [f](uint64_t offset, std::span<uint8_t> bytes) {
+                return rt::seek_file(f, static_cast<int64_t>(offset), SEEK_SET) && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
+            },
+            ec ? 0 : size)) {
+        const auto data = image->data_partition();
+        if (data && image->partitions()[*data].readable) {
+            const size_t index = *data;
+            const auto read = [&](uint64_t at, std::span<uint8_t> bytes) { return bool(image->read_partition(index, at, bytes)); };
+            std::array<uint8_t, 0x440> boot{};
+            std::array<uint8_t, 0x100> head{};
+            if (read(0, boot) && read((uint64_t{read_be32(boot.data() + 0x420)} << 2), head)) {
+                uint64_t dol_size = 0;
+                for (unsigned slot = 0; slot < 18; ++slot)
+                    if (const uint32_t length = read_be32(head.data() + 0x90 + 4 * slot))
+                        dol_size = std::max(dol_size, uint64_t{read_be32(head.data() + 4 * slot)} + length);
+                if (dol_size > head.size() && dol_size <= kMem1Size) {
+                    std::vector<uint8_t> dol(static_cast<size_t>(dol_size));
+                    if (read(uint64_t{read_be32(boot.data() + 0x420)} << 2, dol)) out = sha256_hex(dol);
+                }
+            }
+        }
+    }
+    std::fclose(f);
+    return out;
+}
+
 // `qilin identify` given a disc image (the launcher asks before it is
 // unpacked): what its header says, against the builds wanted. Exit 0 for a
 // wanted build's disc ID and revision, or the same game's in another region
@@ -272,6 +307,11 @@ Identity identify_image(const fs::path& input, const KnownBuild* wanted, std::sp
     if (!h) {
         if (format == "GCZ")
             return answer(2, "This is a GCZ image whose disc header can't be read: it may be cut short or damaged." + for_text);
+        // (A CISO or WBFS file by its own header, but with no disc header where it keeps one: it was called
+        // "not a Wii or GameCube disc image", which it is, damaged or unusually made.)
+        if (format == "CISO" || format == "WBFS")
+            return answer(2, "This is a " + format + " image, but its disc's first block isn't in it where it should be: it may be "
+                             "damaged or made by an unusual tool. Convert the disc to .rvz in Dolphin and choose that." + for_text);
         return answer(2, "This file isn't a Wii or GameCube disc image: no disc header in it (as an ISO, WBFS, CISO, WIA or RVZ image)." +
                              for_text);
     }
@@ -286,6 +326,16 @@ Identity identify_image(const fs::path& input, const KnownBuild* wanted, std::sp
         if (b.disc_id == h->id && b.revision == h->revision &&
             (!wanted || wanted == &b || sdk::family(wanted->disc_id) == sdk::family(b.disc_id))) {
             const bool direct = format == "RVZ" || format == "WIA";
+            // An RVZ or WIA image's main.dol is checked now, from the image: a changed or damaged one is said
+            // before minutes of unpacking (it was found only in the folder made).
+            if (direct)
+                if (const std::string dol = image_dol_sha256(input); !dol.empty() && dol != b.sha256) {
+                    Identity bad = answer(2, std::format("This is {}, {}, but its main.dol isn't the one that disc has (SHA-256 {}): the "
+                                                         "image is changed or damaged. Make it again from your disc.",
+                                                         describe(b), kind, dol));
+                    bad.title = std::string(b.title), bad.id = std::string(b.disc_id), bad.version = std::to_string(b.revision);
+                    return bad;
+                }
             i = answer(0, std::format("This is {}, {}: the right disc. {}, and its main.dol is checked then.", describe(b), kind,
                                       direct ? "It is read directly" : "Dolphin's disc tool unpacks it (fetched automatically)"));
             i.title = std::string(b.title);
@@ -412,6 +462,25 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
             return answer(2, "This is main.dol on its own: choose the folder you extracted the whole disc into, the one holding sys and either files or root.");
         for (const std::string_view image : {".iso", ".wbfs", ".rvz", ".wia", ".gcz", ".ciso", ".gcm", ".nkit"})
             if (ext == image) return identify_image(input, wanted, builds, shapes, plans);
+        // Common wrong files, each with what to do (they were all "a file, not the folder", with Dolphin's
+        // extraction steps, which can't help with any of them).
+        for (const std::string_view archive : {".zip", ".7z", ".rar", ".gz", ".xz", ".bz2", ".tar"})
+            if (ext == archive)
+                return answer(2, "This is an archive (" + ext + "): unpack it first, then choose the disc image (.rvz, .wia, .iso, "
+                                 ".wbfs, ...) it holds.");
+        if (ext == ".wad")
+            return answer(2, "This is a WAD, a channel's install package, not the game's disc: choose your disc image or the "
+                             "folder you extracted the disc into.");
+        if (ext == ".wbf1" || ext == ".wbf2" || ext == ".wbf3")
+            return answer(2, "This is a later part of a split WBFS image: choose its first part, the .wbfs file beside it.");
+        if (name.ends_with(".part1.iso") || name.ends_with(".part2.iso") || name.ends_with(".part3.iso"))
+            return answer(2, "This is a later part of a split dump: join the parts into one .iso (or convert it to .rvz in Dolphin), "
+                             "then choose that.");
+        // The contents, whatever the name says (an .img, a renamed image, one with no extension).
+        {
+            std::string format;
+            if (image_disc_header(input, format)) return identify_image(input, wanted, builds, shapes, plans);
+        }
         return answer(2, "This is a file, not the folder of an extracted disc." + extract);
     }
 
