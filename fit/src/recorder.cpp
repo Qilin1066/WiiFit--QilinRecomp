@@ -1656,7 +1656,8 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     c.from_depth = (r.bp[0x43] & 7) == 3;  // Z24: the EFB copy reads depth
     c.efb_alpha = (r.bp[0x43] & 7) == 1;   // RGBA6_Z24: the only format that keeps alpha
     static constexpr float kGamma[4] = {1.0f, 1.7f, 2.2f, 2.2f};
-    c.gamma = kGamma[(command >> 7) & 3];
+    // (The frame buffer's copies only: a copy to a texture ignores the field, which a game may leave set.)
+    c.gamma = c.to_xfb ? kGamma[(command >> 7) & 3] : 1.0f;
     // The copy filter, which every EFB copy (to a texture or the frame buffer)
     // applies: GX's vertical filter, used for deflicker and to blend
     // alternate-line patterns. Weights w0-w3 in BP 0x53, w4-w6 in BP 0x54.

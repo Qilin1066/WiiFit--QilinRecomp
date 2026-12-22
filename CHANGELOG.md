@@ -25,6 +25,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Saves: a full disk is reported to the game as no room left (it was an access error); a new save file or folder survives a power cut (its folder is synced); a read-only save is replaced as it should be; names with characters the host can't hold are stored escaped; paths longer than the console's limit are refused as on the console.
 - Miis: when the Mii database can't be locked, the hidden Miis are still taken from the game's copy; the Mii editor's *Import now* saves first and imports nothing if the save failed.
 - Save history: old backups are thinned by local calendar day (a day boundary in UTC split a day's backups).
+- Graphics: the BP mask register applies to the next register write only, and a mask of 0 changes nothing; a display list calling another is skipped with a log line instead of stopping the game; recordings of EFB copies to textures no longer take the frame buffer's gamma.
+- The XFB picture shown from memory honours the frame buffer's stride (a width not a multiple of 16 slanted).
 
 ## [0.2.5] - 2026-12-21
 

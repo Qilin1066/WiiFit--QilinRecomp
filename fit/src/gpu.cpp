@@ -37,6 +37,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "os.hpp"
@@ -255,13 +256,15 @@ Cpu* reported(Cpu& c) { return tl_gpu_thread ? nullptr : &c; }
 
 void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
     // A BP write is masked by the mask register (0xFE), which then resets.
+    // (Kept apart from the register: a mask of 0 is "change nothing", which read as no mask, all bits.)
+    static uint32_t mask = 0xFFFFFFu;
     const uint32_t before = g_bp[reg];
     if (reg != 0xFE) {
-        const uint32_t mask = g_bp[0xFE] ? g_bp[0xFE] : 0xFFFFFFu;
         g_bp[reg] = (g_bp[reg] & ~mask) | (value & mask);
-        g_bp[0xFE] = 0;
+        mask = 0xFFFFFFu;
     } else {
         g_bp[0xFE] = value;
+        mask = value & 0xFFFFFFu;
         return;
     }
     gx::bp_written(reg, g_bp[reg], g_bp[reg] != before);
@@ -731,16 +734,22 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
             n = 5;
         } else if (op == 0x40) {  // CALL_DL: address, size
             if (left < 9) return;
-            if (in_display_list) rt::fatal(reported(c), "GX display list calls another display list");
-            if (g_dff_recording) {
-                char line[96];
-                g_dl_call_at = g_dff->bytes.size();
-                std::snprintf(line, sizeof line, "call fifo %llu %08X %u\n", static_cast<unsigned long long>(g_dff->bytes.size()),
-                              unsigned(be32(p + 1) & 0x1FFFFFE0u), unsigned(be32(p + 5) & ~31u));
-                g_dff->prims += line;
-                gx::dff_use_memory(be32(p + 1) & 0x1FFFFFE0u, be32(p + 5) & ~31u);
+            // The command processor can't call from a display list: one that does is skipped, as the
+            // hardware does nothing with it (it stopped the game).
+            if (in_display_list) {
+                static bool said = false;
+                if (!std::exchange(said, true)) rt::log("GX: a display list calls another display list: skipped");
+            } else {
+                if (g_dff_recording) {
+                    char line[96];
+                    g_dl_call_at = g_dff->bytes.size();
+                    std::snprintf(line, sizeof line, "call fifo %llu %08X %u\n", static_cast<unsigned long long>(g_dff->bytes.size()),
+                                  unsigned(be32(p + 1) & 0x1FFFFFE0u), unsigned(be32(p + 5) & ~31u));
+                    g_dff->prims += line;
+                    gx::dff_use_memory(be32(p + 1) & 0x1FFFFFE0u, be32(p + 5) & ~31u);
+                }
+                call_display_list(c, be32(p + 1), be32(p + 5));
             }
-            call_display_list(c, be32(p + 1), be32(p + 5));
             n = 9;
         } else if (op == 0x44 || op == 0x48) {  // metrics; invalidate the vertex cache
             n = 1;
