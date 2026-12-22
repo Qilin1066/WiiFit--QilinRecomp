@@ -13,6 +13,8 @@ Each is turned into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Window
 
 ## Your disc
 
+**Expanded disc inputs.** RVZ and WIA support bzip2 compression, and the launcher accepts the extracted `DATA` folder or `sys/main.dol`. Revisions of `RFNE01` or `RFPE01` can reuse the corresponding build when `main.dol` matches exactly. Other executables and regional builds need their own library plans.
+
 WIA and RVZ images support bzip2 compression.
 
 Point the launcher at the extracted folder with `sys/` and either `files/` or `root/`, or its enclosing folder if the data is in `DATA/`.
@@ -23,7 +25,7 @@ Another revision of a supported disc ID can use the existing build if its `main.
 |---|---|---|---|---|---|
 | Wii Fit | USA | `RFNE01` | 1 | `ba637709e823aef4aac5ee946d12c4a7784cf795cd06944e948609c825375acc` | supported: played and checked here |
 | Wii Fit Plus | USA | `RFPE01` | 0 | `5a03d9e473053fbe76a245ef163a6ae1ff1e5bfbf29c6a89358bbdff66a71365` | supported |
-| Wii Fit or Wii Fit Plus | Europe, Japan, Korea (`RFNP01`, `RFPJ01`, ...), or another revision | | any | | unchecked: not buildable yet, each needs a library plan of its own; please report yours with its SHA-256 |
+| Wii Fit or Wii Fit Plus | Europe, Japan, Korea (`RFNP01`, `RFPJ01`, ...), or a revision with a different executable | | any | | unchecked: not buildable yet, each needs a library plan of its own; please report yours with its SHA-256 |
 
 No Wii Fit build is described from a decompilation.
 
