@@ -50,6 +50,7 @@ struct RemoteInput {
     // the remote's accelerometer and gyroscope.
     bool real = false;
     uint32_t motion_instance = 0;
+    float jog = 0;  // running in place with the remote in a pocket: steps a second (0: not)
 };
 // A motion-sensing controller's reading, in the remote's own axes (motion.hpp
 // Body::Real), queued at the remote's 200 a second.

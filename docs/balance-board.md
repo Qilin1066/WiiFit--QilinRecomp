@@ -62,9 +62,25 @@ each sensor) and a correct checksum. Player one stands on it:
   doesn't change that; X is all the way);
 - the **right trigger** (Left Ctrl) pushes down, up to half as much again
   (landing from a jump, standing up fast);
+- the **left and right feet** (LB and RB, or Z and C: `left_foot_off`,
+  `right_foot_off`) step down onto the floor while held: the floor takes
+  that foot's share and the centre of balance goes over to the foot still on
+  the board, so Step Basics' steps are one key a foot (both held: off the
+  board);
+- **,** and **.** (`hips_anticlockwise`, `hips_clockwise`) circle the hips
+  while held, once in 0.7 s (Hula Hoop), a trigger bound to them slower and
+  smaller as it's pressed less;
 - **B** on the keyboard (`board_button`) presses the board's power button;
 - the weight is `board_weight` (kg, 20-150), on the Controls page as *Your
   weight*.
+
+Exercises that use the Wii Remote: **P** (`jog`) runs in place with the
+remote in a pocket (Jogging counts the steps from its accelerometer: a jolt
+each footfall, a sway each stride) at `jog_pace` steps a minute (100-220,
+the Controls page's *Running pace*); **N** (`nunchuk_plug`) plugs the
+Nunchuk in or out, for Rhythm Boxing (which asks for it) and Jogging (which
+asks for no extension). With `nunchuk = game` a Nunchuk punch plugs it in
+too.
 
 With *Second player* set to *The first controller (player one on the
 keyboard)*, player one has no controller: the board leans and steps off with

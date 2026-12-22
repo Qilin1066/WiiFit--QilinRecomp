@@ -75,6 +75,18 @@ void square_lean(float& x, float& y);
 // pushing down (`push`, 0 to 1) adds up to half as much again.
 double simulated_weight(unsigned weight, double off, double push);
 
+// Feet stepped off the board onto the floor (`left_off`, `right_off`, 0 to 1 each, as far as each is
+// off): the share of the weight still on the board (both on: 1; one off: a half, the floor taking the
+// rest; both: none) and where its centre moves to the right (the foot left on the board stands
+// kFootX of the way out to its side).
+constexpr double kFootX = 0.45;
+double feet_share(double left_off, double right_off, double& x);
+
+// The hips circled (Hula Hoop): the centre of balance on a circle of kHipRadius, `turns` turns from the
+// front (clockwise seen from above for more: front, right, back, left).
+constexpr double kHipRadius = 0.6;
+void hip_circle(double turns, double& x, double& y);
+
 // The game's own low mark for a board's battery (Wii Fit 80276294).
 constexpr uint8_t kBatteryLow = 0x69;
 

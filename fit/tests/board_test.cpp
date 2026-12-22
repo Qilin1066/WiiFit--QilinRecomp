@@ -136,6 +136,26 @@ int main() {
               "a weight past the menu's 20 to 150 kg (a typed one) is kept in it");
     }
 
+    {
+        // Feet stepped down onto the floor: the board keeps the share on it, centred on the foot left there.
+        double x = 1;
+        check(feet_share(0, 0, x) == 1 && x == 0, "both feet on: all the weight, in the middle");
+        check(feet_share(1, 0, x) == 0.5 && std::fabs(x - kFootX) < 1e-12, "the left foot down: half, on the right foot");
+        check(feet_share(0, 1, x) == 0.5 && std::fabs(x + kFootX) < 1e-12, "the right foot down: half, on the left foot");
+        check(feet_share(1, 1, x) == 0 && x == 0, "both feet down: nobody on the board");
+        check(feet_share(-3, 7, x) == 0.5, "levels out of 0 to 1 are kept in it");
+        // The hips' circle: front, right, back, left, clockwise seen from above.
+        double hx = 0, hy = 0;
+        hip_circle(0, hx, hy);
+        check(std::fabs(hx) < 1e-9 && std::fabs(hy - kHipRadius) < 1e-9, "the circle starts at the front");
+        hip_circle(0.25, hx, hy);
+        check(std::fabs(hx - kHipRadius) < 1e-9 && std::fabs(hy) < 1e-9, "a quarter turn clockwise is to the right");
+        hip_circle(-0.25, hx, hy);
+        check(std::fabs(hx + kHipRadius) < 1e-9 && std::fabs(hy) < 1e-9, "anticlockwise goes left first");
+        hip_circle(7.5, hx, hy);
+        check(std::fabs(hx) < 1e-9 && std::fabs(hy + kHipRadius) < 1e-9, "whole turns come round again (half: at the back)");
+    }
+
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

@@ -55,7 +55,7 @@ constexpr const char* kHint = "F1 or Esc (controller: Back + Start): settings";
 #endif
 constexpr uint64_t kBannerMs = 6000;    // how long a capture's file name shows
 constexpr unsigned kCaptureFrames = 4;  // F9: this many pictures in a row
-constexpr const char* kLanguages[] = {"", "English", "German", "French", "Spanish", "Italian"};
+constexpr const char* kLanguages[] = {"Japanese", "English", "German", "French", "Spanish", "Italian", "Dutch", "", "", "Korean"};
 
 // ImGui's Vulkan backend loads its functions through volk's loader.
 VkInstance g_instance = VK_NULL_HANDLE;
@@ -813,7 +813,9 @@ void Menu::controls_page() {
     if (s_.nunchuk != 0 && !real_remote.present) {  // back to the game's usual (the file's nunchuk = game)
         ImGui::SameLine();
         if (ImGui::SmallButton("As the game has it")) s_.nunchuk = 0;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Wii Fit and Wii Fit Plus don't use the Nunchuk: unplugged.");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Unplugged until you plug it in with \"Plug in or unplug the Nunchuk\" (N) or punch with it "
+                              "(Rhythm Boxing asks for it); N unplugs it again (Jogging asks for no extension).");
     }
     if (real_remote.present)
         ImGui::TextDisabled("Real Wii Remote connected. Its physical Nunchuk is used automatically. MotionPlus %s.",
@@ -852,6 +854,13 @@ void Menu::controls_page() {
         if (ImGui::SliderInt("Your weight (kg)", &weight, 20, 150, "%d", ImGuiSliderFlags_AlwaysClamp))
             s_.board_weight = static_cast<unsigned>(weight);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the simulated board weighs you at (%.0f lb).", weight * 2.20462);
+        int pace = static_cast<int>(s_.jog_pace);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::SliderInt("Running pace (steps a minute)", &pace, 100, 220, "%d", ImGuiSliderFlags_AlwaysClamp))
+            s_.jog_pace = static_cast<unsigned>(pace);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How fast \"Run in place\" (P) jogs with the Wii Remote in your pocket (Jogging); bound to a "
+                              "trigger, the lighter it's pressed the slower (half the pace at the lightest).");
         ImGui::Checkbox("Lean with a motion controller", &s_.board_motion);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Player one's controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con), held flat, "
@@ -1234,7 +1243,7 @@ void Menu::game_page() {
     lang = std::clamp(lang, 1, 5);
     if (ImGui::BeginCombo("Language", kLanguages[lang])) {
         for (const uint8_t i : game().languages)
-            if (i >= 1 && i <= 5 && ImGui::Selectable(kLanguages[i], i == lang)) s_.language = i;
+            if (i < 10 && *kLanguages[i] && ImGui::Selectable(kLanguages[i], i == lang)) s_.language = i;
         ImGui::EndCombo();
     }
     ImGui::Checkbox("Widescreen (16:9; off: 4:3)", &s_.widescreen);

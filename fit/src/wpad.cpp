@@ -103,6 +103,8 @@ struct Channel {
     bool is_board = false;       // the Balance Board (channel 3), as connected
     bool board_real = false;     // ... a real one
     board::Reading board_reading;
+    double jog_phase = 0;        // running in place: the part of a step done
+    bool jog_stride = false;     // ... on which foot
 };
 Channel g_ch[kRemotes];
 bool g_motor_enabled = true;      // (WPADInit: the console's setting)
@@ -243,6 +245,7 @@ void disconnect(uint32_t ch) {
         p.last_real = kStillRemote;
         p.motion_instance = 0;
         p.rotation = {};
+        p.jog_phase = 0, p.jog_stride = false;
         {
             std::lock_guard lock(g_input_lock);
             g_real_samples[ch].clear();
@@ -331,7 +334,20 @@ void make_sample(Cpu& c, uint32_t ch) {
     if (in.real) real = {true, p.last_real.force_g, p.last_real.rate};
     const m::Pose& pose = p.remote.step(target, real);
     m::Sample& s = p.sample;
-    m::accelerometer_body(p.remote.force_g(), m::kAccOneG, s.acc);
+    // Running in place, the remote in a pocket (Jogging counts the steps from it): each footfall a jolt up
+    // and the fall after it, about 1.2 g each way at the hip, and a sway from side to side once a stride.
+    m::Vec3 force = p.remote.force_g();
+    if (in.jog > 0) {
+        p.jog_phase += in.jog / m::kSampleHz;
+        p.jog_phase -= std::floor(p.jog_phase);
+        const double a = 2 * m::kPi * p.jog_phase;
+        const m::Vec3 up = pose.q.conj().rotate({0, 0, 1}), side = pose.q.conj().rotate({1, 0, 0});
+        force = force + up * (1.2 * std::sin(a)) + side * (0.3 * std::sin(a / 2 + m::kPi * (p.jog_stride ? 1 : 0)));
+        if (p.jog_phase < in.jog / m::kSampleHz) p.jog_stride = !p.jog_stride;  // (a new step: the other foot)
+    } else {
+        p.jog_phase = 0;
+    }
+    m::accelerometer_body(force, m::kAccOneG, s.acc);
     s.dots = in.native && !in.native_idle ? in.dots : in.pointer_on ? m::camera(pose) : std::array<m::Dot, 4>{};
     m::gyroscope(p.remote.rate(), s.gyro, s.gyro_slow);
     // The Nunchuk: in the other hand, pointing ahead (level unless the player tilts or twists it).

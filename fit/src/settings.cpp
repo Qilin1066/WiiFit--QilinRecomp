@@ -25,7 +25,8 @@ constexpr const char* kControlNames[kControlCount] = {
     "b", "c", "z", "stick_up", "stick_down", "stick_left", "stick_right",
     "swing_left", "swing_right", "swing_up", "swing_down", "thrust", "nunchuk_thrust", "flick", "shake",
     "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre",
-    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button", "board_mouse"};
+    "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button", "board_mouse",
+    "left_foot_off", "right_foot_off", "hips_clockwise", "hips_anticlockwise", "jog", "nunchuk_plug"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
@@ -35,7 +36,10 @@ constexpr const char* kControlLabels[kControlCount] = {
     "Hold sideways (switch)", "Point at the middle",
     "Board: lean left", "Board: lean right", "Board: lean forward", "Board: lean back",
     "Board: step off", "Board: push down (land, stand up fast)", "Board: power button",
-    "Board: lean with the mouse (hold)"};
+    "Board: lean with the mouse (hold)",
+    "Board: left foot off (step down)", "Board: right foot off (step down)",
+    "Board: circle the hips clockwise (hula)", "Board: circle the hips anticlockwise (hula)",
+    "Run in place (the remote in a pocket)", "Plug in or unplug the Nunchuk"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
@@ -191,8 +195,10 @@ Settings default_settings() {
     s.controls[kCtlMinus] = {pad(host::kPadBack), key("Backspace")};
     s.controls[kCtlHome] = {pad(host::kPadGuide), key("H")};
     s.controls[kCtlB] = {pad(host::kPadB), {Binding::kMouse, host::kPadMouseRight, {}}, key("Left Shift")};
-    s.controls[kCtlC] = {pad(host::kPadLB), key("C")};
-    s.controls[kCtlZ] = {pad(host::kPadRB), key("Z")};
+    // (The Nunchuk's buttons on keys of their own: the shoulder buttons, Z and C are the board's feet,
+    // which stepping exercises want at hand, and no exercise presses C or Z.)
+    s.controls[kCtlC] = {key("[")};
+    s.controls[kCtlZ] = {key("]")};
     // (The Nunchuk's stick keys are free: the games don't use the Nunchuk, and WASD lean on the board.)
     s.controls[kCtlStickUp] = {};
     s.controls[kCtlStickDown] = {};
@@ -221,6 +227,12 @@ Settings default_settings() {
     s.controls[kCtlPushDown] = {pad(host::kPadRT), key("Left Ctrl")};
     s.controls[kCtlBoardButton] = {key("B")};
     s.controls[kCtlBoardMouse] = {key("M")};
+    s.controls[kCtlLeftFootOff] = {pad(host::kPadLB), key("Z")};
+    s.controls[kCtlRightFootOff] = {pad(host::kPadRB), key("C")};
+    s.controls[kCtlHipsClockwise] = {key(".")};
+    s.controls[kCtlHipsAnticlockwise] = {key(",")};
+    s.controls[kCtlJog] = {key("P")};
+    s.controls[kCtlNunchukPlug] = {key("N")};
     return s;
 }
 
@@ -240,6 +252,7 @@ void set_original_display(Settings& s, bool original) {
         s.fsr3_frame_generation = false;
         s.true_color = false;
         s.lod_bias = 0;
+        s.draw_distance = 1;  // (the console's far plane: the comparison drew the enhanced one)
         s.frame_rate = FrameRate::original;
         s.texture_load = false;
         s.aspect_w = 0;
@@ -261,6 +274,7 @@ void set_original_display(Settings& s, bool original) {
     s.fsr3_frame_generation = enhanced->fsr3_frame_generation;
     s.true_color = enhanced->true_color;
     s.lod_bias = enhanced->lod_bias;
+    s.draw_distance = enhanced->draw_distance;
     s.frame_rate = enhanced->frame_rate;
     s.texture_load = enhanced->texture_load;
     s.aspect_w = enhanced->aspect_w;
@@ -533,8 +547,12 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "fsr3_frame_generation") {
                 if (!boolean(s.fsr3_frame_generation)) return false;
             } else if (name == "draw_distance") {
-                if (!number(s.draw_distance, 1, 16)) return false;
-                if (s.draw_distance & (s.draw_distance - 1)) return fail("draw_distance is 1, 2, 4, 8 or 16");
+                // (Kept only once it passes, as anisotropy: a 3 left behind was used, written back, and failed
+                // the file again at every start.)
+                unsigned distance = 1;
+                if (!number(distance, 1, 16)) return false;
+                if (distance & (distance - 1)) return fail("draw_distance is 1, 2, 4, 8 or 16");
+                s.draw_distance = distance;
             } else if (name == "texture_lod_bias") {
                 // A decimal in quarters, -2 to +2: "-0.5", "1", "0.25" (as Billy Hatcher's).
                 std::istringstream input(v);
@@ -577,10 +595,16 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         }
         if (section == "console") {
             if (name == "language") {
-                if (!number(s.language, 1, 5)) {
-                    errors.pop_back();  // (number's own sentence: this one says what the numbers are)
-                    return fail("language is 1 (English), 2 (German), 3 (French), 4 (Spanish) or 5 (Italian)");
+                // (SC's codes, 0 to 9: a European disc has Dutch, 6, which was refused; Japanese 0 and Korean 9
+                // are their discs' own.)
+                unsigned code = 1;
+                const size_t said = errors.size();
+                if (!number(code, 0, 9) || code == 7 || code == 8) {
+                    errors.resize(said);  // (number's own sentence: this one says what the numbers are)
+                    return fail("language is 0 (Japanese), 1 (English), 2 (German), 3 (French), 4 (Spanish), 5 (Italian), "
+                                "6 (Dutch) or 9 (Korean)");
                 }
+                s.language = code;
             } else if (name == "widescreen") {
                 if (!boolean(s.widescreen)) return false;
             } else if (name == "sound") {
@@ -606,6 +630,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         }
         if (name == "board_weight") { if (!number(s.board_weight, 20, 150)) return false; return true; }
         if (name == "board_motion") { if (!boolean(s.board_motion)) return false; return true; }
+        if (name == "jog_pace") { if (!number(s.jog_pace, 100, 220)) return false; return true; }
         if (name == "nunchuk") {
             if (v == "game") s.nunchuk = 0;
             else if (v == "always") s.nunchuk = 1;
@@ -661,6 +686,20 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             // (A section that isn't one: what follows it belongs to none, until the next.)
             if (trim(line).starts_with('[')) section = "?";
         }
+    }
+    // A control added since a file was written (the first of them kCtlLeftFootOff: later ones go after it)
+    // keeps its defaults, but not an input the file gives another control: an older file's C (the
+    // Nunchuk's) also lifted the board's right foot. (An older control the file leaves out keeps all of
+    // its defaults, as it always has.)
+    for (unsigned c = kCtlLeftFootOff; c < kControlCount; ++c) {
+        if (seen.contains(std::string("controls.") + kControlNames[c])) continue;
+        std::erase_if(s.controls[c], [&](const Binding& b) {
+            for (unsigned o = 0; o < kControlCount; ++o)
+                if (o != c && seen.contains(std::string("controls.") + kControlNames[o]) &&
+                    std::find(s.controls[o].begin(), s.controls[o].end(), b) != s.controls[o].end())
+                    return true;
+            return false;
+        });
     }
     {
         std::string* chosen[4] = {&s.controller1, &s.controller2, &s.controller3, &s.controller4};
@@ -840,7 +879,8 @@ std::string settings_text(const Settings& s) {
         "#   first controller   player one has the keyboard and mouse, the controller is the second Wii Remote\n"
         "second_player = " + std::string(s.second_player == 1 ? "second controller" : s.second_player == 2 ? "first controller" : "off") + "\n"
         "#                      (players three and four: the next controllers to have a button pressed)\n"
-        "# A Nunchuk in each Wii Remote: always, or game or never (none: Wii Fit's exercises don't use one).\n"
+        "# A Nunchuk in each Wii Remote: always, never, or game: unplugged until nunchuk_plug (N) plugs it in or a\n"
+        "# Nunchuk punch does (Rhythm Boxing asks for one; Jogging asks for none: N again unplugs it).\n"
         "nunchuk = " + std::string(s.nunchuk == 1 ? "always" : s.nunchuk == 2 ? "never" : "game") + "\n"
         "# A controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con) is the Wii Remote's\n"
         "# accelerometer and MotionPlus, and points by turning it.\n"
@@ -852,6 +892,8 @@ std::string settings_text(const Settings& s) {
         "board_weight = " + std::to_string(s.board_weight) + "\n"
         "# Player one's motion controller, held flat, leans the simulated board as it's tilted (20 degrees all the way).\n"
         "board_motion = " + b(s.board_motion) + "\n"
+        "# Running in place with the jog control (the remote in a pocket: Jogging), in steps a minute (100-220).\n"
+        "jog_pace = " + std::to_string(s.jog_pace) + "\n"
         "# The Wii Remote. Each of its controls takes a list of inputs, separated by commas; an empty list leaves\n"
         "# it unused. The settings menu's Controls page sets them by pressing them.\n"
         "#   pad:<button>  a gamepad's button by an Xbox pad's names: Up Down Left Right A B X Y Start Back Guide\n"
@@ -880,7 +922,8 @@ std::string settings_text(const Settings& s) {
     t += "\n"
          "[console]\n"
          "# What the game reads as the Wii's own settings, from the next start.\n"
-         "# language: 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (a USA disc has 1, 3 and 4).\n"
+         "# language: 0 Japanese, 1 English, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Dutch, 9 Korean (a USA disc\n"
+         "# has 1, 3 and 4; a European one 1 to 6).\n"
          "language = " + std::to_string(s.language) + "\n"
          "# widescreen: 16:9; false, 4:3.\n"
          "widescreen = " + b(s.widescreen) + "\n"

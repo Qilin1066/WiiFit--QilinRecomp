@@ -13,6 +13,13 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Simulated Balance Board: the feet step down onto the floor one at a time (LB and RB, or Z and C: the board keeps the other foot's share, centred on it), for Step Basics and the other step exercises; the hips circle while `.` or `,` is held (Hula Hoop).
+- Jogging: `P` runs in place with the Wii Remote in a pocket (a jolt each footfall, a sway each stride) at the *Running pace* set on the Controls page (`jog_pace`, steps a minute).
+- Nunchuk: with `nunchuk = game` it is plugged in by `N` or by a Nunchuk punch (Rhythm Boxing asks for it) and unplugged by `N` again (Jogging asks for no extension); it was never plugged in, so Rhythm Boxing couldn't start without changing the setting. The Nunchuk's C and Z moved to `[` and `]` (the shoulder buttons and Z, C are the feet).
+- Settings: a control added since the file was written no longer takes an input the file gives another control as well.
+- Real Balance Board: a calibration that couldn't be read as the board connected is read again every two seconds for a minute; the board stayed simulated until turned off and on.
+- Settings: `language` takes Dutch (6) and Korean (9) as well, and the Display page offers them; a refused `draw_distance` is no longer kept, and the Original preset compares at the console's draw distance.
+
 ## [0.2.5] - 2026-12-21
 
 - Expand disc inputs and graphics controls for Wii Fit and Wii Fit Plus.

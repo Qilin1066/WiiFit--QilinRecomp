@@ -96,6 +96,17 @@ double simulated_weight(unsigned weight, double off, double push) {
     return std::clamp(weight, 20u, 150u) * (1.0 - std::clamp(off, 0.0, 1.0)) * (1.0 + 0.5 * std::clamp(push, 0.0, 1.0));
 }
 
+double feet_share(double left_off, double right_off, double& x) {
+    const double l = 1 - std::clamp(left_off, 0.0, 1.0), r = 1 - std::clamp(right_off, 0.0, 1.0);
+    x = l + r > 0 ? kFootX * (r - l) / (l + r) : 0;
+    return (l + r) / 2;
+}
+
+void hip_circle(double turns, double& x, double& y) {
+    const double a = 2 * 3.14159265358979323846 * (turns - std::floor(turns));
+    x = kHipRadius * std::sin(a), y = kHipRadius * std::cos(a);
+}
+
 bool parse_extension(std::span<const uint8_t> data, Reading& out) {
     if (data.size() < 11) return false;
     for (size_t s = 0; s < 4; ++s) out.press[s] = static_cast<uint16_t>(data[2 * s] << 8 | data[2 * s + 1]);

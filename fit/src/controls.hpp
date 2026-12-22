@@ -80,6 +80,10 @@ private:
         uint32_t board_motion_instance = 0;
         motion::Vec3 pad_gravity{0, 1, 0};
         float board_off = 0, board_push = 0;  // stepped off and pushing down (0 to 1), at the last update
+        float foot_off[2] = {0, 0};           // the left and right feet off the board (0 to 1), likewise
+        double hip_turns = 0;                 // the hips' circle (turns from the front)
+        double board_seconds = -1;            // the game's time at the last update (the circle's step)
+        bool nunchuk_in = false;              // plugged in by its control (nunchuk = game)
     };
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];

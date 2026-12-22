@@ -38,6 +38,8 @@ board_replace([=[
     bool m_bQilinBoardMemorySent;
     Uint8 m_rgucQilinBoardMemory[QILIN_WII_BOARD_MEMORY];
     Uint32 m_unQilinBoardReports;
+    Uint64 m_ulQilinBoardRetry;
+    unsigned m_unQilinBoardTries;
 } SDL_DriverWii_Context;]=])
 
 board_replace("static EWiiExtensionControllerType ReadExtensionControllerType(SDL_HIDAPI_Device *device)\n{" [=[
@@ -59,7 +61,12 @@ static void QilinReadBoardMemory(SDL_DriverWii_Context *ctx)
                    (r[3] & 0x0F) == 0 && r[4] == 0x00 && r[5] == blocks[i];
         }
         if (!read) {
-            SDL_Log("Wii Balance Board: reading its calibration at %06X failed", 0xA40000 | blocks[i]);
+            // (Said the first time and the last: it's asked again every two seconds, for a minute.)
+            if (ctx->m_unQilinBoardTries == 0 || ctx->m_unQilinBoardTries == 30) {
+                SDL_Log("Wii Balance Board: reading its calibration at %06X failed%s", 0xA40000 | blocks[i],
+                        ctx->m_unQilinBoardTries ? ": no more tries (turn the board off and connect it again)" : "; trying again");
+            }
+            ++ctx->m_unQilinBoardTries;
             return;
         }
         n = (r[3] >> 4) + 1;
@@ -69,6 +76,10 @@ static void QilinReadBoardMemory(SDL_DriverWii_Context *ctx)
         SDL_memcpy(ctx->m_rgucQilinBoardMemory + blocks[i], r + 6, n);
     }
     ctx->m_bQilinBoardMemory = true;
+    if (ctx->m_unQilinBoardTries) {
+        SDL_Log("Wii Balance Board: its calibration read at the %u%s try", ctx->m_unQilinBoardTries + 1,
+                ctx->m_unQilinBoardTries == 1 ? "nd" : ctx->m_unQilinBoardTries == 2 ? "rd" : "th");
+    }
 }
 
 static EWiiExtensionControllerType ReadExtensionControllerType(SDL_HIDAPI_Device *device)
@@ -122,6 +133,18 @@ static void HandleButtonData(SDL_DriverWii_Context *ctx, SDL_Joystick *joystick,
     if (ctx->m_bQilinBoard) {
         QilinSendBoard(ctx, joystick, data);
     }]=])
+
+# A calibration that couldn't be read as the board connected (a reply lost, the link still settling) is
+# asked for again every two seconds, for a minute: the board stayed simulated until turned off and on.
+board_replace([=[
+    if (now >= (ctx->m_ulLastInput + INPUT_WAIT_TIMEOUT_MS)) {]=] [=[
+    if (joystick && ctx->m_bQilinBoard && !ctx->m_bQilinBoardMemory && ctx->m_unQilinBoardTries <= 30 &&
+        now >= ctx->m_ulQilinBoardRetry) {
+        ctx->m_ulQilinBoardRetry = now + 2000;
+        QilinReadBoardMemory(ctx);
+        ctx->m_ulLastInput = SDL_GetTicks(); // (the reads' replies were input)
+    }
+    if (now >= (ctx->m_ulLastInput + INPUT_WAIT_TIMEOUT_MS)) {]=])
 
 file(WRITE "${wii_driver}" "${wii_source}")
 file(WRITE "${qilin_wii_stamp}" "${qilin_wii_patches}")  # (wii-remote.cmake's: which patches it holds)

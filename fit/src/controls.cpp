@@ -201,8 +201,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (now_scene >= 0) rt::log("scene %d (0x%X)", now_scene, static_cast<unsigned>(now_scene));
         scene_ = now_scene;
     }
-    // The Nunchuk: plugged in when the settings say so (Wii Fit's exercises don't use it).
-    const bool nunchuk = s.nunchuk == 1;
+    // The Nunchuk: always, never, or as each player plugs it in (the game's usual: unplugged until the
+    // Nunchuk control or a Nunchuk punch plugs it in, as Rhythm Boxing asks; the control unplugs it again).
+    if (s.nunchuk != 0)
+        for (Player& p : players_) p.nunchuk_in = false;
     const uint32_t all = display ? display->buttons() : 0;
     const uint32_t mouse = all & (host::kPadClick | host::kPadMouseRight | host::kPadMouseMiddle);
     float mx = 0, my = 0;
@@ -231,6 +233,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         Player& pl = players_[i];
         RemoteInput& r = out[i];
         const int at = place[i];
+        bool nunchuk = s.nunchuk == 1 || (s.nunchuk == 0 && pl.nunchuk_in);
         const bool keyboard = i == 0;  // the keyboard and mouse are player one's
         host::PadState ps = display && at != -2 ? display->pad_state(at) : host::PadState{};
         host::WiiRemoteState wii = display && at != -2 ? display->wii_remote(at) : host::WiiRemoteState{};
@@ -296,6 +299,15 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             wii = {};
         }
         const uint64_t pressed = held & ~pl.held_before;  // (pressed since the last update)
+        // Plugged in or out by its control, and in by a punch with it (as the game's usual only; a real
+        // remote's own Nunchuk is what's plugged in there).
+        if (s.nunchuk == 0 && !real.present) {
+            if (pressed & bit(kCtlNunchukPlug)) pl.nunchuk_in = !pl.nunchuk_in;
+            else if (pressed & bit(kCtlNunchukThrust)) pl.nunchuk_in = true;
+            if (pl.nunchuk_in != nunchuk) rt::log("player %zu: the Nunchuk %s", i + 1, pl.nunchuk_in ? "plugged in" : "unplugged");
+            nunchuk = pl.nunchuk_in;
+            r.nunchuk = nunchuk;
+        }
 
         // The buttons: the cross pad as the player sees it.
         const auto on = [&](Control c) { return (held & bit(c)) != 0; };
@@ -451,6 +463,10 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (on(kCtlTiltForward)) tilt -= static_cast<float>(kTiltFull);
         if (stick_holds) tilt -= ps.left_y * static_cast<float>(kTiltFull);
         r.tilt = pl.real ? 0.0f : std::clamp(tilt, static_cast<float>(-kTiltFull), static_cast<float>(kTiltFull));
+        // Running in place (the remote in a pocket, Jogging): steps a second, at the pace set, a trigger
+        // down to half of it as it's pressed less.
+        if (const float jog = level(kCtlJog); jog > 0)
+            r.jog = static_cast<float>(std::clamp(s.jog_pace, 100u, 220u)) / 60.0f * (0.5f + 0.5f * jog);
 
         // The simulated board, player one's: the centre of balance from the left stick and the lean keys,
         // the weight the settings' less what stepping off takes (the left trigger: as far as pressed) and
@@ -467,6 +483,21 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             // The mouse, held: half the picture from where it was pressed is all the way (the
             // mouse's place is -1 to 1 across the picture: twice that was a quarter of it).
             if (mouse_leans) bx = pl.mouse_x - pl.lean_x0, by = pl.mouse_y - pl.lean_y0;
+            // The hips circled, while held (Hula Hoop): round once in 0.7 s, a trigger slower as it's pressed less.
+            {
+                const float cw = level(kCtlHipsClockwise), acw = level(kCtlHipsAnticlockwise);
+                const double dt = pl.board_seconds >= 0 ? std::clamp(seconds - pl.board_seconds, 0.0, 0.1) : 0.0;
+                if (cw > 0 || acw > 0) {
+                    pl.hip_turns += (cw - acw) * dt / 0.7;
+                    double hx = 0, hy = 0;
+                    board::hip_circle(pl.hip_turns, hx, hy);
+                    const float reach = std::max(cw, acw);
+                    bx += static_cast<float>(hx) * reach, by += static_cast<float>(hy) * reach;
+                } else {
+                    pl.hip_turns = 0;  // (each circle starts at the front)
+                }
+                pl.board_seconds = seconds;
+            }
 #if defined(QILIN_ANDROID)
             // The touch controls' Lean pad, where it leans further than the rest.
             if (std::fabs(touch.lean_x) > std::fabs(bx)) bx = touch.lean_x;
@@ -502,8 +533,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             board_out.x = std::clamp(bx, -1.0f, 1.0f), board_out.y = std::clamp(by, -1.0f, 1.0f);
             // While the controls wait to be let go (the menu closed, the focus back), the player stays
             // where they stood: one stepped off isn't put back on the board for that moment.
-            if (!wait_release_) pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
-            board_out.weight = board::simulated_weight(s.board_weight, pl.board_off, pl.board_push);
+            if (!wait_release_) {
+                pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
+                pl.foot_off[0] = level(kCtlLeftFootOff), pl.foot_off[1] = level(kCtlRightFootOff);
+            }
+            // A foot stepped down onto the floor: the floor takes its share, and the centre goes over to
+            // the foot still on the board (Step Basics' steps up and down, one at a time).
+            double foot_x = 0;
+            const double share = board::feet_share(pl.foot_off[0], pl.foot_off[1], foot_x);
+            board_out.x = std::clamp(board_out.x + static_cast<float>(foot_x), -1.0f, 1.0f);
+            board_out.weight = board::simulated_weight(s.board_weight, 1 - (1 - pl.board_off) * share, pl.board_push);
             board_out.button = on(kCtlBoardButton);
         }
 

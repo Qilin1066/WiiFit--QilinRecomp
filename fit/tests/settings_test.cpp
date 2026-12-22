@@ -37,7 +37,7 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
-        a.board_weight != b.board_weight || a.board_motion != b.board_motion)
+        a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace)
         return false;
     for (unsigned c = 0; c < fit::kControlCount; ++c) {
         if (a.controls[c].size() != b.controls[c].size()) return false;
@@ -285,6 +285,24 @@ int main() {
               "true colour: off in the original preset alone, and a key of its own");
     }
     {
+        // An older file names the Nunchuk's C and Z on the pad's shoulder buttons and the C and Z keys, and
+        // none of the board's feet: the feet keep their other defaults, not those inputs as well.
+        fit::Settings old;
+        std::string e;
+        check(fit::parse_settings("[controls]\nc = pad:LB, key:C\nz = pad:RB, key:Z\n", old, e) &&
+                  old.controls[fit::kCtlLeftFootOff].empty() && old.controls[fit::kCtlRightFootOff].empty() &&
+                  old.controls[fit::kCtlC].size() == 2 && old.controls[fit::kCtlNunchukPlug] == d.controls[fit::kCtlNunchukPlug],
+              "a control added since the file was written doesn't share an input the file gives another");
+        fit::Settings mine;
+        check(fit::parse_settings("[controls]\nleft_foot_off = key:C\nc = key:C\n", mine, e) &&
+                  mine.controls[fit::kCtlLeftFootOff].size() == 1 && mine.controls[fit::kCtlC].size() == 1,
+              "an input the file itself gives two controls stays on both");
+        fit::Settings pace;
+        check(!fit::parse_settings("[controls]\njog_pace = 99\n", pace, e) && fit::parse_settings("[controls]\njog_pace = 220\n", pace, e) &&
+                  pace.jog_pace == 220,
+              "the running pace is kept to 100-220 steps a minute");
+    }
+    {
         fit::Settings s = d;
         s.fullscreen = true, s.monitor = "DELL U2720Q", s.scaling = qilin::host::Scaling::integer;
         s.smooth = false, s.look = qilin::host::Look::crt, s.scanlines = 80, s.mask = 0, s.scale = 5, s.anisotropy = 8, s.msaa = 8, s.fsr3 = fit::Fsr3::balanced, s.fsr3_frame_generation = true;
@@ -299,7 +317,7 @@ int main() {
         s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
         s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
-        s.board = 0, s.board_weight = 75, s.board_motion = true;
+        s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190;
         for (unsigned c = 0; c < fit::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
         s.controls[fit::kCtlOne] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
         fit::Settings back;
@@ -389,7 +407,23 @@ int main() {
     }
     check(error_of("[display]\nlook = vhs\n").find("look is plain or crt") != std::string::npos, "an unknown look");
     check(error_of("[display]\nscanlines = 101\n").find("from 0 to 100") != std::string::npos, "scanlines out of range");
-    check(error_of("[console]\nlanguage = 0\n").find("language is 1 (English)") != std::string::npos, "a language not on the disc");
+    check(error_of("[console]\nlanguage = 7\n").find("language is 0 (Japanese)") != std::string::npos, "a language no disc has");
+    {
+        fit::Settings dutch;
+        std::string e;
+        check(fit::parse_settings("[console]\nlanguage = 6\n", dutch, e) && dutch.language == 6, "Dutch, a European disc's, is taken");
+        fit::Settings deep;
+        check(!fit::parse_settings("[display]\ndraw_distance = 3\n", deep, e) && deep.draw_distance == 1, "a refused draw distance isn't kept");
+        std::vector<std::string> problems;
+        check(fit::parse_settings_keeping_going("[display]\ndraw_distance = 3\n", problems).draw_distance == 1,
+              "... nor when the rest of the file is read past it");
+        fit::Settings o = fit::default_settings();
+        o.draw_distance = 8;
+        fit::set_original_display(o, true);
+        const unsigned shown = o.draw_distance;
+        fit::set_original_display(o, false);
+        check(shown == 1 && o.draw_distance == 8, "Original draws at the console's distance, and gives the setting back");
+    }
     check(error_of("[controls]\nrumble = maybe\n").find("rumble is true or false") != std::string::npos, "a boolean that isn't");
     check(error_of("[controls]\nsecond_player = third controller\n").find("second_player is off") != std::string::npos, "a second player that isn't");
     {
@@ -541,7 +575,7 @@ int main() {
                   kept.controller1 == "same" && kept.controller2.empty(),
               "past its mistakes, every line that reads is kept; the others (and a whole unknown section) are the defaults");
         check(errors.size() == 5 && errors[0].rfind("line 3: vsync is true or false", 0) == 0, "and each mistake is told with its line: five of them");
-        check(error_of("[console]\nlanguage = 9\n").rfind("line 2: language is 1 (English)", 0) == 0, "one sentence for one mistake");
+        check(error_of("[console]\nlanguage = 12\n").rfind("line 2: language is 0 (Japanese)", 0) == 0, "one sentence for one mistake");
     }
     {
         // The file with mistakes: the game starts, the file as it was is kept beside it, and a clean one written.

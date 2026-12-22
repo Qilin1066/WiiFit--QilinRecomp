@@ -38,6 +38,10 @@ enum Control : unsigned {
     kCtlSwingLeft, kCtlSwingRight, kCtlSwingUp, kCtlSwingDown, kCtlThrust, kCtlNunchukThrust, kCtlFlick, kCtlShake,
     kCtlTwistLeft, kCtlTwistRight, kCtlTiltForward, kCtlTiltBack, kCtlSideways, kCtlRecentre,
     kCtlLeanLeft, kCtlLeanRight, kCtlLeanForward, kCtlLeanBack, kCtlStepOff, kCtlPushDown, kCtlBoardButton, kCtlBoardMouse,
+    // The board's feet, each off onto the floor while held (a step up or down: the weight shared with the
+    // floor, on the other foot's side); the hips circled (Hula Hoop); running in place with the remote in a
+    // pocket (Jogging); and the Nunchuk plugged in or out (Rhythm Boxing asks for it, Jogging for none).
+    kCtlLeftFootOff, kCtlRightFootOff, kCtlHipsClockwise, kCtlHipsAnticlockwise, kCtlJog, kCtlNunchukPlug,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"
@@ -138,8 +142,8 @@ struct Settings {
     // keyboard and mouse; 2 the first controller, player one on the keyboard and mouse alone.
     // With 1 or 2, players three and four too: the next controllers to join.
     unsigned second_player = 0;
-    // A Nunchuk in each Wii Remote: 0 the game's usual (Wii Sports: plugged in for Boxing,
-    // out again after; Resort: yes, for Archery, Cycling, ...; Wii Play: no), 1 always, 2 never.
+    // A Nunchuk in each Wii Remote: 0 as the game asks (unplugged until the Nunchuk control plugs it
+    // in, or a Nunchuk punch does: Rhythm Boxing asks for one, Jogging for none), 1 always, 2 never.
     unsigned nunchuk = 0;
     // A controller with motion sensors moves its Wii Remote (and points with it).
     bool motion_controls = true;
@@ -151,6 +155,8 @@ struct Settings {
     // Player one's motion controller, held flat, leans the simulated board as it's tilted
     // (20 degrees all the way).
     bool board_motion = false;
+    // Running in place (the jog control, the remote in a pocket): steps a minute (100-220).
+    unsigned jog_pace = 160;
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Wii's own settings
     unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)
