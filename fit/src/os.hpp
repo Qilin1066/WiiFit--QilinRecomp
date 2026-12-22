@@ -64,6 +64,9 @@ void on_wpar_write(void (*reset)());
 // The guest's time base: 60.75 MHz (a quarter of the bus clock) since boot,
 // less the time the game spent paused.
 uint64_t time_base();
+// The date as the game reads it (OSGetTime): the time base, and the time left out of it (the menu's
+// pauses, the PC asleep) once that reaches a minute.
+uint64_t date_base();
 
 // FIT_REPLAY=1: the same run every time, to compare two builds by
 // (FIT_PICTURE_HASHES; docs/testing.md). The time base is the guest's

@@ -122,6 +122,20 @@ std::array<Run, 3> runs(Layout l, size_t& count) {
     }
     return {};
 }
+// A guest block's word (its offset, as a timed update names it) in the struct's words: past the parts
+// the version's block leaves out. kPbWords for one past the block's end. (The offset was taken as the
+// struct's own: in a block without the filter's words, an update from the remote's fields on landed in
+// the unused filter and the field never changed.)
+size_t struct_word(Layout l, size_t guest_word) {
+    size_t n = 0, seen = 0;
+    const auto r = runs(l, n);
+    for (size_t i = 0; i < n; ++i) {
+        const size_t words = r[i].end - r[i].begin;
+        if (guest_word < seen + words) return r[i].begin + (guest_word - seen);
+        seen += words;
+    }
+    return kPbWords;
+}
 // Each halfword's two bytes swapped (big-endian memory to the host's words, and back), four at a
 // time: a byte at a time, the blocks' reading and writing were half of the mixer's time.
 void swap_halves(u16* w, size_t n) {
@@ -488,8 +502,8 @@ void process_list(Cpu& c, uint32_t a) {
                 const unsigned n = counts[ms];
                 if (first < 32 && n <= 32 - first)
                     for (unsigned i = first; i < first + n; ++i) {
-                        const u16 off = upd[2 * i], value = upd[2 * i + 1];
-                        if (off < kPbWords) {
+                        const u16 value = upd[2 * i + 1];
+                        if (const size_t off = struct_word(g_version->layout, upd[2 * i]); off < kPbWords) {
                             u16 w[kPbWords];
                             std::memcpy(w, &pb, sizeof pb);
                             w[off] = value;
@@ -646,6 +660,7 @@ void output_remotes(Cpu& c, const uint32_t* addr) {
 }
 
 u16 g_list[512];
+uint16_t g_list_size = 0;  // the halfwords the list mailed holds
 
 void run_list(Cpu& c) {
     // The two numberings: the old one has a separate "PB address" command and
@@ -657,7 +672,8 @@ void run_list(Cpu& c) {
     unsigned i = 0;
     uint32_t pb = 0;
     const auto next = [&] {
-        if (i >= std::size(g_list)) rt::fatal(&c, "an AX command list runs past 512 halfwords");
+        // (Within the list sent: past it, an earlier and longer list's stale commands ran.)
+        if (i >= g_list_size) rt::fatal(&c, "an AX command list runs past its %u halfwords without an end", unsigned(g_list_size));
         return g_list[i++];
     };
     const auto addr = [&] {
@@ -717,7 +733,6 @@ void run_list(Cpu& c) {
 
 enum class State { ListSize, ListAddress, NextTask, Upload };
 State g_state = State::ListSize;
-uint16_t g_list_size = 0;
 
 }  // namespace
 

@@ -195,7 +195,13 @@ void vreport(Cpu* c, const char* format, va_list args) {
     line += format;
     line += '\n';
     vemit(line.c_str(), args);
+    // (A report from a guest thread without its CPU named, fatal(nullptr, ...) deep in a replacement: that
+    // thread's own registers as last written back, which had no stack at all.)
     if (c) backtrace(*c);
+    else if (tl_cpu && g) {
+        emit("  the guest's thread here (its registers as last written back):\n");
+        backtrace(*tl_cpu);
+    }
     flush_all();
 }
 

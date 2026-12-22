@@ -84,9 +84,58 @@ void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
 
 void OSRegisterVersion(Cpu& c) { rt::log("%s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3]))); }
 
-void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format isn't expanded
-    rt::fatal(&c, "OSPanic in %s:%u: %s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4],
-              reinterpret_cast<const char*>(rt::guest_ptr(c.r[5])));
+// A guest's printf format with its integer and string arguments from r6 on (as the SDK's variadic
+// calls pass them, after the file and line), into text. Floating point is shown as written.
+std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
+    std::string out;
+    const auto text = [](uint32_t at) {
+        std::string s;
+        for (uint32_t i = 0; at && i < 512; ++i) {
+            const char ch = static_cast<char>(*rt::guest_ptr(at + i));
+            if (!ch) break;
+            s += ch;
+        }
+        return s;
+    };
+    const std::string f = text(format);
+    unsigned arg = first_arg;
+    const auto next = [&]() -> uint32_t { return arg <= 10 ? c.r[arg++] : 0; };
+    for (size_t i = 0; i < f.size(); ++i) {
+        if (f[i] != '%') {
+            out += f[i];
+            continue;
+        }
+        size_t j = i + 1;
+        while (j < f.size() && std::strchr("-+ #0123456789.lhz", f[j])) ++j;
+        if (j >= f.size()) break;
+        const char conv = f[j];
+        std::string spec = f.substr(i, j - i);
+        std::erase_if(spec, [](char ch) { return ch == 'l' || ch == 'h' || ch == 'z'; });
+        char piece[256];
+        if (conv == '%') {
+            out += '%';
+        } else if (conv == 's') {
+            out += text(next());
+        } else if (std::strchr("diuxXoc", conv)) {
+            spec += conv;
+            const uint32_t v = next();
+            if (conv == 'd' || conv == 'i') std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<int>(v));
+            else std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<unsigned>(v));
+            out += piece;
+        } else if (conv == 'p') {
+            std::snprintf(piece, sizeof piece, "%08X", next());
+            out += piece;
+        } else {
+            out += f.substr(i, j - i + 1);  // (%f and the like: as written)
+        }
+        i = j;
+    }
+    return out;
+}
+
+void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format filled in from its arguments (r6 on)
+    const std::string message = guest_format(c, c.r[5], 6);
+    rt::fatal(&c, "OSPanic in %s:%u: %s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4], message.c_str());
 }
 
 // ---- the reset and power buttons: the window's close button will be POWER.
@@ -225,7 +274,7 @@ void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
 
 // ---- time: the time base counts at a quarter of the bus clock, from 1 January 2000 (time_base).
 void OSGetTime(Cpu& c) {
-    const uint64_t t = time_base();
+    const uint64_t t = date_base();
     c.r[3] = static_cast<uint32_t>(t >> 32);
     c.r[4] = static_cast<uint32_t>(t);
 }
@@ -562,6 +611,26 @@ uint64_t time_base() {
     return g_epoch + ns / 4000u * 243u + ns % 4000u * 243u / 4000u;
 }
 
+uint64_t date_base() {
+    const uint64_t t = time_base();
+    if (replay()) return t;
+    // The time left out of the guest's clock (the menu's pauses, the PC asleep) is the date's all the same:
+    // put back once it reaches a minute, in one step, as a console's clock moves on under a long HOME Menu.
+    // Without it the game's date fell behind (Wii Fit's daily Body Test and calendar on the wrong day after
+    // a night asleep with the game open); OSGetTick and the alarms keep the steady clock.
+    static std::atomic<int64_t> applied{0};
+    int64_t ns = applied.load(std::memory_order_relaxed);
+    if (const int64_t left = g_clock.host_at(0); left - ns >= int64_t{60'000'000'000}) {
+        if (applied.compare_exchange_strong(ns, left, std::memory_order_relaxed)) {
+            rt::log("the game's date moves on %.0f s, the time it didn't run (its clock for timing stays as it was)",
+                    double(left - ns) / 1e9);
+            ns = left;
+        }
+    }
+    const auto u = static_cast<uint64_t>(std::max<int64_t>(ns, 0));
+    return t + u / 4000u * 243u + u % 4000u * 243u / 4000u;
+}
+
 namespace {
 void wake_clock();
 void ask_pause(bool& reason, bool on) {
@@ -827,9 +896,12 @@ bool run_pending(Cpu& c) {
         g_pending.pop_front();
         g_enabled = false;  // handlers run with interrupts off
         g_in_interrupt = true;
+        // (Put back however the work ends: a handler that cancels the thread it interrupted ends it with an
+        // exception, which left every later interrupt undelivered for the rest of the run.)
+        struct Done {
+            ~Done() { g_in_interrupt = false, g_enabled = true; }
+        } done;
         work(c);
-        g_in_interrupt = false;
-        g_enabled = true;
         ran = true;
     }
     if (ran) next_timer_deadline();  // handlers set timers (the next audio DMA): published for the poll clock

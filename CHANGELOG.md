@@ -27,6 +27,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Save history: old backups are thinned by local calendar day (a day boundary in UTC split a day's backups).
 - Graphics: the BP mask register applies to the next register write only, and a mask of 0 changes nothing; a display list calling another is skipped with a log line instead of stopping the game; recordings of EFB copies to textures no longer take the frame buffer's gamma.
 - The XFB picture shown from memory honours the frame buffer's stride (a width not a multiple of 16 slanted).
+- Clock: the date the game reads moves on with real time after the game was paused or the computer slept (the game's clock leaves the gap out, so its date fell behind).
+- Audio: the timed parameter updates of older AX versions land in the right fields (they were read as offsets in the full block).
+- Threads: a thread suspending or sleeping itself inside an interrupt handler switches at the handler's end; an interrupt handler that ends a thread no longer leaves interrupts off for good.
+- OSPanic messages show their format filled in; crash reports say "executing" for a jump to non-executable memory and give a guest backtrace when stopped outside a guest call.
 
 ## [0.2.5] - 2026-12-21
 

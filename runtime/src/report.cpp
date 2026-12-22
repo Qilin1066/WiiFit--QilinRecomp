@@ -56,7 +56,9 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                                                                             : "an exception";
     char what[160];
     if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %p", kind, r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+        std::snprintf(what, sizeof what, "%s (%s address %p) at %p", kind, r.ExceptionInformation[0] == 1   ? "writing"
+                                                                       : r.ExceptionInformation[0] == 8 ? "executing"
+                                                                                                        : "reading",
                       reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress);
     else
         std::snprintf(what, sizeof what, "%s (code %08lX) at %p", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress);
