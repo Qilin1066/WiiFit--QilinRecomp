@@ -37,12 +37,12 @@ void update_ui(bool settings, bool blocked) {
     if (settings) release();
 }
 bool take_menu_request() { return g_request.exchange(false); }
-void set_input(int buttons, int x, int y, int lean_x, int lean_y) {
+void set_input(uint32_t buttons, int x, int y, int lean_x, int lean_y) {
     const auto pack = [](int v) { return uint32_t(uint8_t(int8_t(std::clamp(v, -100, 100)))); };
-    g_buttons.store(uint32_t(buttons), std::memory_order_release);
+    g_buttons.store(buttons, std::memory_order_release);
     g_stick.store(pack(x) | (pack(y) << 8) | (pack(lean_x) << 16) | (pack(lean_y) << 24), std::memory_order_release);
 }
-void set_more(int more) { g_more.store(uint32_t(more), std::memory_order_release); }
+void set_more(uint32_t more) { g_more.store(more, std::memory_order_release); }
 void configure(bool touch, bool tap_a) {
     release();
     g_tap_a.store(tap_a);
@@ -66,11 +66,11 @@ int ui_state() { return (g_settings.load() ? 1 : 0) | (g_nunchuk.load(std::memor
 extern "C" {
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeTouch(JNIEnv*, jclass, jint buttons, jint x, jint y, jint lean_x,
                                                                     jint lean_y) {
-    fit::android_touch::set_input(buttons, x, y, lean_x, lean_y);
+    fit::android_touch::set_input(static_cast<uint32_t>(buttons), x, y, lean_x, lean_y);
 }
 // The overlay's controls past the first 32 (TouchControls.java).
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_TouchControls_nativeTouchMore(JNIEnv*, jclass, jint more) {
-    fit::android_touch::set_more(more);
+    fit::android_touch::set_more(static_cast<uint32_t>(more));
 }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeConfigure(JNIEnv*, jclass, jboolean touch, jboolean tap_a) {
     fit::android_touch::configure(touch, tap_a);

@@ -22,8 +22,9 @@ bool tap_clicks();
 void update_ui(bool settings, bool blocked);
 bool take_menu_request();  // the Settings button was pressed (once)
 // From the overlay (Android's UI thread).
-void set_input(int buttons, int x, int y, int lean_x, int lean_y);
-void set_more(int more);  // the controls past the first 32 (touch.hpp's kTouchMore bits)
+// The buttons are touch.hpp's kTouch bit masks (bit 31 the Nunchuk's plug: unsigned, as Java's int is converted).
+void set_input(uint32_t buttons, int x, int y, int lean_x, int lean_y);
+void set_more(uint32_t more);  // the controls past the first 32 (touch.hpp's kTouchMore bits)
 void configure(bool touch, bool tap_a);
 void set_resumed(bool resumed);
 void request_menu();
