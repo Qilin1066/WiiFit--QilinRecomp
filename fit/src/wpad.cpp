@@ -564,7 +564,9 @@ void WPADRead(Cpu& c) {
         out[0] = static_cast<uint8_t>(g_ch[ch].buttons >> 8), out[1] = static_cast<uint8_t>(g_ch[ch].buttons);
         out[0x28] = board::kDevice;
         board::pack_status(g_ch[ch].board_reading, out);
-        std::memcpy(rt::guest_ptr(s), out, g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A});
+        const size_t n = g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A};
+        if (!guest_range_ok(s, uint32_t(n))) return;  // (copied into the host's memory)
+        std::memcpy(rt::guest_ptr(s), out, n);
         // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
         // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
         // The games' own objects only in the builds whose description has the board log's addresses
@@ -633,6 +635,7 @@ void WPADRead(Cpu& c) {
     }
     uint8_t out[m::kStatusMax];
     const size_t n = m::pack_status(info, here(ch) ? g_ch[ch].sample : m::Sample{}, out);
+    if (!guest_range_ok(s, uint32_t(n))) return;  // (copied into the host's memory)
     std::memcpy(rt::guest_ptr(s), out, n);
 }
 

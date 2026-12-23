@@ -416,6 +416,14 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
             d.scissor[0] = sl, d.scissor[2] = std::max(1, sr - sl);
             d.scissor[1] = int(std::lround(float(d.scissor[1]) + dy));
         }
+        // A part drawn in perspective (a 3D icon, a Mii in its own small viewport): moved and squeezed
+        // as a viewport, not in clip space, where what is moved past [-1, 1] is clipped at the edge of
+        // its own viewport, cutting a strip off the side the icon moved towards.
+        if (f.states[d.state].projection[3][3] == 0.0f) {
+            d.viewport[0] = at + (d.viewport[0] - at) * k + dx, d.viewport[2] *= k;
+            d.viewport[1] += dy;
+            continue;
+        }
         // In clip space, before the flips: the anchor, and the move (x as the shader places it:
         // vx + (sign c + 1) vw / 2; y: vy + (1 - flip c) vh / 2).
         const float anchor = squeezed ? fl.sign * ((at - d.viewport[0]) / d.viewport[2] * 2 - 1) : 0.0f;

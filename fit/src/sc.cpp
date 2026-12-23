@@ -93,6 +93,10 @@ void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // (the screen burn-in reduct
 // The registered remotes (SCBtDeviceInfoArray*, 0x461 bytes: a count and 16 devices): none here,
 // the remotes are the host's controllers (wpad.cpp). Setting them is kept by nobody.
 void SCGetBtDeviceInfoArray(Cpu& c) {
+    if (!guest_range_ok(c.r[3], 0x461)) {  // (cleared through into the host's memory)
+        c.r[3] = 0;
+        return;
+    }
     std::memset(rt::guest_ptr(c.r[3]), 0, 0x461);
     c.r[3] = 1;
 }

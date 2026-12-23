@@ -477,7 +477,10 @@ void process_voice(Cpu& c, PB& pb, const BusPtrs& out, unsigned count) {
         }
         const unsigned n = count == kSamples ? kRemoteSamples : 6;
         s16 wm[kRemoteSamples];
-        pb.remote_src.frac = u16(resample([&](unsigned i) { return s[i]; }, wm, n, pb.remote_src.last, pb.remote_src.frac, 0x55555, 0, coefs));
+        // (The remote's 32 to 6 kHz step takes the coefficient ROM's first table, whatever table the
+        // voice's own rate selected: with dsp_coef.bin, each voice was decimated through its own.)
+        pb.remote_src.frac = u16(resample([&](unsigned i) { return s[i]; }, wm, n, pb.remote_src.last, pb.remote_src.frac, 0x55555, 0,
+                                          g_have_coefs ? g_coefs.data() : nullptr));
         Volume* v[8] = {&pb.remote_mixer.main0, &pb.remote_mixer.aux0, &pb.remote_mixer.main1, &pb.remote_mixer.aux1,
                         &pb.remote_mixer.main2, &pb.remote_mixer.aux2, &pb.remote_mixer.main3, &pb.remote_mixer.aux3};
         s16* d[8] = {&pb.remote_dpop.main0, &pb.remote_dpop.aux0, &pb.remote_dpop.main1, &pb.remote_dpop.aux1,
@@ -786,6 +789,13 @@ void start(uint32_t crc) {
         else
             rt::log("dsp: no dsp_coef.bin in the user folder: polyphase voices use a 4-tap cubic interpolator");
     }
+    // A microcode booted again (after a reset to the ROM) starts its mix afresh: the compressor's
+    // release, the master and aux volumes it ramps from and the buses were the old instance's, a dip
+    // or a ramp from a stale volume in its first frames.
+    g_compressor = 0;
+    g_last_main_volume = 0x8000;
+    for (u16& v : g_last_aux_volume) v = 0x8000;
+    g_bus = {};
     g_state = State::ListSize;
     dsp::push_mail(0xDCD10000, true);  // DSP_INIT
 }

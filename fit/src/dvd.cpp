@@ -260,7 +260,9 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
     if (it == g_by_start.end()) rt::fatal(&c, "DVD read from %09llX, which starts no file",
                                              static_cast<unsigned long long>(uint64_t{start} << 2));  // (past 4 GB on a dual-layer Wii disc)
     const Entry& e = g_fst[it->second];
-    if (uint64_t{offset} + length > ((uint64_t{e.size} + 31) & ~uint64_t{31}))
+    // (The SDK lets a read run up to 31 bytes past a file's end, whatever its size: rounding the size
+    // up to 32 allowed none past a file whose size was a multiple of 32, and stopped the game.)
+    if (uint64_t{offset} + length > uint64_t{e.size} + 31)
         rt::fatal(&c, "DVD read past the end of %s (%u bytes at %u)", e.path.c_str(), length, offset);
     if (length == 0) return 0;
     {  // (a read into anything but MEM1 or MEM2 ran on into the host's memory)

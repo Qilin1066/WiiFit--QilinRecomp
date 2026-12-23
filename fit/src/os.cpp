@@ -276,6 +276,8 @@ void PPCMthid2(Cpu& c) { g_hid2 = c.r[3]; }
 // ---- interrupts: one flag, as MSR[EE] is (os.hpp).
 bool g_enabled = false;
 std::deque<std::function<void(Cpu&)>> g_pending;
+// (The main thread posts too: the POWER button when the window closes. Taken under this lock.)
+std::mutex g_pending_lock;
 struct Timer {
     std::function<void()> poll;
     std::function<uint64_t()> deadline;
@@ -353,8 +355,13 @@ void PPCMtwpar(Cpu& c) {
 // ---- caches: the host's are coherent, so only dcbz's zeroing is left to do.
 void nothing(Cpu&) {}
 void DCZeroRange(Cpu& c) {
-    const uint32_t start = c.r[3] & ~31u, end = (c.r[3] + c.r[4] + 31) & ~31u;
-    if (c.r[4]) std::memset(rt::guest_ptr(start), 0, end - start);
+    const uint32_t start = c.r[3] & ~31u;
+    const uint64_t end = (uint64_t{c.r[3]} + c.r[4] + 31) & ~uint64_t{31};
+    if (!c.r[4]) return;
+    // (A range outside MEM1 and MEM2, or one wrapping past 4 GB, was zeroed in the host's memory.)
+    if (end - start > 0xFFFFFFFFu || !guest_range_ok(start, uint32_t(end - start)))
+        rt::fatal(&c, "DCZeroRange(%08X, %u) is outside the console's memory", c.r[3], c.r[4]);
+    std::memset(rt::guest_ptr(start), 0, size_t(end - start));
 }
 
 // ---- the locked cache: 16 KB at 0xE0000000 (the runtime backs it). Its DMA
@@ -620,6 +627,8 @@ void PPCMtmsr(Cpu& c) {
 // and to all ones) that the save data carries.
 void NETCalcCRC32(Cpu& c) {
     uint32_t crc = 0xFFFFFFFFu;
+    if (c.r[4] && !guest_range_ok(c.r[3], c.r[4]))  // (read the host's memory past the guest's)
+        rt::fatal(&c, "NETCalcCRC32(%08X, %u) reads outside the console's memory", c.r[3], c.r[4]);
     const uint8_t* p = rt::guest_ptr(c.r[3]);
     for (uint32_t i = 0; i < c.r[4]; ++i) {
         crc ^= p[i];
@@ -651,7 +660,13 @@ std::span<const rt::Provided> os_replacements() {
 
 uint32_t os_error_handler(uint32_t error) { return error < 17 ? g_error_handlers[error] : 0; }
 
-void post_interrupt(std::function<void(Cpu&)> work) { g_pending.push_back(std::move(work)); }
+void post_interrupt(std::function<void(Cpu&)> work) {
+    {
+        std::lock_guard l(g_pending_lock);
+        g_pending.push_back(std::move(work));
+    }
+    wake_idle();  // (a guest thread idling until its next deadline takes it now)
+}
 
 bool call_interrupt_handler(Cpu& c, uint32_t n) {
     if (g_mask & (0x80000000u >> n)) return false;
@@ -1036,7 +1051,10 @@ uint64_t next_timer_deadline() {
     bool exact;
     return next_timer_deadline(exact);
 }
-bool has_pending_interrupts() { return !g_pending.empty(); }
+bool has_pending_interrupts() {
+    std::lock_guard l(g_pending_lock);
+    return !g_pending.empty();
+}
 void set_interrupts_enabled(bool on) { g_enabled = on; }
 bool in_interrupt() { return g_in_interrupt; }
 
@@ -1048,9 +1066,14 @@ void poll_timers() {
 bool run_pending(Cpu& c) {
     poll_timers();
     bool ran = false;
-    while (!g_pending.empty()) {
-        auto work = std::move(g_pending.front());
-        g_pending.pop_front();
+    for (;;) {
+        std::function<void(Cpu&)> work;
+        {
+            std::lock_guard l(g_pending_lock);
+            if (g_pending.empty()) break;
+            work = std::move(g_pending.front());
+            g_pending.pop_front();
+        }
         g_enabled = false;  // handlers run with interrupts off
         g_in_interrupt = true;
         // (Put back however the work ends: a handler that cancels the thread it interrupted ends it with an

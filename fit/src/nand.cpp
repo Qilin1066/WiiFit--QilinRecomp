@@ -713,7 +713,9 @@ int32_t do_change_dir(const std::string& path) {
     if (odd_path(path)) return kInvalid;
     const std::string a = absolute(path);
     std::error_code ec;
-    if (!fs::is_directory(g_root / one_home(a).substr(1), ec)) return kNoExists;
+    // (Through host_path, as the folder was made: a name Windows can't hold is kept under its safe
+    // spelling, and changing into it looked for the raw one and found nothing.)
+    if (!fs::is_directory(host_path(a), ec)) return kNoExists;
     g_current = a;
     return kOk;
 }
@@ -820,7 +822,8 @@ void NANDInitBanner(Cpu& c) {
     rt::poke32(b, 0x5749424Eu);  // 'WIBN'
     rt::poke32(b + 4, c.r[4]);
     const auto copy = [](uint32_t to, uint32_t from) {
-        if (rt::peek16(from) == 0) {
+        // (No string, as a subtitle may be, or one outside guest RAM: a blank, not a read of address 0.)
+        if (!in_guest_ram(from, 64) || rt::peek16(from) == 0) {
             rt::poke16(to, 0x20);
             return;
         }

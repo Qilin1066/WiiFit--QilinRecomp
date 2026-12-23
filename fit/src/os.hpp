@@ -83,6 +83,13 @@ bool press_power_button();
 // the ubershader alone (none compiled meanwhile), and the scripted input is
 // sampled at each retrace (g_on_retrace, main.cpp) on the guest's thread.
 bool replay();
+// Guest RAM (MEM1 or MEM2, cached, uncached or physical) holds all of [at, at + size): a buffer the
+// game passes, checked before the host reads or writes it through rt::guest_ptr.
+inline bool guest_range_ok(uint32_t at, uint32_t size) {
+    const uint32_t a = at & 0x3FFFFFFFu;
+    const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && size <= hi - a; };
+    return at >= 0x80000000u && (inside(0, 0x01800000u) || inside(0x10000000u, 0x14000000u));
+}
 uint64_t replay_clock();  // its ticks so far, read without moving it (the watchdog's log)
 inline constexpr uint64_t kReplayReadTicks = 30;  // half a microsecond a reading
 // Called on the guest's thread at each retrace, its count just raised, before the game's callbacks.
