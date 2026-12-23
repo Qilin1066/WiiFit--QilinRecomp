@@ -72,7 +72,7 @@ inline DiscFolder find_disc_folder(std::filesystem::path given) {
         return {{}, {}, shown + " doesn't exist: give the folder you extracted the disc to. " + kHowToExtract};
     if (status.type() == std::filesystem::file_type::regular) {
         const std::string ext = lower(qilin::utf8_path(given.extension()));
-        static constexpr std::array<const char*, 8> kImages = {".iso", ".wbfs", ".rvz", ".wia", ".gcz", ".ciso", ".nkit", ".wad"};
+        static constexpr std::array<const char*, 10> kImages = {".iso", ".gcm", ".wbfs", ".rvz", ".wia", ".gcz", ".ciso", ".cso", ".nkit", ".wad"};
         for (const char* image : kImages)
             if (ext == image) return {{}, {}, shown + " is a disc image: the game runs from the disc's files, extracted. " + kHowToExtract};
         // sys/main.dol itself: its disc is two folders up.

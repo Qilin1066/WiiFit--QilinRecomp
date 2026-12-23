@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "compressed_disc.hpp"
+#include "raw_disc.hpp"
 
 namespace qilin {
 
@@ -257,7 +258,7 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     if (!fs::is_regular_file(image, ec)) return done(2, "Can't find the disc image " + shown(image) + ".");
     ImageFile file(image);
     if (!file.is_open()) return done(2, "Can't open " + name + ": " + std::strerror(errno) + ".");
-    uint8_t start[0x60] = {};
+    uint8_t start[0x100] = {};  // (to 0x61: a Wii disc's "encryption off")
     const size_t got = static_cast<size_t>(std::min<uint64_t>(file.size(), sizeof start));
     if (!file.read(0, std::span(start, got))) return done(2, "Can't read " + name + ".");
     const auto needs_dolphin = [&](std::string_view format) {
@@ -273,6 +274,10 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     uint64_t volume_size = 0;
     bool wii = false;
     std::optional<compressed::Partition> partition;
+    std::optional<raw_disc::Container> container;  // a plain ISO, CISO or WBFS file's disc
+    std::optional<raw_disc::Partition> plain;       // its game partition, when not encrypted
+    uint64_t disc_bytes = 0, partition_at = 0;
+    uint8_t container_header[0x100] = {};  // (the disc's header, out of the WBFS or CISO file)
     std::string kind;
     if (const auto format = compressed::detect(std::span(start, got))) {
         kind = std::string(compressed::name(*format));
@@ -299,6 +304,7 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
             const size_t index = *data;
             volume = [&c, index](uint64_t offset, std::span<uint8_t> bytes) { return c.read_partition(index, offset, bytes); };
             volume_size = partition->size();
+            partition_at = partition->offset;
             wii = true;
         } else if (c.disc_type() == compressed::DiscType::gamecube) {
             volume = disc;
@@ -306,12 +312,49 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
         } else {
             return done(2, name + " isn't a Wii or GameCube disc: its header has neither's magic word.");
         }
-    } else if (got >= 4 && std::memcmp(start, "WBFS", 4) == 0) {
-        return needs_dolphin("WBFS");
-    } else if (got >= 4 && std::memcmp(start, "CISO", 4) == 0) {
-        return done(4, name + " is a CISO image: Dolphin's disc tool unpacks it.");
-    } else if (got >= 0x20 && be32(start + 0x18) == compressed::kWiiMagic) {
-        return needs_dolphin("ISO");
+        disc_bytes = c.disc_size();
+    } else if ((got >= 4 && (std::memcmp(start, "WBFS", 4) == 0 || std::memcmp(start, "CISO", 4) == 0)) ||
+               (got >= 0x20 && be32(start + 0x18) == compressed::kWiiMagic)) {
+        // A WBFS or CISO file (a block map over the disc), or a Wii ISO: a GameCube disc in one, and a Wii
+        // disc whose partitions aren't encrypted (a development or homebrew disc), are read here; a
+        // retail Wii disc's encrypted partition goes to the fallback. (Every WBFS and CISO file went there.)
+        std::string why;
+        container = raw_disc::open_container([&file](uint64_t offset, std::span<uint8_t> bytes) { return file.read(offset, bytes); },
+                                             file.size(), why);
+        // (One this can't make out, an unusual tool's layout, still goes to the fallback, which may.)
+        if (!container) return needs_dolphin(std::memcmp(start, "WBFS", 4) == 0 ? "WBFS" : std::memcmp(start, "CISO", 4) == 0 ? "CISO" : "ISO");
+        kind = container->format;
+        uint8_t* header = container_header;
+        if (!container->read(0, std::span(container_header))) return needs_dolphin(kind);
+        const raw_disc::Container& rc = *container;
+        disc = [&rc](uint64_t offset, std::span<uint8_t> bytes) -> Result<void> {
+            if (!rc.read(offset, bytes)) return fail("can't read " + std::to_string(bytes.size()) + " bytes at offset " + std::to_string(offset));
+            return {};
+        };
+        disc_bytes = rc.disc_size;
+        switch (raw_disc::wii_encryption(std::span<const uint8_t>(header, 0x100))) {
+        case raw_disc::Encryption::encrypted: return needs_dolphin(kind);
+        case raw_disc::Encryption::none: {
+            plain = raw_disc::game_partition(rc, why);
+            if (!plain) return done(2, name + " is a Wii disc whose partitions aren't encrypted, but " + why + ".");
+            const raw_disc::Partition& pp = *plain;
+            volume = [&rc, &pp](uint64_t offset, std::span<uint8_t> bytes) -> Result<void> {
+                if (!raw_disc::read_partition(rc, pp, offset, bytes))
+                    return fail("can't read " + std::to_string(bytes.size()) + " bytes at offset " + std::to_string(offset) + " of its game partition");
+                return {};
+            };
+            volume_size = pp.size();
+            partition_at = pp.offset;
+            wii = true;
+            kind += ", not encrypted";
+            break;
+        }
+        case raw_disc::Encryption::not_wii:
+            if (be32(header + 0x1C) != compressed::kGameCubeMagic) return done(2, name + " isn't a Wii or GameCube disc: its header has neither's magic word.");
+            volume = disc;
+            volume_size = std::max<uint64_t>(rc.disc_size, 1'459'978'240);
+            break;
+        }
     } else if (got >= 0x20 && be32(start + 0x1C) == compressed::kGameCubeMagic) {
         kind = "ISO";
         disc = [&file](uint64_t offset, std::span<uint8_t> bytes) -> Result<void> {
@@ -325,7 +368,7 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
         volume = disc;
         volume_size = std::max<uint64_t>(file.size(), 1'459'978'240);
     } else {
-        return done(2, name + " isn't a disc image this reads (RVZ, WIA, GCZ, or a GameCube ISO).");
+        return done(2, name + " isn't a disc image this reads (RVZ, WIA, GCZ, WBFS, CISO or ISO).");
     }
     const unsigned shift = wii ? 2 : 0;
     const auto unreadable = [&](const std::string& why) {
@@ -376,10 +419,10 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     };
     std::vector<Extra> extras;
     if (wii) {
-        auto head = take(disc, partition->offset, 0x2C0, compressed->disc_size(), "partition header");
+        auto head = take(disc, partition_at, 0x2C0, disc_bytes, "partition header");
         if (!head) return unreadable(head.error());
         const uint8_t* h = head->data();
-        const uint64_t p = partition->offset;
+        const uint64_t p = partition_at;
         extras = {{"disc/header.bin", 0, 0x100},
                   {"disc/region.bin", 0x4E000, 0x20},
                   {"ticket.bin", p, 0x2A4},
@@ -389,7 +432,7 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     }
     std::vector<std::pair<const Extra*, std::vector<uint8_t>>> extra_bytes;
     for (const Extra& e : extras) {
-        auto bytes = take(disc, e.offset, e.size, compressed->disc_size(), e.path);
+        auto bytes = take(disc, e.offset, e.size, disc_bytes, e.path);
         if (!bytes) return unreadable(bytes.error());
         extra_bytes.emplace_back(&e, std::move(*bytes));
     }
@@ -461,7 +504,7 @@ Extracted extract_image(const fs::path& image, const fs::path& given_out) {
     fs::rename(scratch.path, out, ec);
     if (ec) return done(2, "Can't move the extracted disc into " + shown(out) + ": " + ec.message() + ".");
     scratch.keep = true;
-    const char* id_end = reinterpret_cast<const char*>(compressed ? compressed->header().data() : start);
+    const char* id_end = reinterpret_cast<const char*>(compressed ? compressed->header().data() : container ? container_header : start);
     return done(0, std::format("Extracted {} ({}, disc {} revision {}): {} files, {} bytes, into {}.", name, kind,
                                std::string_view(id_end, 6), static_cast<unsigned>(static_cast<uint8_t>(id_end[7])), files.size(),
                                file_bytes, shown(out)));

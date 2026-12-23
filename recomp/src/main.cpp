@@ -759,10 +759,12 @@ int cmd_identify(int argc, char** argv) {
         if (a == "--json") json = true;
         else if (a == "--build" && i + 1 < argc) build = argv[++i];
         else if (!a.starts_with("-") && !path) path = std::string(a);
-        else problem = std::format("identify: unexpected argument {}", a);
+        else if (!a.starts_with("-") && problem.empty()) problem = "identify takes one folder";
+        else if (problem.empty()) problem = std::format("identify: unexpected argument {}", a);
     }
-    if (!path) problem = "identify takes one folder";
-    if (!json) problem = "identify needs --json";
+    // (The first problem is the one said: a later one overwrote it, so a second folder was "needs --json".)
+    if (!path && problem.empty()) problem = "identify takes one folder";
+    if (!json && problem.empty()) problem = "identify needs --json";
     Identity id;
     if (!problem.empty()) {
         id.message = problem;

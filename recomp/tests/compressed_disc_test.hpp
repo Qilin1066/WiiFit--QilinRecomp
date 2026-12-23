@@ -509,7 +509,14 @@ inline Bytes write_gcz(const Bytes& iso, uint32_t block) {
         file.resize(file.size() + 8);
         for (int i = 0; i < 8; ++i) file[file.size() - 8 + i] = static_cast<uint8_t>(p >> (8 * i));
     }
-    file.resize(file.size() + 4 * size_t{count}, 0);  // the Adler-32s: not checked
+    // The Adler-32 of each block as stored (its zlib stream, or its bytes).
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint64_t start = pointers[i] & ~(1ull << 63), end = i + 1 < count ? pointers[i + 1] & ~(1ull << 63) : data.size();
+        uint32_t a = 1, b = 0;
+        for (uint64_t k = start; k < end; ++k) a = (a + data[k]) % 65521, b = (b + a) % 65521;
+        const uint32_t sum = b << 16 | a;
+        for (int k = 0; k < 4; ++k) file.push_back(static_cast<uint8_t>(sum >> (8 * k)));
+    }
     file.insert(file.end(), data.begin(), data.end());
     return file;
 }

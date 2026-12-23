@@ -2,6 +2,7 @@
 #include "identify.hpp"
 
 #include "compressed_disc.hpp"
+#include "raw_disc.hpp"
 #include "qilin/disc_assets.hpp"
 #include "qilin/rt/file.hpp"
 #include "sha256.hpp"
@@ -284,6 +285,46 @@ std::string image_dol_sha256(const fs::path& file) {
     return out;
 }
 
+// The same for an ISO, CISO or WBFS image `qilin extract` reads itself (a GameCube disc, or a Wii disc
+// kept unencrypted: raw_disc.hpp), and whether it can: an encrypted Wii image is false (Dolphin's).
+bool raw_image_dol_sha256(const fs::path& file, std::string& sha) {
+    std::FILE* f = rt::open_file(file, "rb");
+    if (!f) return false;
+    std::error_code ec;
+    const uint64_t size = fs::file_size(file, ec);
+    bool readable = false;
+    std::string why;
+    if (const auto c = raw_disc::open_container(
+            [f](uint64_t offset, std::span<uint8_t> bytes) {
+                return rt::seek_file(f, static_cast<int64_t>(offset), SEEK_SET) && std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
+            },
+            ec ? 0 : size, why)) {
+        std::array<uint8_t, 0x100> header{};
+        std::optional<raw_disc::Partition> part;
+        const raw_disc::Encryption e = c->read(0, header) ? raw_disc::wii_encryption(header) : raw_disc::Encryption::encrypted;
+        if (e == raw_disc::Encryption::none) part = raw_disc::game_partition(*c, why);
+        readable = e == raw_disc::Encryption::not_wii || part.has_value();
+        const auto read = [&](uint64_t at, std::span<uint8_t> bytes) {
+            return part ? raw_disc::read_partition(*c, *part, at, bytes) : c->read(at, bytes);
+        };
+        std::array<uint8_t, 0x440> boot{};
+        std::array<uint8_t, 0x100> head{};
+        if (readable && read(0, boot) && read(uint64_t{read_be32(boot.data() + 0x420)} << (part ? 2 : 0), head)) {
+            const uint64_t at = uint64_t{read_be32(boot.data() + 0x420)} << (part ? 2 : 0);
+            uint64_t dol_size = 0;
+            for (unsigned slot = 0; slot < 18; ++slot)
+                if (const uint32_t length = read_be32(head.data() + 0x90 + 4 * slot))
+                    dol_size = std::max(dol_size, uint64_t{read_be32(head.data() + 4 * slot)} + length);
+            if (dol_size > head.size() && dol_size <= kMem1Size) {
+                std::vector<uint8_t> dol(static_cast<size_t>(dol_size));
+                if (read(at, dol)) sha = sha256_hex(dol);
+            }
+        }
+    }
+    std::fclose(f);
+    return readable;
+}
+
 // `qilin identify` given a disc image (the launcher asks before it is
 // unpacked): what its header says, against the builds wanted. Exit 0 for a
 // wanted build's disc ID and revision, or the same game's in another region
@@ -312,7 +353,7 @@ Identity identify_image(const fs::path& input, const KnownBuild* wanted, std::sp
         if (format == "CISO" || format == "WBFS")
             return answer(2, "This is a " + format + " image, but its disc's first block isn't in it where it should be: it may be "
                              "damaged or made by an unusual tool. Convert the disc to .rvz in Dolphin and choose that." + for_text);
-        return answer(2, "This file isn't a Wii or GameCube disc image: no disc header in it (as an ISO, WBFS, CISO, WIA or RVZ image)." +
+        return answer(2, "This file isn't a Wii or GameCube disc image: no disc header in it (as an ISO, WBFS, CISO, GCZ, WIA or RVZ image)." +
                              for_text);
     }
     const std::string kind = std::format("{} {} image", format == "ISO" || format == "RVZ" ? "an" : "a", format);
@@ -325,11 +366,15 @@ Identity identify_image(const fs::path& input, const KnownBuild* wanted, std::sp
     for (const KnownBuild& b : builds)
         if (b.disc_id == h->id && b.revision == h->revision &&
             (!wanted || wanted == &b || sdk::family(wanted->disc_id) == sdk::family(b.disc_id))) {
-            const bool direct = format == "RVZ" || format == "WIA";
-            // An RVZ or WIA image's main.dol is checked now, from the image: a changed or damaged one is said
+            std::string raw_dol;
+            const bool compressed = format == "RVZ" || format == "WIA";
+            // (A GameCube or an unencrypted Wii ISO, CISO or WBFS is read directly too: it was said to need
+            // Dolphin's disc tool, which `qilin extract` doesn't use for it.)
+            const bool direct = compressed || ((format == "ISO" || format == "CISO" || format == "WBFS") && raw_image_dol_sha256(input, raw_dol));
+            // An image's main.dol is checked now, from the image: a changed or damaged one is said
             // before minutes of unpacking (it was found only in the folder made).
             if (direct)
-                if (const std::string dol = image_dol_sha256(input); !dol.empty() && dol != b.sha256) {
+                if (const std::string dol = compressed ? image_dol_sha256(input) : raw_dol; !dol.empty() && dol != b.sha256) {
                     Identity bad = answer(2, std::format("This is {}, {}, but its main.dol isn't the one that disc has (SHA-256 {}): the "
                                                          "image is changed or damaged. Make it again from your disc.",
                                                          describe(b), kind, dol));
