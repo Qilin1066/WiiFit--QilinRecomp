@@ -163,10 +163,11 @@ void main() {
             out_tex = vec3(o_colors_1.x, o_colors_1.y, 1.0);
         } else {
             uint m = mtx_index(1u + texgen);
+            // (Its rows wrap in the matrix memory as a position matrix's do.)
             if (bits(info, 1u, 1u) != 0u)  // STQ
-                out_tex = vec3(dot(coord, S.posmtx[m]), dot(coord, S.posmtx[m + 1u]), dot(coord, S.posmtx[m + 2u]));
+                out_tex = vec3(dot(coord, S.posmtx[m]), dot(coord, S.posmtx[(m + 1u) & 63u]), dot(coord, S.posmtx[(m + 2u) & 63u]));
             else
-                out_tex = vec3(dot(coord, S.posmtx[m]), dot(coord, S.posmtx[m + 1u]), 1.0);
+                out_tex = vec3(dot(coord, S.posmtx[m]), dot(coord, S.posmtx[(m + 1u) & 63u]), 1.0);
         }
         if (S.xf[1].y != 0u && type == 0u) {  // dual texture transform: regular texgens only (not emboss or colour)
             uint post = S.xf[4u + (texgen >> 2)][texgen & 3u];
