@@ -55,6 +55,7 @@ private:
     struct Point {
         double at;
         float x, y;
+        bool glide = false;  // (FIT_STICK: moves evenly on to the next point, rather than jumping there)
     };
     // One player's state between polls.
     struct Player {
@@ -100,6 +101,7 @@ private:
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];
     std::vector<Point> points_[2];
+    std::vector<Point> stick_;  // FIT_STICK: player one's left stick, scripted
     bool scripted_second_ = false;
     bool wait_release_ = false;
     bool focused_ = true;  // the window had the input focus at the last update

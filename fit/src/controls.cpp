@@ -97,6 +97,7 @@ Controls::Controls() {
             if (*at == '@') {
                 if (std::sscanf(at + 1, "%lf%n", &pt.at, &used) != 1) rt::fatal(nullptr, "%s: expected seconds after @", variable);
                 at += 1 + used;
+                if (*at == '~') pt.glide = true, ++at;
             }
             if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.at) || pt.at < 0.0)
                 rt::fatal(nullptr, "%s: coordinates and times must be finite, with nonnegative times", variable);
@@ -112,6 +113,11 @@ Controls::Controls() {
     scripted_second_ = std::getenv("FIT_INPUT2") != nullptr;  // (the second Wii Remote is there from the start)
     points_[0] = points("FIT_POINTER");
     points_[1] = points("FIT_POINTER2");
+    // FIT_STICK="x,y;x,y@40;x,y@41~;x,y@42": player one's left stick (-1 to 1, y up) from each time on,
+    // as a pad's stick lies (the simulated board leans with it through the exercise's mapping); "@41~"
+    // moves it evenly from there to the next point. Replays reach the mappings with it, which the lean
+    // keys (FIT_INPUT's lean_left...) go round.
+    stick_ = points("FIT_STICK");
     for (int i = 0; i < 2; ++i)
         if (!points_[i].empty()) players_[static_cast<size_t>(i)].point_x = points_[i][0].x, players_[static_cast<size_t>(i)].point_y = points_[i][0].y;
 }
@@ -262,6 +268,19 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         bool nunchuk = s.nunchuk == 1 || (s.nunchuk == 0 && pl.nunchuk_in);
         const bool keyboard = i == 0;  // the keyboard and mouse are player one's
         host::PadState ps = display && at != -2 ? display->pad_state(at) : host::PadState{};
+        if (i == 0 && !stick_.empty()) {  // FIT_STICK: the scripted stick in the pad's place
+            float sx = 0, sy = 0;
+            for (size_t k = 0; k < stick_.size() && seconds >= stick_[k].at; ++k) {
+                sx = stick_[k].x, sy = stick_[k].y;
+                if (stick_[k].glide && k + 1 < stick_.size() && seconds < stick_[k + 1].at) {
+                    const double span = stick_[k + 1].at - stick_[k].at;
+                    const float t = span > 0 ? static_cast<float>((seconds - stick_[k].at) / span) : 1.0f;
+                    sx += (stick_[k + 1].x - sx) * t, sy += (stick_[k + 1].y - sy) * t;
+                }
+            }
+            ps.left_x = std::clamp(sx, -1.0f, 1.0f), ps.left_y = std::clamp(sy, -1.0f, 1.0f);
+            ps.left_raw = false;
+        }
         host::WiiRemoteState wii = display && at != -2 ? display->wii_remote(at) : host::WiiRemoteState{};
         const host::WiiRemoteState real = wii;  // (what's plugged in: the game's remote has its Nunchuk and MotionPlus)
         // Every controller together: a real remote lying idle doesn't take the others' pointer, stick and motion.
