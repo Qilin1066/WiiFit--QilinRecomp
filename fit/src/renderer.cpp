@@ -1694,6 +1694,9 @@ struct Renderer::Impl {
     // What a copy clears of the EFB once it is made (inside the EFB's rendering).
     void clear_after(VkCommandBuffer cmd, const gx::Copy& c) {
         if (c.clear && (c.clear_color || c.clear_alpha || c.clear_depth)) {
+            // The clear colour as the EFB holds it: six bits a channel in RGBA6 (as drawn pixels are,
+            // unless true colour is on); at eight bits, a blend reading the cleared EFB saw 128 for 130.
+            const auto channel = [&](uint8_t v) { return c.efb_alpha && !true_color ? float(v >> 2) / 63.0f : float(v) / 255.0f; };
             const unsigned mask = (c.clear_color ? 7u : 0u) | (c.clear_alpha ? 8u : 0u);
             if (mask == 15u || mask == 0u) {
                 // All of the colour, or none, and the depth: the GPU's own clear (no
@@ -1706,7 +1709,7 @@ struct Renderer::Impl {
                     uint32_t n = 0;
                     if (mask == 15u) {
                         a[n] = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
-                        for (int i = 0; i < 4; ++i) a[n].clearValue.color.float32[i] = float(c.clear_rgba[i]) / 255.0f;
+                        for (int i = 0; i < 4; ++i) a[n].clearValue.color.float32[i] = channel(c.clear_rgba[i]);
                         ++n;
                     }
                     if (c.clear_depth) {
@@ -1734,7 +1737,7 @@ struct Renderer::Impl {
             vkCmdSetViewport(cmd, 0, 1, &cv);
             vkCmdSetScissor(cmd, 0, 1, &cs);
             FullscreenPush q{};
-            for (int i = 0; i < 4; ++i) q.color[i] = float(c.clear_rgba[i]) / 255.0f;
+            for (int i = 0; i < 4; ++i) q.color[i] = channel(c.clear_rgba[i]);
             q.depth = float(c.clear_z) / 16777216.0f;
             vkCmdPushConstants(cmd, clear_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof q, &q);
             vkCmdDraw(cmd, 3, 1, 0, 0);

@@ -118,7 +118,7 @@ void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, const V* 
         const uint32_t row = p.matrices[0] & 63u;
         float view[4] = {0, 0, 0, 1};
         for (unsigned k = 0; k < 3; ++k) {
-            const float* m = s.posmtx[std::min(row + k, 63u)];
+            const float* m = s.posmtx[(row + k) & 63u];  // (rows wrap in matrix memory, as the GPU reads them)
             view[k] = m[0] * p.pos[0] + m[1] * p.pos[1] + m[2] * p.pos[2] + m[3];
         }
         const float* q = s.projection[3];  // w: 1 in an orthographic projection
