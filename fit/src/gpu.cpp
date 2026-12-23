@@ -272,10 +272,15 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
     case 0x43:                                                      // the EFB's pixel format
         if ((before & 7) != (g_bp[reg] & 7)) gx::record_pixel_format(before & 7, g_bp[reg] & 7);
         break;
-    case 0x45: pe_finish(); break;                                  // draw done
-    case 0x47: pe_token(static_cast<uint16_t>(value), false); break;  // token
-    case 0x48: pe_token(static_cast<uint16_t>(value), true); break;   // token with interrupt
+    // (The commands below act on the register as the mask left it, not the raw value: a masked
+    // write changes only the bits the mask lets through, whatever it sets off.)
+    case 0x45:  // draw done: only GXSetDrawDone's 2 finishes (another value raised the interrupt early)
+        if ((g_bp[reg] & 0xFF) == 0x02) pe_finish();
+        break;
+    case 0x47: pe_token(static_cast<uint16_t>(g_bp[reg]), false); break;  // token
+    case 0x48: pe_token(static_cast<uint16_t>(g_bp[reg]), true); break;   // token with interrupt
     case 0x52:                                                      // EFB copy
+        value = g_bp[reg];
         if (value & (1u << 14)) {
             ++g_stats.xfb_copies, g_xfb_copied = true;
             if (g_dff_recording) gx::mark_captured_frame();  // this copy ends the captured frame
@@ -291,7 +296,7 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
             rt::log("GX preloads TMEM (BP 63 = %06X): textures are read from memory as they're drawn instead", value);
         }
         break;
-    case 0x65: gx::record_tlut_load(regs(), value); break;          // palette load
+    case 0x65: gx::record_tlut_load(regs(), g_bp[reg]); break;      // palette load
     default: break;
     }
     (void)c;

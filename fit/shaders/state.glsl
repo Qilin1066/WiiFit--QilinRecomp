@@ -29,10 +29,12 @@ layout(push_constant) uniform Push {
     uint flags;  // 1: constant alpha can't be written (the blend reads source alpha);
                  // bits 4-5: a logic op's help (1 output 0, 2 output 1, 3 invert the output);
                  // 0x100: true colour (eight bits a channel in an EFB with alpha, no dither);
-                 // bits 16-23: points, the texture coordinates offset across the point (point
-                 // sprites), bits 24-26 by how much (gx.frag, kPointOffsets)
+                 // bits 16-23: points and lines, the texture coordinates offset across the point
+                 // (point sprites) or the line's width, bits 24-26 by how much (gx.frag,
+                 // kPointOffsets), bit 27 set for lines
     float scale; // EFB pixels to target pixels
-    float point_size;  // points: in target pixels
+    float point_size;  // points: in target pixels; lines: the line's width in target pixels
+    vec4 viewport;     // lines with texture offsets: the viewport (x, y, width, height in target pixels)
 } pc;
 
 #define S st[pc.state]

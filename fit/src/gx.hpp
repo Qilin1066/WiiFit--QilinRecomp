@@ -191,6 +191,7 @@ struct Draw {
     uint8_t line_width = 6, point_size = 6;  // lines and points: in sixths of an EFB pixel (BP 0x22)
     // Points: the texture coordinates offset across the point (point sprites): which coordinates
     // (bit n: coordinate n, BP 0x30 + 2n bit 19) and by how much (BP 0x22 bits 19-21, kPointOffsets).
+    // Lines: across the line's width (bit 18, and BP 0x22 bits 16-18).
     uint8_t point_offsets = 0, point_offset = 0;
     int32_t textures[8];   // texture ids (-1: none)
     Sampler samplers[8];

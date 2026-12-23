@@ -1580,6 +1580,14 @@ static void record_primitive_timed(const Registers& r, uint8_t opcode, const uin
             if ((r.bp[0x30 + 2 * i] >> 19) & 1) d.point_offsets = uint8_t(d.point_offsets | 1u << i);
         d.point_offset = uint8_t((r.bp[0x22] >> 19) & 7);
         if (d.point_offset == 0) d.point_offsets = 0;
+    } else if (d.pipeline.topology == 1) {
+        // Lines likewise (NW4R ef's line particles: GXSetLineWidth(w, GX_TO_ONE) with
+        // GXEnableTexOffsets): each coordinate with its line offset bit (SU_SSIZE bit 18) runs across
+        // the line's width by the line offset (BP 0x22 bits 16-18).
+        for (unsigned i = 0; i < 8; ++i)
+            if ((r.bp[0x30 + 2 * i] >> 18) & 1) d.point_offsets = uint8_t(d.point_offsets | 1u << i);
+        d.point_offset = uint8_t((r.bp[0x22] >> 16) & 7);
+        if (d.point_offset == 0) d.point_offsets = 0;
     }
     static constexpr uint8_t kCull[4] = {0, 2, 1, 3};  // none, back, front, all as Vulkan's
     d.cull = d.pipeline.topology == 0 ? kCull[(r.bp[0x00] >> 14) & 3] : 0;
@@ -1674,6 +1682,10 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     c.src[1] = int32_t((src >> 10) & 0x3FF);
     c.src[2] = int32_t((size & 0x3FF) + 1);
     c.src[3] = int32_t(((size >> 10) & 0x3FF) + 1);
+    // The copy unit reads only inside the 640x528 EFB: a rectangle reaching past it (the registers
+    // hold up to 1024) is cut at the edge, not stretched over clamped edge pixels.
+    c.src[0] = std::min(c.src[0], 639), c.src[1] = std::min(c.src[1], 527);
+    c.src[2] = std::min(c.src[2], 640 - c.src[0]), c.src[3] = std::min(c.src[3], 528 - c.src[1]);
     c.dest = (r.bp[0x4B] & 0xFFFFFF) << 5;
     c.to_xfb = (command >> 14) & 1;
     c.half_scale = (command >> 9) & 1;

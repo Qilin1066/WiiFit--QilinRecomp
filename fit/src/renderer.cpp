@@ -30,6 +30,7 @@
 #include "texture.hpp"
 #include "priority.hpp"
 
+#include <cstddef>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -73,13 +74,17 @@ constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_UNORM;
 struct Push {
     uint32_t state, has, flags;
     float scale;
-    float point_size;
+    float point_size;  // points: their size; lines: their width (both in target pixels)
+    float pad[3];
+    float viewport[4];  // lines with texture offsets: x, y, width, height (target pixels)
 };
-// A point draw's sprite coordinates for the shader's flags (state.glsl): bits 16-23 the texture
-// coordinates offset across the point, bits 24-26 the offset (gx.frag's kPointOffsets).
+static_assert(offsetof(Push, viewport) == 32 && sizeof(Push) == 48, "state.glsl's push block");
+// A point or line draw's texture offsets for the shader's flags (state.glsl): bits 16-23 the
+// texture coordinates offset across the point or the line's width, bits 24-26 the offset (gx.frag's
+// kPointOffsets), bit 27 a line.
 uint32_t point_flags(const gx::Draw& d) {
-    if (d.pipeline.topology != 2 || !d.point_offsets) return 0;
-    return uint32_t(d.point_offsets) << 16 | uint32_t(d.point_offset & 7) << 24;
+    if ((d.pipeline.topology != 2 && d.pipeline.topology != 1) || !d.point_offsets) return 0;
+    return uint32_t(d.point_offsets) << 16 | uint32_t(d.point_offset & 7) << 24 | (d.pipeline.topology == 1 ? 1u << 27 : 0u);
 }
 
 // GX's logic ops as blending, for GPUs without logic ops (Dolphin's
@@ -971,9 +976,14 @@ struct Renderer::Impl {
             info = shape ? VkSpecializationInfo{kCount + 1, entries, sizeof values, values} : VkSpecializationInfo{1, entries + kCount, sizeof values, values};
         }
         const unsigned stages = shape ? (((*shape)[0] >> 10) & 15) : 0;  // (less one)
+        // Depth written by the shader, or tested before it (k.depth_out): those modules have no
+        // per-stage-count copies, so a shape specialises them through their switch (constant 0,
+        // values[0] = 1 above) instead of the unrolled modules, which have neither.
+        const VkShaderModule depth_fs = n > 1 ? k.depth_out == 2 ? gx_frag_early_ms : gx_frag_depth_ms : k.depth_out == 2 ? gx_frag_early : gx_frag_depth;
         const VkShaderModule fs = cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
-                                  : n > 1 ? shape ? gx_frag_stages_ms[stages] : k.depth_out == 2 ? gx_frag_early_ms : k.depth_out ? gx_frag_depth_ms : gx_frag_ms
-                                  : shape ? gx_frag_stages[stages] : k.depth_out == 2 ? gx_frag_early : k.depth_out ? gx_frag_depth : gx_frag;
+                                  : k.depth_out ? depth_fs
+                                  : n > 1 ? shape ? gx_frag_stages_ms[stages] : gx_frag_ms
+                                  : shape ? gx_frag_stages[stages] : gx_frag;
         return make_pipeline(gx_vert, fs, gx_layout, true, kTopology[k.topology], b, true, true, logic,
                              k.topology == 1 && gpu.wide_lines, shape || cover ? &info : nullptr, k.small_vertices != 0, gpu.dynamic_blend, n);
     }
@@ -1016,7 +1026,7 @@ struct Renderer::Impl {
                 gx::ShapeWords w;
                 std::memcpy(w.data(), p + one, sizeof w);
                 const SpecKey key{k, gx::intern_shape(w), samples};
-                if (!k.depth_out && requested.insert(key).second) spec.push_back({false, key});
+                if (requested.insert(key).second) spec.push_back({false, key});
                 p += one + sizeof w, n -= one + sizeof w;
             } else {
                 return;  // damaged: keep what was read
@@ -1122,7 +1132,7 @@ struct Renderer::Impl {
     VkPipeline gx_pipeline_lookup(const gx::PipelineKey& raw, uint32_t shape) {
         ++draws_total;
         const gx::PipelineKey k = base_key(raw);
-        if (specialize != Specialize::kOff && specialize_on && !k.depth_out) {  // depth-writing draws (rare) keep the ubershader
+        if (specialize != Specialize::kOff && specialize_on) {
             const SpecKey key{k, shape, samples};
             if (auto it = specialized.find(key); it != specialized.end()) {
                 ++draws_specialized;
@@ -2162,7 +2172,8 @@ struct Renderer::Impl {
                     approximated(said, "points are one pixel: this GPU has no large points");
                 }
             }
-            Push push{d.state, d.has, point_flags(d), sc, point};
+            if (d.pipeline.topology == 1) point = std::max(float(d.line_width) / 6.0f * sc, 1.0f);  // (the shader's line offsets)
+            Push push{d.state, d.has, point_flags(d), sc, point, {}, {vp.x, vp.y, vp.width, vp.height}};
             const auto reads_src_alpha = [](uint8_t factor) { return factor == VK_BLEND_FACTOR_SRC_ALPHA || factor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; };
             if (d.pipeline.blend && (reads_src_alpha(d.pipeline.src) || reads_src_alpha(d.pipeline.dst))) push.flags |= 1u;
             if (d.pipeline.logic && !gpu.logic_op) push.flags |= kLogicBlend[d.pipeline.logic - 1u].help << 4;
@@ -2918,7 +2929,8 @@ struct Renderer::Impl {
             float point = 1.0f;
             if (d.pipeline.topology == 1 && gpu.wide_lines) vkCmdSetLineWidth(cmd, std::clamp(float(d.line_width) / 6.0f * sc, 1.0f, gpu.max_line_width));
             else if (d.pipeline.topology == 2) point = std::clamp(float(d.point_size) / 6.0f * sc, 1.0f, gpu.max_point_size);
-            Push push{d.state, d.has, point_flags(d), sc, point};
+            if (d.pipeline.topology == 1) point = std::max(float(d.line_width) / 6.0f * sc, 1.0f);
+            Push push{d.state, d.has, point_flags(d), sc, point, {}, {vp.x, vp.y, vp.width, vp.height}};
             if (d.pipeline.blend && (reads_src_alpha(d.pipeline.src) || reads_src_alpha(d.pipeline.dst))) push.flags |= 1u;
             if (d.pipeline.logic && !gpu.logic_op) push.flags |= kLogicBlend[d.pipeline.logic - 1u].help << 4;
             if (true_color) push.flags |= 0x100u;

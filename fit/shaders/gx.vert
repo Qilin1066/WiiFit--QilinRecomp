@@ -17,6 +17,9 @@ layout(location = 14) in uvec3 a_mtx;
 layout(location = 0) out vec4 colors_0;
 layout(location = 1) out vec4 colors_1;
 layout(location = 2) out vec3 tex[8];
+// Lines with texture offsets (gx.frag): the point on the line, in normalised device coordinates,
+// interpolated without perspective, so a fragment can tell how far across the line's width it is.
+layout(location = 10) noperspective out vec2 line_ndc;
 
 const uint HAS_COL0 = 16u;
 
@@ -76,7 +79,9 @@ invariant gl_Position;
 void main() {
     vec4 rawpos = vec4(a_pos, 1.0);
     uint posidx = mtx_index(0u);
-    vec4 P0 = S.posmtx[posidx], P1 = S.posmtx[posidx + 1u], P2 = S.posmtx[posidx + 2u];
+    // (Rows wrap inside the 64-row matrix memory, as the normal matrices' do inside theirs: index 62
+    // or 63 read past posmtx into the normal matrices.)
+    vec4 P0 = S.posmtx[posidx], P1 = S.posmtx[(posidx + 1u) & 63u], P2 = S.posmtx[(posidx + 2u) & 63u];
     uint normidx = posidx >= 32u ? posidx - 32u : posidx;
     vec3 N0 = S.nrmmtx[normidx].xyz, N1 = S.nrmmtx[(normidx + 1u) & 31u].xyz, N2 = S.nrmmtx[(normidx + 2u) & 31u].xyz;
 
@@ -188,5 +193,6 @@ void main() {
     colors_1 = o_colors_1;
     tex = o_tex;
     gl_Position = vec4(o_pos.x, -o_pos.y, o_pos.z, o_pos.w);
+    line_ndc = o_pos.w != 0.0 ? gl_Position.xy / o_pos.w : vec2(0.0);
     gl_PointSize = pc.point_size;  // used only when drawing points
 }

@@ -174,6 +174,7 @@ uint bp(uint i) {
 layout(location = 0) in vec4 colors_0;
 layout(location = 1) in vec4 colors_1;
 layout(location = 2) in vec3 tex[8];
+layout(location = 10) noperspective in vec2 line_ndc;
 layout(set = 1, binding = 0) uniform sampler2D samp[8];
 layout(location = 0) out vec4 ocol0;
 #ifdef EARLY_Z
@@ -210,15 +211,33 @@ ivec4 sample_tex(uint map, ivec2 uv) {
     return iround(255.0 * texture(samp[map], coords));
 }
 
-// GX's point offsets (GXSetPointSize): none, 1/16, 1/8, 1/4, 1/2 and all of the texture across.
+// GX's point and line offsets (GXSetPointSize, GXSetLineWidth): none, 1/16, 1/8, 1/4, 1/2 and all
+// of the texture across.
 const float kPointOffsets[8] = float[8](0.0, 0.0625, 0.125, 0.25, 0.5, 1.0, 1.0, 1.0);
+
+// A line with texture offsets: how far across its width this fragment is, 0 at its top (an x-major
+// line, widened up and down, as the console's setup unit widens it) or left (y-major) edge to 1 at
+// the other; set at the start of main(), where derivatives are defined.
+float g_line_across = 0.0;
+void line_across() {
+    if (bits(pc.flags, 27u, 1u) == 0u || bits(pc.flags, 16u, 8u) == 0u) return;
+    vec2 half_size = 0.5 * pc.viewport.zw;
+    vec2 on_line = (line_ndc + 1.0) * half_size + pc.viewport.xy;  // the line's point, in target pixels
+    // Along the line the interpolated point moves with the fragment; across, it stays: the axis it
+    // moves most with is the line's major axis.
+    vec2 moves = abs(dFdx(line_ndc * half_size)) + abs(dFdy(line_ndc * half_size));
+    float off = moves.x >= moves.y ? gl_FragCoord.y - on_line.y : gl_FragCoord.x - on_line.x;
+    g_line_across = clamp(off / max(pc.point_size, 1.0) + 0.5, 0.0, 1.0);
+}
 
 ivec2 tex_coord(uint i) {
     vec3 t = tex[i];
     vec2 c = t.z == 0.0 ? t.xy : t.xy / t.z;
     // A point sprite: the coordinate grows across the point from its top left corner, as the
     // console's setup unit expands a point into a quad (Vulkan's point coordinate runs the same way).
-    if ((bits(pc.flags, 16u, 8u) & (1u << i)) != 0u) c += gl_PointCoord * kPointOffsets[bits(pc.flags, 24u, 3u)];
+    // A line: s grows across the line's width, from the vertex's value at one edge to that plus the offset.
+    if ((bits(pc.flags, 16u, 8u) & (1u << i)) != 0u)
+        c += (bits(pc.flags, 27u, 1u) != 0u ? vec2(g_line_across, 0.0) : gl_PointCoord) * kPointOffsets[bits(pc.flags, 24u, 3u)];
     return ivec2(c * vec2(S.texdims[i].zw * 128));
 }
 
@@ -474,6 +493,7 @@ void tev_stage(uint stage, uint genmode, inout ivec3 tevcoord) {
 }
 
 void main() {
+    line_across();
     uint genmode = bp(0x00u);
     uint num_stages = bits(genmode, 10u, 4u);
     for (int i = 0; i < 4; i++) Reg[i] = S.tev_regs[i];
