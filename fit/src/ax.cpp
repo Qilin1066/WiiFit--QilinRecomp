@@ -475,7 +475,11 @@ void process_voice(Cpu& c, PB& pb, const BusPtrs& out, unsigned count) {
 
 void process_list(Cpu& c, uint32_t a) {
     PB pb;
+    // AX has 96 voices: a list that runs on past a few times that links back into itself (a damaged
+    // block), which would keep the "DSP" mixing it for ever.
+    unsigned blocks = 0;
     while (a) {
+        if (++blocks > 512) rt::fatal(&c, "AX's voice list loops (more than 512 blocks, from %08X)", a);
         // A voice that isn't playing (most of the 96, most of the time) mixes nothing, and its block
         // would go back as it came: only its link to the next is read. (Not with the older versions'
         // timed updates, which change a block whether or not it plays.) The words read are the first

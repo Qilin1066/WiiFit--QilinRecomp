@@ -98,7 +98,7 @@ struct State {
 State* g = nullptr;
 const FunctionEntry* g_function_table = nullptr;  // g->program.functions' data (call's cached hits: one load fewer)
 
-void vreport(Cpu* c, const char* format, va_list args);
+void vreport(Cpu* c, const char* format, va_list args, bool fatal_report);
 
 // The uncached mirrors of MEM1 and MEM2 are the same memory, and the locked
 // cache is 16 KB of memory of its own; hardware registers go to the MMIO
@@ -190,7 +190,7 @@ void backtrace(const Cpu& c) {
     }
 }
 
-void vreport(Cpu* c, const char* format, va_list args) {
+void vreport(Cpu* c, const char* format, va_list args, bool fatal_report) {
     std::string line = std::string(g_program_name) + ": ";
     line += format;
     line += '\n';
@@ -198,7 +198,7 @@ void vreport(Cpu* c, const char* format, va_list args) {
     // (A report from a guest thread without its CPU named, fatal(nullptr, ...) deep in a replacement: that
     // thread's own registers as last written back, which had no stack at all.)
     if (c) backtrace(*c);
-    else if (tl_cpu && g) {
+    else if (fatal_report && tl_cpu && g) {
         emit("  the guest's thread here (its registers as last written back):\n");
         backtrace(*tl_cpu);
     }
@@ -344,7 +344,7 @@ void fatal(Cpu* c, const char* format, ...) {
         std::vsnprintf(text, sizeof text, format, again);
         va_end(again);
     }
-    vreport(c, format, args);
+    vreport(c, format, args, true);
     va_end(args);
     if (!c && tl_role) emit("  (on %s)\n", tl_role);
     if (const char* build = g_build.load(std::memory_order_acquire)) emit("  build: %s\n", build);
@@ -357,7 +357,7 @@ void fatal(Cpu* c, const char* format, ...) {
 void log(const char* format, ...) {
     va_list args;
     va_start(args, format);
-    vreport(nullptr, format, args);
+    vreport(nullptr, format, args, false);
     va_end(args);
 }
 

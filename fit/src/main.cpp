@@ -682,6 +682,9 @@ int main(int argc, char** argv) {
     // A restore that can't be carried out now is said, and the game starts with the save as it is: it
     // stopped every start before (a read-only save, a sync program holding it), with nothing to do
     // but find and delete the request by hand. One that can be tried again is, at the next start.
+    // (The half-written saves of a run ended mid-write: they stayed in the data folder for good.)
+    if (const size_t stale = rt::remove_write_leftovers(qilin::host::user_folder()))
+        rt::log("removed %zu unfinished file write(s) an earlier run left", stale);
     std::string restore_error;
     std::filesystem::path restored_file;
     if (!fit::apply_save_restore(qilin::host::user_folder(), restore_error, &restored_file)) {
@@ -900,11 +903,20 @@ int main(int argc, char** argv) {
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
     bool parked_for_background = false;  // the app in the background: the game parked, its sound paused
 #endif
+    std::optional<std::chrono::steady_clock::time_point> power_deadline;  // (the power button pressed: see below)
     for (;;) {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
-        if (display && !display->poll()) {
-            rt::log("window closed");
+        // Closing the window is the console's POWER button: the game's power callback (OSSetPowerCallback)
+        // runs first, so it can finish a save and power off itself (OSShutdownSystem); after 3 s, or a second
+        // close, or with no callback, the program closes as before.
+        const bool closing = display && !display->poll();
+        const bool power_timed_out = power_deadline && std::chrono::steady_clock::now() >= *power_deadline;
+        if (closing && !power_deadline && !(menu && menu->is_open()) && fit::press_power_button()) {
+            rt::log("window closed: the game's power-off handler runs first (3 s at most)");
+            power_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        } else if (closing || power_timed_out) {
+            rt::log(power_timed_out ? "window closed (the game didn't power off in 3 s)" : "window closed");
             if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
             if (menu) menu->finish_pending_capture();
             fit::before_exit();

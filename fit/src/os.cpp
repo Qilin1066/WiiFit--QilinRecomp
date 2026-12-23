@@ -48,6 +48,7 @@ void DBInit(Cpu&) {}  // no debugger
 // IOS gives, MEM2's as IOS gives it. Its other work (the caches, the
 // interrupt and exception tables, the audio boot, the network's start) is
 // the runtime's own or has nothing to do here.
+extern uint32_t g_mask;  // (the interrupt mask, below)
 void OSInit(Cpu&) {  // once: the game's constructors call it again
     static bool done = false;
     if (done) return;
@@ -59,6 +60,7 @@ void OSInit(Cpu&) {  // once: the game's constructors call it again
     rt::poke32(lo2, rt::peek32(0x80003124u));
     rt::poke32(hi2, rt::peek32(0x80003128u));
     rt::log("OSInit: MEM1 arena %08X-%08X, MEM2 arena %08X-%08X", rt::peek32(lo1), rt::peek32(hi1), rt::peek32(lo2), rt::peek32(hi2));
+    rt::poke32(0x800000C4u, g_mask);  // __OSInterruptMask: everything masked at boot
     set_interrupts_enabled(true);  // as OSInit ends (OSEnableInterrupts)
 }
 
@@ -84,49 +86,111 @@ void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
 
 void OSRegisterVersion(Cpu& c) { rt::log("%s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3]))); }
 
-// A guest's printf format with its integer and string arguments from r6 on (as the SDK's variadic
-// calls pass them, after the file and line), into text. Floating point is shown as written.
+// Guest RAM a pointer argument may name: MEM1 and MEM2, cached or not. Text read from elsewhere
+// (a bad pointer, common in a panic's arguments) is reported as such rather than read.
+bool guest_ram(uint32_t at) {
+    const uint32_t a = at & 0x3FFFFFFFu;  // (cached, uncached or physical)
+    return at != 0 && (a < 0x01800000u || (a >= 0x10000000u && a < 0x14000000u));
+}
+
+// A guest's printf format with its arguments, as the SDK's variadic calls pass them (the PowerPC
+// EABI): integers and pointers from r<first_arg> to r10, then the caller's parameter save area
+// (r1+8); a long long in an aligned register pair (r5:r6, r7:r8, r9:r10) or an 8-byte aligned
+// stack slot; doubles in f1-f8.
 std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
     std::string out;
-    const auto text = [](uint32_t at) {
+    const auto text = [](uint32_t at, size_t limit) {
         std::string s;
-        for (uint32_t i = 0; at && i < 512; ++i) {
+        for (uint32_t i = 0; i < limit; ++i) {
+            if (!guest_ram(at + i)) break;
             const char ch = static_cast<char>(*rt::guest_ptr(at + i));
             if (!ch) break;
             s += ch;
         }
         return s;
     };
-    const std::string f = text(format);
-    unsigned arg = first_arg;
-    const auto next = [&]() -> uint32_t { return arg <= 10 ? c.r[arg++] : 0; };
+    const std::string f = guest_ram(format) ? text(format, 512) : std::string("(a bad format pointer)");
+    unsigned arg = first_arg, stack = 0, fp = 1;
+    const auto next = [&]() -> uint32_t {
+        if (arg <= 10) return c.r[arg++];
+        const uint32_t at = c.r[1] + 8 + 4 * stack++;
+        return guest_ram(at) ? rt::peek32(at) : 0;
+    };
+    const auto next64 = [&]() -> uint64_t {
+        if (arg <= 9) {
+            if ((arg & 1) == 0) ++arg;  // (an odd register first: r5, r7, r9)
+            if (arg <= 9) {
+                const uint64_t v = uint64_t(c.r[arg]) << 32 | c.r[arg + 1];
+                arg += 2;
+                return v;
+            }
+        }
+        arg = 11;
+        stack += stack & 1;  // (8-byte aligned)
+        const uint64_t hi = next(), lo = next();
+        return hi << 32 | lo;
+    };
     for (size_t i = 0; i < f.size(); ++i) {
         if (f[i] != '%') {
             out += f[i];
             continue;
         }
         size_t j = i + 1;
-        while (j < f.size() && std::strchr("-+ #0123456789.lhz", f[j])) ++j;
+        while (j < f.size() && std::strchr("-+ #0123456789.*lhzjtqL", f[j])) ++j;
         if (j >= f.size()) break;
         const char conv = f[j];
-        std::string spec = f.substr(i, j - i);
-        std::erase_if(spec, [](char ch) { return ch == 'l' || ch == 'h' || ch == 'z'; });
-        char piece[256];
+        std::string raw = f.substr(i, j - i), spec;
+        unsigned longs = 0, shorts = 0;
+        for (const char ch : raw) {
+            if (ch == 'l' || ch == 'q' || ch == 'L') ++longs;
+            else if (ch == 'h') ++shorts;
+            else if (ch == 'z' || ch == 'j' || ch == 't') {
+            } else if (ch == '*') spec += std::to_string(static_cast<int>(next()));  // (a width or precision argument)
+            else spec += ch;
+        }
+        if (raw.find('q') != std::string::npos || raw.find('j') != std::string::npos) longs = 2;
+        char piece[512];
         if (conv == '%') {
             out += '%';
         } else if (conv == 's') {
-            out += text(next());
+            const uint32_t at = next();
+            std::string s;
+            if (!at) s = "(null)";
+            else if (!guest_ram(at)) std::snprintf(piece, sizeof piece, "(bad pointer %08X)", at), s = piece;
+            else s = text(at, 4096);
+            spec += 's';
+            std::vector<char> big(s.size() + 512);
+            std::snprintf(big.data(), big.size(), spec.c_str(), s.c_str());
+            out += big.data();
         } else if (std::strchr("diuxXoc", conv)) {
+            const bool is_signed = conv == 'd' || conv == 'i';
+            if (longs >= 2 && conv != 'c') {
+                spec += "ll";
+                spec += conv;
+                const uint64_t v = next64();
+                if (is_signed) std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<long long>(v));
+                else std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<unsigned long long>(v));
+            } else {
+                spec += conv;
+                uint32_t v = next();
+                if (shorts >= 2) v = is_signed ? uint32_t(int32_t(int8_t(v))) : uint8_t(v);
+                else if (shorts == 1) v = is_signed ? uint32_t(int32_t(int16_t(v))) : uint16_t(v);
+                if (is_signed) std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<int>(v));
+                else std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<unsigned>(v));
+            }
+            out += piece;
+        } else if (std::strchr("eEfFgGaA", conv)) {
             spec += conv;
-            const uint32_t v = next();
-            if (conv == 'd' || conv == 'i') std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<int>(v));
-            else std::snprintf(piece, sizeof piece, spec.c_str(), static_cast<unsigned>(v));
+            const double v = fp <= 8 ? c.ps0[fp++] : 0.0;
+            std::snprintf(piece, sizeof piece, spec.c_str(), v);
             out += piece;
         } else if (conv == 'p') {
             std::snprintf(piece, sizeof piece, "%08X", next());
             out += piece;
+        } else if (conv == 'n') {
+            next();  // (written-count pointers: nothing is written)
         } else {
-            out += f.substr(i, j - i + 1);  // (%f and the like: as written)
+            out += f.substr(i, j - i + 1);
         }
         i = j;
     }
@@ -139,17 +203,9 @@ void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format filled i
 }
 
 // ---- the reset and power buttons: the window's close button will be POWER.
-uint32_t g_reset_cb = 0, g_power_cb = 0;
-void OSSetResetCallback(Cpu& c) {
-    const uint32_t was = g_reset_cb;
-    g_reset_cb = c.r[3];
-    c.r[3] = was;
-}
-void OSSetPowerCallback(Cpu& c) {
-    const uint32_t was = g_power_cb;
-    g_power_cb = c.r[3];
-    c.r[3] = was;
-}
+std::atomic<uint32_t> g_reset_cb{0}, g_power_cb{0};  // (the main thread reads the power one: press_power_button)
+void OSSetResetCallback(Cpu& c) { c.r[3] = g_reset_cb.exchange(c.r[3]); }
+void OSSetPowerCallback(Cpu& c) { c.r[3] = g_power_cb.exchange(c.r[3]); }
 
 // ---- memory sizes, as IOS left them in low memory
 void OSGetPhysicalMem2Size(Cpu& c) { c.r[3] = rt::peek32(0x80003118u); }
@@ -223,6 +279,7 @@ void __OSGetInterruptHandler(Cpu& c) { c.r[3] = c.r[3] < 32 ? g_handlers[c.r[3]]
 void __OSMaskInterrupts(Cpu& c) {  // (mask) -> the mask before
     const uint32_t was = g_mask;
     g_mask |= c.r[3];
+    rt::poke32(0x800000C4u, g_mask);  // (__OSInterruptMask, as the SDK keeps it for code that reads it)
     dsp_interrupt_enables(g_mask);
     c.r[3] = was;
 }
@@ -230,6 +287,7 @@ uint32_t g_held = 0;  // raised while masked: the hardware's line stays up, so t
 void __OSUnmaskInterrupts(Cpu& c) {
     const uint32_t was = g_mask;
     g_mask &= ~c.r[3];
+    rt::poke32(0x800000C4u, g_mask);
     dsp_interrupt_enables(g_mask);
     for (uint32_t due = g_held & ~g_mask, n = 0; due; ++n)
         if (due & (0x80000000u >> n)) {
@@ -611,9 +669,20 @@ uint64_t time_base() {
     return g_epoch + ns / 4000u * 243u + ns % 4000u * 243u / 4000u;
 }
 
+bool press_power_button() {
+    const uint32_t cb = g_power_cb.load();
+    if (!cb) return false;
+    post_interrupt([cb](Cpu& c) { guest_callback(c, cb, 0, 0); });
+    return true;
+}
+
 uint64_t date_base() {
     const uint64_t t = time_base();
-    if (replay()) return t;
+    return t + date_offset();
+}
+
+uint64_t date_offset() {
+    if (replay()) return 0;
     // The time left out of the guest's clock (the menu's pauses, the PC asleep) is the date's all the same:
     // put back once it reaches a minute, in one step, as a console's clock moves on under a long HOME Menu.
     // Without it the game's date fell behind (Wii Fit's daily Body Test and calendar on the wrong day after
@@ -628,7 +697,7 @@ uint64_t date_base() {
         }
     }
     const auto u = static_cast<uint64_t>(std::max<int64_t>(ns, 0));
-    return t + u / 4000u * 243u + u % 4000u * 243u / 4000u;
+    return u / 4000u * 243u + u % 4000u * 243u / 4000u;
 }
 
 namespace {

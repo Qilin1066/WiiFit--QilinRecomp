@@ -67,6 +67,11 @@ uint64_t time_base();
 // The date as the game reads it (OSGetTime): the time base, and the time left out of it (the menu's
 // pauses, the PC asleep) once that reaches a minute.
 uint64_t date_base();
+// date_base() less time_base(): what the date has put back (0 until a minute or more was left out).
+uint64_t date_offset();
+// The console's POWER button: the game's power callback (OSSetPowerCallback) called as from an
+// interrupt; false if the game set none.
+bool press_power_button();
 
 // FIT_REPLAY=1: the same run every time, to compare two builds by
 // (FIT_PICTURE_HASHES; docs/testing.md). The time base is the guest's

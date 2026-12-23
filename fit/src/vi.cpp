@@ -5,6 +5,7 @@
 // The console is a USA one at 60 Hz (NTSC) with a component cable and
 // progressive scan on (sc.hpp), so the games choose their 480p modes.
 #include <algorithm>
+#include <iterator>
 #include <chrono>
 #include <cmath>
 #include <atomic>
@@ -78,7 +79,7 @@ void report() {
             static_cast<unsigned long long>(a.voices - a_last.voices), static_cast<unsigned long long>(a.mails_in - a_last.mails_in),
             static_cast<unsigned long long>(a.mails_out - a_last.mails_out));
     a_last = a;
-    for (int r = 0; r < 2; ++r) {
+    for (int r = 0; r < int(std::size(g_speakers)); ++r) {
         uint64_t blocks, loud;
         g_speakers[r].take_counts(blocks, loud);
         if (loud) rt::log("  the Wii Remote %d's speaker: %llu blocks of sound, %llu of them not silent", r + 1, static_cast<unsigned long long>(blocks),
