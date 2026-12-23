@@ -263,6 +263,12 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
     if (uint64_t{offset} + length > ((uint64_t{e.size} + 31) & ~uint64_t{31}))
         rt::fatal(&c, "DVD read past the end of %s (%u bytes at %u)", e.path.c_str(), length, offset);
     if (length == 0) return 0;
+    {  // (a read into anything but MEM1 or MEM2 ran on into the host's memory)
+        const uint32_t a = addr & 0x3FFFFFFFu;  // (cached, uncached or physical)
+        const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && length <= hi - a; };
+        if (!inside(0, 0x01800000u) && !inside(0x10000000u, 0x14000000u))
+            rt::fatal(&c, "DVD read of %s into %08X (%u bytes), outside the console's memory", e.path.c_str(), addr, length);
+    }
     const auto host = disc_file(e.host);
     const uint32_t data_size = offset < e.size ? std::min(length, e.size - offset) : 0;
     const auto read_tail = [&] {
@@ -384,6 +390,9 @@ void DVDOpen(Cpu& c) {  // (path, fileInfo) -> TRUE, or FALSE if there's no such
 
 void DVDReadPrio(Cpu& c) {  // (fileInfo, addr, length, offset, prio) -> bytes read
     const uint32_t fi = c.r[3];
+    // A read of a block whose asynchronous read hasn't been told it ended: that one ends first (its
+    // callback was dropped, and a game waiting on it waited for good).
+    if (g_pending_reads.contains(fi)) deliver_interrupts(c);
     g_pending_reads.erase(fi);
     const int32_t n = read_file(c, rt::peek32(fi + 0x30), c.r[4], c.r[5], c.r[6]);
     finish(fi, n);
@@ -410,8 +419,10 @@ void DVDReadAsyncPrio(Cpu& c) {  // (fileInfo, addr, length, offset, callback, p
     c.r[3] = 1;
 }
 
-// The block DVDCancelAsync is stopping: the SDK's Canceling flag (one at a time).
-uint32_t g_canceling = 0;
+// The blocks DVDCancelAsync is stopping (the SDK's Canceling flag, for each: one cancel after
+// another overwrote the one before, so a second cancel of the first was taken and its callback ran
+// twice, and the drive read idle while the first was still stopping).
+std::set<uint32_t> g_canceling;
 
 void call_interrupts_off(Cpu& c, uint32_t callback, uint32_t result, uint32_t block) {
     const bool enabled = interrupts_enabled();
@@ -428,13 +439,13 @@ void call_interrupts_off(Cpu& c, uint32_t callback, uint32_t result, uint32_t bl
 // once, interrupts off, as the SDK's DVDCancelAsync calls it for an ended, failed or canceled
 // block (8013DDC0).
 bool cancel_async(Cpu& c, uint32_t block, uint32_t callback) {
-    if (rt::peek32(block + 0x0C) == 1 && block == g_canceling) return false;
+    if (rt::peek32(block + 0x0C) == 1 && g_canceling.contains(block)) return false;
     if (rt::peek32(block + 0x0C) == 1) {
-        g_canceling = block;
+        g_canceling.insert(block);
         const auto read = g_pending_reads.extract(block);
         const uint32_t read_callback = read ? read.mapped().callback : 0;
         post_interrupt([read_callback, callback, block](Cpu& cc) {
-            if (g_canceling == block) g_canceling = 0;
+            g_canceling.erase(block);
             if (!g_pending_reads.contains(block)) rt::poke32(block + 0x0C, kCanceled);  // (unless it reads again)
             if (read_callback) guest_callback(cc, read_callback, 0xFFFFFFFDu, block);
             if (callback) guest_callback(cc, callback, 0, block);
@@ -450,7 +461,7 @@ void DVDCancelAsync(Cpu& c) { c.r[3] = cancel_async(c, c.r[3], c.r[4]) ? 1 : 0; 
 // having heard -3 by then: here the read is taken back and told at once, interrupts off.
 void DVDCancel(Cpu& c) {
     const uint32_t block = c.r[3];
-    if (rt::peek32(block + 0x0C) == 1 && block == g_canceling) {
+    if (rt::peek32(block + 0x0C) == 1 && g_canceling.contains(block)) {
         c.r[3] = 0xFFFFFFFFu;
         return;
     }
@@ -511,7 +522,7 @@ void DVDGetCommandBlockStatus(Cpu& c) {
 // polling it with interrupts off waits for good.
 void DVDGetDriveStatus(Cpu& c) {
     deliver_interrupts(c);
-    c.r[3] = g_pending_reads.empty() && !g_canceling ? 0u : 1u;
+    c.r[3] = g_pending_reads.empty() && g_canceling.empty() ? 0u : 1u;
 }
 
 void DVDSetAutoInvalidation(Cpu& c) {

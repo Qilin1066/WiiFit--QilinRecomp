@@ -3,10 +3,12 @@
 // the Wii Remote's settings from the settings file. Nothing is read from a
 // SYSCONF file; SCInit's load of it finishes at once.
 #include <cstdio>
+#include <cstring>
 #include <system_error>
 
 #include "boot.hpp"
 #include "game.hpp"
+#include "os.hpp"
 #include "sc.hpp"
 #include "sdk.hpp"
 #include "qilin/host/paths.hpp"
@@ -76,8 +78,35 @@ void SCGetMplsMoviePlay(Cpu& c) { c.r[3] = mpls_movie_seen() ? 1 : 0; }
 void SCGetEULA(Cpu& c) { c.r[3] = 0; }
 void SCGetSimpleAddressRegionIdHi(Cpu& c) { c.r[3] = 0; }  // (u8* id) -> BOOL
 
+// Settings the SDK reads from the console's settings file, which SCInit (replaced) never loads: the
+// originals read an empty buffer, and SCFlushAsync would write it out through the NAND's IPC.
+// Idle mode (SCIdleModeInfo*: WiiConnect24 on standby, the slot's light) -> TRUE: both off.
+void SCGetIdleMode(Cpu& c) {
+    rt::poke8(c.r[3], 0);
+    rt::poke8(c.r[3] + 1, 0);
+    c.r[3] = 1;
+}
+void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // (the screen burn-in reduction: on, as a console ships)
+// The registered remotes (SCBtDeviceInfoArray*, 0x461 bytes: a count and 16 devices): none here,
+// the remotes are the host's controllers (wpad.cpp). Setting them is kept by nobody.
+void SCGetBtDeviceInfoArray(Cpu& c) {
+    std::memset(rt::guest_ptr(c.r[3]), 0, 0x461);
+    c.r[3] = 1;
+}
+void SCSetBtDeviceInfoArray(Cpu& c) { c.r[3] = 1; }
+// (callback(SCStatus)): the settings are the program's own, so writing them succeeds at once: the
+// callback hears SC_STATUS_OK at the next interrupt.
+void SCFlushAsync(Cpu& c) {
+    if (const uint32_t cb = c.r[3]) post_interrupt([cb](Cpu& cc) { guest_callback(cc, cb, 0, 0); });
+}
+
 const Hle kReplacements[] = {
     {"SCInit", SCInit},
+    {"SCGetIdleMode", SCGetIdleMode},
+    {"SCGetScreenSaverMode", SCGetScreenSaverMode},
+    {"SCGetBtDeviceInfoArray", SCGetBtDeviceInfoArray},
+    {"SCSetBtDeviceInfoArray", SCSetBtDeviceInfoArray},
+    {"SCFlushAsync", SCFlushAsync},
     {"SCCheckStatus", SCCheckStatus},
     {"SCGetAspectRatio", SCGetAspectRatio},
     {"SCGetEuRgb60Mode", SCGetEuRgb60Mode},

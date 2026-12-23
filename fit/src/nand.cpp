@@ -33,6 +33,7 @@
 #include <system_error>
 #include <vector>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <utility>
 #if defined(_WIN32)
@@ -111,7 +112,25 @@ void save_failed(const fs::path& file, const std::string& why) {
 // What the last failed write's errno says (a full disk, a folder made read-only).
 std::string errno_text(int error) { return error ? std::strerror(error) : "the system gave no reason"; }
 
-std::string guest_string(uint32_t a) { return reinterpret_cast<const char*>(rt::guest_ptr(a)); }
+// Guest RAM (MEM1 or MEM2, cached or not) holding [at, at + size): a buffer or path the game passes,
+// checked before it's read or written (a bad pointer or length ran on into host memory).
+bool in_guest_ram(uint32_t at, uint32_t size) {
+    const uint32_t a = at & 0x3FFFFFFFu;  // (cached, uncached or physical)
+    const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && size <= hi - a; };
+    return inside(0, 0x01800000u) || inside(0x10000000u, 0x14000000u);
+}
+// A guest path, read no further than the console's NAND_MAX_PATH (64 with its end): one with no end
+// there (or a bad pointer) comes back too long, which odd_path refuses as invalid, as the console does.
+std::string guest_string(uint32_t a) {
+    std::string s;
+    for (uint32_t i = 0; i < 65; ++i) {
+        if (!in_guest_ram(a + i, 1)) return std::string(65, 'x');
+        const char ch = static_cast<char>(*rt::guest_ptr(a + i));
+        if (!ch) return s;
+        s += ch;
+    }
+    return s;
+}
 
 // A guest path, absolute or relative to the current directory, normalised:
 // "." and ".." resolved, at most up to the root. Empty if it's malformed.
@@ -521,6 +540,7 @@ int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
     if (!f) return kInvalid;
     if (!(g_modes[rt::peek32(info)] & 1)) return kAccess;
     if (!len) return 0;
+    if (!in_guest_ram(buf, len)) return kInvalid;
     std::clearerr(f);  // (one failed read, a network drive's say, failed every later read on this descriptor)
     const size_t n = rt::read_file_to_guest(f, rt::guest_ptr(buf), len);  // (through a host buffer: see file.hpp)
     return std::ferror(f) ? kAccess : static_cast<int32_t>(n);
@@ -531,6 +551,7 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
     const uint32_t fd = rt::peek32(info);
     if (!(g_modes[fd] & 2)) return kAccess;
     if (!len) return 0;
+    if (!in_guest_ram(buf, len)) return kInvalid;
     if (!g_dirty[fd] && g_safe_targets[fd].empty() && !in_tmp(g_paths[fd])) {
         std::string error;
         if (!backup_save(g_root, g_paths[fd], error)) {
@@ -594,6 +615,10 @@ int32_t do_length(uint32_t info, uint32_t out) {
 }
 int32_t do_move(const std::string& path, const std::string& dir) {
     if (odd_path(path) || odd_path(dir)) return kInvalid;
+    {  // (the new path, the folder and the name, must fit NAND_MAX_PATH too: each was checked alone)
+        const std::string name = absolute(path), folder = absolute(dir);
+        if (folder.size() + 1 + (name.size() - name.rfind('/') - 1) >= 64) return kInvalid;
+    }
     const fs::path from = host_path(path), to = host_path(dir) / from.filename();
     std::error_code ec;
     if (!fs::exists(from, ec) || !fs::is_directory(host_path(dir), ec)) return kNoExists;
@@ -636,11 +661,16 @@ void NANDInit(Cpu& c) {
     init_root();
     reply(c, kOk);
 }
-void NANDCreate(Cpu& c) { reply(c, do_create(guest_string(c.r[3]))); }                       // (path, perm, attr)
-void NANDCreateAsync(Cpu& c) { reply_async(c, do_create(guest_string(c.r[3])), c.r[6], c.r[7]); }  // (path, perm, attr, cb, block)
+int32_t made_with(int32_t result, const std::string& path, uint32_t perm, uint32_t attr);
+int32_t create(Cpu& c, bool dir) {  // (path, perm, attr): kept for NANDGetStatus
+    const std::string path = guest_string(c.r[3]);
+    return made_with(dir ? do_create_dir(path) : do_create(path), path, c.r[4], c.r[5]);
+}
+void NANDCreate(Cpu& c) { reply(c, create(c, false)); }                       // (path, perm, attr)
+void NANDCreateAsync(Cpu& c) { reply_async(c, create(c, false), c.r[6], c.r[7]); }  // (path, perm, attr, cb, block)
 // (path, perm, attr), and with (cb, block) for the asynchronous one
-void NANDCreateDir(Cpu& c) { reply(c, do_create_dir(guest_string(c.r[3]))); }
-void NANDCreateDirAsync(Cpu& c) { reply_async(c, do_create_dir(guest_string(c.r[3])), c.r[6], c.r[7]); }
+void NANDCreateDir(Cpu& c) { reply(c, create(c, true)); }
+void NANDCreateDirAsync(Cpu& c) { reply_async(c, create(c, true), c.r[6], c.r[7]); }
 void NANDDelete(Cpu& c) { reply(c, do_delete(guest_string(c.r[3]))); }
 void NANDDeleteAsync(Cpu& c) { reply_async(c, do_delete(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 void NANDRead(Cpu& c) { reply(c, do_read(c.r[3], c.r[4], c.r[5])); }                           // (info, buf, len)
@@ -682,13 +712,39 @@ void NANDGetCurrentDir(Cpu& c) {
 }
 void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
-void NANDGetType(Cpu& c) {  // (path, u8* type): 1 file, 2 directory
-    if (odd_path(guest_string(c.r[3]))) return reply(c, kInvalid);
-    const fs::path p = host_path(guest_string(c.r[3]));
+int32_t do_get_type(const std::string& path, uint32_t out) {  // (u8* type): 1 file, 2 directory
+    if (odd_path(path)) return kInvalid;
+    const fs::path p = host_path(path);
     std::error_code ec;
-    if (!fs::exists(p, ec)) return reply(c, kNoExists);
-    rt::poke8(c.r[4], fs::is_directory(p, ec) ? 2 : 1);
-    reply(c, kOk);
+    if (!fs::exists(p, ec)) return kNoExists;
+    rt::poke8(out, fs::is_directory(p, ec) ? 2 : 1);
+    return kOk;
+}
+void NANDGetType(Cpu& c) { reply(c, do_get_type(guest_string(c.r[3]), c.r[4])); }
+void NANDPrivateGetTypeAsync(Cpu& c) { reply_async(c, do_get_type(guest_string(c.r[3]), c.r[4]), c.r[5], c.r[6]); }  // (path, type, cb, block)
+
+// NANDStatus: u32 owner id, u16 group id, u8 attribute, u8 permission. The owner is the title's
+// (its uid, the first a console gives a disc title), the group the disc's maker code (low memory's
+// 0x80000004); the permission and attribute as the file or folder was made with this run (owner,
+// group and others read and write, no attribute, for one made before).
+std::map<std::string, std::pair<uint8_t, uint8_t>> g_made_with;  // absolute path -> (permission, attribute)
+int32_t do_get_status(const std::string& path, uint32_t out) {
+    if (odd_path(path)) return kInvalid;
+    std::error_code ec;
+    if (!fs::exists(host_path(path), ec)) return kNoExists;
+    uint8_t perm = 0x3F, attr = 0;
+    if (const auto it = g_made_with.find(absolute(path)); it != g_made_with.end()) perm = it->second.first, attr = it->second.second;
+    rt::poke32(out, 0x1000u);
+    rt::poke16(out + 4, rt::peek16(0x80000004u));
+    rt::poke8(out + 6, attr);
+    rt::poke8(out + 7, perm);
+    return kOk;
+}
+void NANDGetStatus(Cpu& c) { reply(c, do_get_status(guest_string(c.r[3]), c.r[4])); }  // (path, NANDStatus*)
+void NANDPrivateGetStatusAsync(Cpu& c) { reply_async(c, do_get_status(guest_string(c.r[3]), c.r[4]), c.r[5], c.r[6]); }
+int32_t made_with(int32_t result, const std::string& path, uint32_t perm, uint32_t attr) {
+    if (result == kOk) g_made_with[absolute(path)] = {uint8_t(perm & 0x3F), uint8_t(attr)};
+    return result;
 }
 // (NANDBanner*, flags, title, subtitle): a save's banner, blank, with its two
 // lines (UTF-16, 32 characters each; an empty one becomes a space).
@@ -774,6 +830,9 @@ const Hle kReplacements[] = {
     {"NANDGetCurrentDir", NANDGetCurrentDir},
     {"NANDGetHomeDir", NANDGetHomeDir},
     {"NANDGetType", NANDGetType},
+    {"NANDPrivateGetTypeAsync", NANDPrivateGetTypeAsync},
+    {"NANDGetStatus", NANDGetStatus},
+    {"NANDPrivateGetStatusAsync", NANDPrivateGetStatusAsync},
     {"NANDInitBanner", NANDInitBanner},
     {"NANDCheck", NANDCheck},
     {"NANDCheckAsync", NANDCheckAsync},

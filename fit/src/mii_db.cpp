@@ -802,6 +802,9 @@ void prepare(const fs::path& nand, const fs::path& data_folder, const fs::path& 
         std::string why;
         if (have && valid_database(own, why) && whole(own) != shared && !backup_save(nand, target, error)) {
             log("Miis: the game's own copy couldn't be kept in the save history (" + error + ")");
+            // (The game reads its own copy, unchanged: its write is shared over those hidden Miis. Left
+            // unset, a later write went over the shared hidden Miis the other game had added.)
+            g_given_hidden = hidden_part(whole(own));
             return;
         }
         if (!write_all(target, shared)) log("Miis: " + qilin::utf8_path(target) + " couldn't be written");
