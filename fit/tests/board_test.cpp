@@ -237,13 +237,18 @@ int main() {
     check(scene_preset("RPHealthBicycle", "Segway") == int(Preset::forward) &&
               scene_preset("RPHealthBicycle", "Bicycle") == int(Preset::walk) && scene_preset("RPHealthStep", "Step Class") == int(Preset::steps),
           "Segway Circuit rides forward though it shares Island Cycling's folder; Basic Step steps");
-    check(scene_preset("RPHealthCommon", "Main Menu") == -1 && scene_preset("RPHealthPata", "Pata") == -2,
+    check(scene_preset("RPHealthCommon", "Main Menu") == -1 && scene_preset("RPHealthHpeNothing", "Pata") == -2,
           "the main menu's scenes give the player's own back; an unknown scene changes nothing");
     check(scene_wants_nunchuk("RPHealthRhythmKungfu") && scene_wants_nunchuk("RPHealthBoxercise") && !scene_wants_nunchuk("RPHealthStep") &&
               !scene_wants_nunchuk("RPHealthMenu") && scene_wants_nunchuk("RPHealthMainScene", "Controller Check") &&
               scene_wants_nunchuk("RPHealthCommon", "Connect Check") && !scene_wants_nunchuk("RPHealthCommon", "Main Menu") &&
               !scene_wants_nunchuk("RPHealthMainScene", "Rest"),
           "Rhythm Kung-Fu, Rhythm Boxing and the controller check before them want the Nunchuk, the others don't");
+    check(scene_preset("RPHealthPata", "Pata") == int(Preset::standard) && !scene_wants_nunchuk("RPHealthPata"),
+          "Bird's-Eye Bull's-Eye leans both ways as given, with no Nunchuk (it's flown on the board alone)");
+    check(scene_holds_sideways("RPHealthBicycle", "Segway") && !scene_holds_sideways("RPHealthBicycle", "Bicycle") &&
+              !scene_holds_sideways("RPHealthMenu", "Training Menu"),
+          "Segway Circuit holds the remote sideways as handlebars; Island Cycling and the menus don't");
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

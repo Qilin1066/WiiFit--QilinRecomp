@@ -14,6 +14,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 ## [Unreleased]
 
 - Pictures between frames: NW4R G3D's models (most of what both games draw in 3D, hundreds of matrices a frame loaded by index) are drawn under the camera they were worked out under, which G3D's matrix-array setter now marks for the renderer, so they move smoothly at 120 Hz and above instead of standing still between frames.
+- Wii Fit Plus: Bird's-Eye Bull's-Eye gets its own board mapping (lean both ways to steer and dive) and a *Flap both arms* control (`flap`, key `/`): held, the arms are raised; let go, they flap, which the board feels (a moment lighter, then heavier). Segway Circuit holds the remote sideways for its handlebars, so the stick's left and right steer (it went only straight ahead).
+- Replays: `FIT_RAM_DUMP` makes its folder (every dump failed into one that wasn't there).
 
 - Simulated Balance Board: the automatic exercise mapping follows the game's own scene, read from its scene manager and scene table in both games, instead of the files a scene opens: Basic Step (which opens none) steps from its start, and Wii Fit Plus's Segway Circuit rides forward and back rather than taking Island Cycling's march. The log names each scene.
 - Nunchuk: with `nunchuk = game`, the Nunchuk is plugged in at the game's controller check ("Connect the Nunchuk", before Rhythm Kung-Fu) and for Rhythm Kung-Fu and Rhythm Boxing, and taken out after; Rhythm Kung-Fu waited at "Connect the Nunchuk".

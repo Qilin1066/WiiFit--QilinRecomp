@@ -134,11 +134,18 @@ without changing the setting. `FIT_DISC_LOG=1` logs every file the game opens, w
 With `nunchuk = game`, the scenes played with the Nunchuk in the other hand (Rhythm Boxing, Rhythm Kung-Fu;
 `board::scene_wants_nunchuk`) get it plugged in as they start, and out again after (one the player plugged in
 stays). The game asks for it first in a scene of its own, the controller check (Wii Fit Plus's 0x11, before
-Rhythm Kung-Fu), which gets it too; Rhythm Kung-Fu had waited there at "Connect the Nunchuk".
+Rhythm Kung-Fu), which gets it too; Rhythm Kung-Fu had waited there at "Connect the Nunchuk". Bird's-Eye
+Bull's-Eye (`RPHealthPata`) is flown by flapping the arms, which the board alone feels: the `flap` control
+(key `/`) raises the arms while held and flaps them when let go (the board a moment lighter, then heavier,
+as the arms swing down and stop; the remote and the Nunchuk swing down too); the stick leans as given
+(`standard`). Segway Circuit is steered by tilting the remote held sideways as handlebars: the scene turns
+the remote sideways (`board::scene_holds_sideways`), so the stick's left and right tilt it as well as
+leaning (a slight tilt, 30 degrees at full, as the game asks; forward leans the board and leaves the remote
+level), and turns it back after.
 
 | Mapping | For | The left stick |
 |---|---|---|
-| `standard` | any exercise | the centre of balance, as far as it's pushed |
+| `standard` | any exercise, Bird's-Eye Bull's-Eye | the centre of balance, as far as it's pushed |
 | `steer` | Ski Slalom, Snowboard Slalom | left and right, finer near the middle; forward and back at half |
 | `sideways` | Soccer Heading, Penguin Slide, Snowball Fight, Big Top Juggling | left and right only |
 | `tilt` | Table Tilt, Balance Bubble, Tilt City | both ways, finer near the middle, smoothed (0.12 s) |

@@ -89,6 +89,7 @@ private:
         bool hips_circling = false;           // the hips' circle held at the last update
         double march_phase = 0;               // marching in place: steps (two a cycle)
         double jump_at = -1;                  // the jump control's press (the game's time), -1 for none
+        double flap_at = -1;                  // the flap control let go (the arms swung down), -1 for none
         board::LeanFilter lean_filter;        // the exercise mapping's smoothing of the stick's lean
     };
     // The board's exercise mapping: the settings' (as last seen), or the one its control moved on to since.
@@ -96,6 +97,7 @@ private:
     int preset_cycled_ = -1;
     unsigned stage_changes_ = 0;  // input.hpp's g_stage_changes when last looked at
     bool scene_nunchuk_ = false;  // the Nunchuk plugged in for the scene (taken out as it ends)
+    bool scene_sideways_ = false;  // the remote turned sideways for the scene (turned back as it ends)
     // A real board's reports as last seen, and when they last moved on (a board whose link stalled).
     uint32_t board_reports_ = 0;
     double board_reports_at_ = -1;

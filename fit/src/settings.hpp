@@ -47,6 +47,9 @@ enum Control : unsigned {
     kCtlMarch, kCtlJump, kCtlLeanGentle,
     // The next of the simulated board's exercise mappings (board.hpp's Preset), for the exercise about to start.
     kCtlBoardPreset,
+    // Both arms flapped (Bird's-Eye Bull's-Eye, which the board feels): raised while held, flapped down when
+    // let go, the remote and the Nunchuk with them.
+    kCtlFlap,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"

@@ -195,6 +195,7 @@ inline int stage_preset(std::string_view stage) {
         {"RPHealthParade", int(Preset::walk)},        {"RPHealthBicycle", int(Preset::walk)},
         {"RPHealthStep", int(Preset::steps)},         {"RPHealthRhythmKungfu", int(Preset::steps)},
         {"RPHealthBoxercise", int(Preset::steps)},    {"RPHealthJogging", int(Preset::run)},
+        {"RPHealthPata", int(Preset::standard)},  // Bird's-Eye Bull's-Eye: lean both ways to steer and dive
         {"RPHealthMenu", -1},                         {"RPHealthMainScene", -1},
         {"RPHealthTitle", -1},                        {"RPHealthPlayerSelect", -1},
         {"RPHealthMyMenu", -1},
@@ -221,6 +222,13 @@ inline int scene_preset(std::string_view folder, std::string_view title) {
 inline bool scene_wants_nunchuk(std::string_view folder, std::string_view title = {}) {
     return folder == "RPHealthBoxercise" || folder == "RPHealthRhythmKungfu" ||
            (folder == "RPHealthMainScene" && title == "Controller Check") || (folder == "RPHealthCommon" && title == "Connect Check");
+}
+
+// The scenes played with the remote held sideways in both hands, as handlebars (Wii Fit Plus's Segway
+// Circuit: "Tilt the Wii Remote to turn"): it's turned sideways for them, and back after, so the stick's
+// left and right also turn it (controls.cpp: held sideways with no Nunchuk, the stick turns the remote).
+inline bool scene_holds_sideways(std::string_view folder, std::string_view title) {
+    return folder == "RPHealthBicycle" && title == "Segway";
 }
 
 // What a preset makes of a stick's lean (after square_lean, -1 to 1 each way), without its smoothing

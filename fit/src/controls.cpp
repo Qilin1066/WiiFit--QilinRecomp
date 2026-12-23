@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -103,6 +104,9 @@ struct RamDumps {
             i = end + 1;
         }
         std::sort(at.begin(), at.end());
+        // (A folder not there yet is made: every dump of a run failed into one.)
+        std::error_code ec;
+        std::filesystem::create_directories(qilin::native_path(dir), ec);
     }
     void poll(double seconds) {
         for (; next < at.size() && seconds >= at[next]; ++next) {
@@ -306,6 +310,15 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 if (wants && !players_[0].nunchuk_in) players_[0].nunchuk_in = true, scene_nunchuk_ = true;
                 else if (!wants && scene_nunchuk_) players_[0].nunchuk_in = false, scene_nunchuk_ = false;
                 rt::log("player 1: the Nunchuk %s for this scene", players_[0].nunchuk_in ? "plugged in" : "unplugged");
+            }
+            // (Likewise only a turn the scene made is turned back.)
+            const bool handlebars = board::scene_holds_sideways(folder, title);
+            if (handlebars && !scene_sideways_ && !players_[0].sideways) {
+                players_[0].sideways = scene_sideways_ = true;
+                rt::log("player 1: the remote held sideways for this scene");
+            } else if (!handlebars && scene_sideways_) {
+                players_[0].sideways = scene_sideways_ = false;
+                rt::log("player 1: the remote held upright again");
             }
         } else if (now_scene >= 0) {
             rt::log("scene %d (0x%X)", now_scene, static_cast<unsigned>(now_scene));
@@ -610,13 +623,16 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         };
         const float left = level(kCtlTwistLeft), right = level(kCtlTwistRight);
         twist += (right - left) * static_cast<float>(75 * kDeg);
-        if (stick_holds) twist += ps.left_x * static_cast<float>(75 * kDeg);
+        // (As handlebars, for the scene, the stick also leans the board: a gentler turn, 30 degrees at full,
+        // as Segway Circuit's "a slight tilt" asks; its forward leans the board alone, the remote stays level.)
+        const bool handlebars = i == 0 && scene_sideways_ && board;
+        if (stick_holds) twist += ps.left_x * static_cast<float>((handlebars ? 30 : 75) * kDeg);
         r.twist = pl.real ? pl.real_roll : twist;
         // The tilt: its keys (all the way, about upright), or the left stick held sideways (Charge!: forward to go).
         float tilt = 0;
         if (on(kCtlTiltBack)) tilt += static_cast<float>(kTiltFull);
         if (on(kCtlTiltForward)) tilt -= static_cast<float>(kTiltFull);
-        if (stick_holds) tilt -= ps.left_y * static_cast<float>(kTiltFull);
+        if (stick_holds && !handlebars) tilt -= ps.left_y * static_cast<float>(kTiltFull);
         r.tilt = pl.real ? 0.0f : std::clamp(tilt, static_cast<float>(-kTiltFull), static_cast<float>(kTiltFull));
         // Running in place (the remote in a pocket, Jogging): steps a second, at the pace set, a trigger
         // down to half of it as it's pressed less.
@@ -755,6 +771,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     else pl.jump_at = -1;
                     pl.board_off = std::max(pl.board_off, off), pl.board_push = std::max(pl.board_push, push);
                 }
+                // A flap of the arms, from its let-go (Bird's-Eye Bull's-Eye reads it from the board alone):
+                // the arms swung down lift the body a moment (0.12 s lighter), then their stop presses it
+                // down (heavier, fading over 0.25 s).
+                if (!on(kCtlFlap) && (pl.held_before & bit(kCtlFlap))) pl.flap_at = seconds;
+                if (pl.flap_at >= 0) {
+                    const double t = seconds - pl.flap_at;
+                    float off = 0, push = 0;
+                    if (t < 0.12) off = 0.3f;
+                    else if (t < 0.37) push = static_cast<float>(0.6 * (1.0 - (t - 0.12) / 0.25));
+                    else pl.flap_at = -1;
+                    pl.board_off = std::max(pl.board_off, off), pl.board_push = std::max(pl.board_push, push);
+                }
             }
             // A foot stepped down onto the floor: the floor takes its share, and the centre goes over to
             // the foot still on the board (Step Basics' steps up and down, one at a time).
@@ -775,6 +803,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             const size_t hand = drawn[k] == kCtlNunchukThrust ? 1 : 0;
             if (on(drawn[k]) && wind[hand].kind == motion::Gesture::none) wind[hand] = kinds[k];
         }
+        // A flap: both hands raised while held and swung down together when let go, the remote and the
+        // Nunchuk alike. (The board feels it: board_flap, above.) It goes over the others' draw-backs.
+        if (on(kCtlFlap)) wind[0] = wind[1] = {motion::Gesture::swing, 0, -1, 1};
         if (pressed & bit(kCtlFlick)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::flick, 0, 0, 1};
         if (pressed & bit(kCtlShake)) ++pl.strike_seq[0], pl.strike[0] = {motion::Gesture::shake, 0, 0, 1};
         for (size_t hand = 0; hand < 2; ++hand) {
