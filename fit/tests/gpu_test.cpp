@@ -76,6 +76,8 @@ int g_failures = 0;
 // The matrix indices of the vertices the renderer was given (bit 0: position 3 with texture 3's
 // matrix 0, as XF's registers set them; bit 1: position 6 with texture 3's 60, as the CP's then).
 std::atomic<uint32_t> g_indices_seen{0};
+// What the renderer thread saw of the point sprite, early depth and frame buffer height case (bits 1, 2, 4).
+std::atomic<uint32_t> g_draws_seen{0};
 void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
@@ -443,6 +445,18 @@ int main(int argc, char** argv) {
         std::fflush(nullptr);
         std::_Exit(code ? code : g_failures ? 1 : 0);
     }
+    // An EFB copy made over part of an older one (before the GPU thread has any commands, so the
+    // texture cache is this thread's): the older copy can't be found at its address any more.
+    {
+        gx::Frame frame;
+        constexpr uint32_t kAt = 0x80300040u;
+        const int32_t first = gx::texture_from_copy(kAt & 0x1FFFFFFFu, 8, 4, 1, frame);  // R8 8x4: 32 bytes
+        check(watch::lookup(kAt, frame) == first, "an EFB copy is found at its address, of its size");
+        gx::texture_from_copy((kAt - 32u) & 0x1FFFFFFFu, 16, 4, 1, frame);  // 64 bytes over the first's
+        const bool released = std::find(frame.released.begin(), frame.released.end(), first) != frame.released.end();
+        check(released && watch::lookup(kAt, frame) != first, "a copy made over part of an older copy's memory replaces it");
+        gx::textures_invalidated();
+    }
     rt::write16(c, kCpControl, 0x10);  // the command processor reads the CPU's FIFO
 
     // fit_gpu_test --call-past-memory: a display list call whose end lies past 4 GB (a stream the
@@ -474,6 +488,12 @@ int main(int argc, char** argv) {
                 };
                 for (const auto& v : f->vertices) note(v.matrices);
                 for (const auto& v : f->small) note(v.matrices);
+                for (const auto& d : f->draws) {
+                    if (d.pipeline.topology == 2 && d.point_offsets == 1 && d.point_offset == 5) g_draws_seen.fetch_or(1);
+                    if (d.pipeline.topology == 0 && d.pipeline.depth_out == 2) g_draws_seen.fetch_or(2);
+                }
+                for (const auto& k : f->copies)
+                    if (k.to_xfb && k.src[3] == 456 && k.dest_height == 480) g_draws_seen.fetch_or(4);
                 fit::gx::recycle_frame(std::move(f));
             }
     });
@@ -532,6 +552,30 @@ int main(int argc, char** argv) {
          g_indices_seen.load() != 3 && std::chrono::steady_clock::now() < until;)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     check(g_indices_seen.load() == 3, "matrix indices written to XF's registers, then to the CP's: the last written is the vertices'");
+
+    // A point sprite: texture coordinate 0 offset across the point (BP 0x30 bit 19) by half the
+    // texture (BP 0x22 bits 19-21: 4, GX_TO_HALF; 5, GX_TO_ONE).
+    bp(c, 0x22, (5u << 19) | (12u << 8) | 6u);
+    bp(c, 0x30, (1u << 19) | 63u);
+    byte(c, 0xB9), byte(c, 0), byte(c, 1);  // one point in VAT 1
+    word(c, 0x3F800000u), word(c, 0x3F800000u), word(c, 0xBF000000u), word(c, 0xFF8040FFu);
+    // The Z test before texturing (BP 0x43 bit 6) with depth writes and an alpha test that can fail
+    // (alpha > 128): the depth is tested and written before the shader.
+    bp(c, 0x43, 1u << 6);
+    bp(c, 0x40, 1u | (3u << 1) | (1u << 4));
+    bp(c, 0xF3, 128u | (4u << 16) | (7u << 19));
+    triangle();
+    // A frame buffer copy of 456 lines scaled to 480 (BP 0x4E 243, 256 / scale): GXGetNumXfbLines' 480.
+    bp(c, 0x49, 0), bp(c, 0x4A, (455u << 10) | 639u), bp(c, 0x4E, 243);
+    bp(c, 0x52, (1u << 14) | (1u << 10));
+    flush(c);
+    fit::catch_up_gpu();
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+         g_draws_seen.load() != 7 && std::chrono::steady_clock::now() < until;)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    check((g_draws_seen.load() & 1) != 0, "a point draw keeps which texture coordinates are offset across it, and by how much");
+    check((g_draws_seen.load() & 2) != 0, "the Z test before texturing with an alpha test that can fail tests and writes depth before the shader");
+    check((g_draws_seen.load() & 4) != 0, "a frame buffer copy scaled from 456 lines has the copy unit's 480 lines");
 
     // The pixel engine's interrupts are levels until GX acknowledges them, as on the console: two
     // tokens and two draw-dones that arrive before one poll make one token and one finish interrupt

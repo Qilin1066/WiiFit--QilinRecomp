@@ -20,6 +20,7 @@
 // camera's view is. Loads from other sites are left untagged: their draws are
 // never blended. Pictures between frames are offered only when the game's
 // description has the loader and at least one site (interp::supported()).
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdint>
@@ -57,6 +58,12 @@ void GXLoadPosMtxImm(Cpu& c) {
         case MatrixSite::View::k4x4At: view_of_4x4(s.view_at, view); break;
         case MatrixSite::View::k3x4At: view_of_3x4(s.view_at, view); break;
         case MatrixSite::View::kCallerStack: view_of_3x4(c.r[1] + s.view_at, view); break;
+        case MatrixSite::View::kIndexed3x4At: {
+            // (A wild number would read past the cameras: it is the engine's, bounded by its own count.)
+            const uint32_t n = std::min<uint32_t>(rt::peek16(s.view_index), 255u);
+            view_of_3x4(s.view_at + uint32_t(s.view_stride) * n, view);
+            break;
+        }
         }
         const uint32_t id = s.reg == 0 ? 0u : s.field < 0 ? c.r[s.reg] : rt::peek32(c.r[s.reg] + uint32_t(int32_t(s.field)));
         // Who called, bit 1 set: one call site is one kind of thing drawn.

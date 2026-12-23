@@ -31,12 +31,15 @@ ivec4 lighting(uint index, uint attnfunc, uint diffusefunc, vec3 pos, vec3 norma
     switch (attnfunc) {
     case 0u:  // none
     case 2u:  // directional
-        ldir = normalize(L.pos.xyz - pos);
+        // (A light exactly at the vertex has no direction: the normal's. Tested after normalising,
+        // the zero vector had become NaN, which never compares equal, and lit the vertex with NaN.)
+        ldir = L.pos.xyz - pos;
+        ldir = dot(ldir, ldir) > 0.0 ? normalize(ldir) : normal;
         attn = 1.0;
-        if (length(ldir) == 0.0) ldir = normal;
         break;
     case 1u:  // specular
-        ldir = normalize(L.pos.xyz - pos);
+        ldir = L.pos.xyz - pos;
+        ldir = dot(ldir, ldir) > 0.0 ? normalize(ldir) : normal;
         attn = (dot(normal, ldir) >= 0.0) ? max(0.0, dot(normal, L.dir.xyz)) : 0.0;
         cosAttn = L.cosatt.xyz;
         distAttn = diffusefunc == 0u ? L.distatt.xyz : normalize(L.distatt.xyz);
@@ -46,7 +49,7 @@ ivec4 lighting(uint index, uint attnfunc, uint diffusefunc, vec3 pos, vec3 norma
         ldir = L.pos.xyz - pos;
         dist2 = dot(ldir, ldir);
         dist = sqrt(dist2);
-        ldir = ldir / dist;
+        ldir = dist > 0.0 ? ldir / dist : normal;  // (at the light itself: as above, not NaN)
         attn = max(0.0, dot(ldir, L.dir.xyz));
         attn = max(0.0, L.cosatt.x + L.cosatt.y * attn + L.cosatt.z * attn * attn) / dot(L.distatt.xyz, vec3(1.0, dist, dist2));
         break;

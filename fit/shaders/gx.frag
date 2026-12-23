@@ -176,6 +176,11 @@ layout(location = 1) in vec4 colors_1;
 layout(location = 2) in vec3 tex[8];
 layout(set = 1, binding = 0) uniform sampler2D samp[8];
 layout(location = 0) out vec4 ocol0;
+#ifdef EARLY_Z
+// The Z test before texturing (BP 0x43 bit 6) with an alpha test that can fail: the console tests
+// and writes depth before the TEV, so a pixel the alpha test drops still leaves its depth.
+layout(early_fragment_tests) in;
+#endif
 
 #ifdef COVERAGE
 // Multisampling (renderer.cpp's samples > 1), for draws whose alpha test can fail: the test made
@@ -205,9 +210,15 @@ ivec4 sample_tex(uint map, ivec2 uv) {
     return iround(255.0 * texture(samp[map], coords));
 }
 
+// GX's point offsets (GXSetPointSize): none, 1/16, 1/8, 1/4, 1/2 and all of the texture across.
+const float kPointOffsets[8] = float[8](0.0, 0.0625, 0.125, 0.25, 0.5, 1.0, 1.0, 1.0);
+
 ivec2 tex_coord(uint i) {
     vec3 t = tex[i];
     vec2 c = t.z == 0.0 ? t.xy : t.xy / t.z;
+    // A point sprite: the coordinate grows across the point from its top left corner, as the
+    // console's setup unit expands a point into a quad (Vulkan's point coordinate runs the same way).
+    if ((bits(pc.flags, 16u, 8u) & (1u << i)) != 0u) c += gl_PointCoord * kPointOffsets[bits(pc.flags, 24u, 3u)];
     return ivec2(c * vec2(S.texdims[i].zw * 128));
 }
 

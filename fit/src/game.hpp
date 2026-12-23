@@ -103,12 +103,15 @@ struct MatrixSite {
         k4x4At,         // a 4x4 with rows as vectors at view_at (an engine's current camera), transposed to GX's 3x4
         k3x4At,         // GX's 3x4 at view_at
         kCallerStack,   // GX's 3x4 at the caller's r1 + view_at
+        kIndexed3x4At,  // GX's 3x4 at view_at + view_stride * the u16 at view_index (one of an engine's cameras)
     };
     uint32_t lr;         // the return address
     uint8_t reg = 0;     // the register that tells which thing (0: none; loads pair by their order)
     int16_t field = -1;  // the thing is the word at that register plus this (-1: the register itself)
     View view = View::k4x4At;
     uint32_t view_at = 0;
+    uint32_t view_index = 0;  // kIndexed3x4At: the camera's number, a u16
+    uint16_t view_stride = 0;
 };
 
 // One lifted program: main.dol. (A game handing over to a second program would

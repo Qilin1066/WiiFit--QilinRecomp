@@ -93,7 +93,10 @@ struct PipelineKey {
     uint8_t op = 0, op_alpha = 0;                            // Vulkan blend ops
     uint8_t write_mask = 0xF;  // RGBA
     uint8_t logic = 0;        // logic op + 1, or 0 (approximated where the GPU has none)
-    uint8_t depth_out = 0;    // the shader writes depth: Z textures with the Z test after texturing
+    // 1: the shader writes depth (Z textures with the Z test after texturing); 2: the depth test
+    // and write before the shader (the Z test before texturing with an alpha test that can fail:
+    // the console writes the depth of pixels the alpha test then drops; gx.frag's EARLY_Z).
+    uint8_t depth_out = 0;
     uint8_t small_vertices = 0;  // the draw's vertices are SmallVertex (Frame::small)
     bool operator==(const PipelineKey&) const = default;
 };
@@ -186,6 +189,9 @@ struct Draw {
     float viewport[6];     // x, y, width, height, min, max depth (EFB pixels)
     int32_t scissor[4];    // x, y, width, height (EFB pixels)
     uint8_t line_width = 6, point_size = 6;  // lines and points: in sixths of an EFB pixel (BP 0x22)
+    // Points: the texture coordinates offset across the point (point sprites): which coordinates
+    // (bit n: coordinate n, BP 0x30 + 2n bit 19) and by how much (BP 0x22 bits 19-21, kPointOffsets).
+    uint8_t point_offsets = 0, point_offset = 0;
     int32_t textures[8];   // texture ids (-1: none)
     Sampler samplers[8];
     uint32_t primitive = 0;  // the decoder's serial number of the primitive it came from (FIT_DFF's .prims)

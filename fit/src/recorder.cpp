@@ -1375,6 +1375,18 @@ void record_primitive(const Registers& r, uint8_t opcode, const uint8_t* data, u
 }
 void record_copy(const Registers& r, uint32_t command) { record_copy_timed(r, command); }
 
+// Whether GX's alpha test (BP 0xF3: two compares, 7 always and 0 never, and how they combine) passes
+// every pixel whatever its alpha.
+static bool alpha_test_passes(uint32_t at) {
+    const uint32_t a = (at >> 16) & 7, b = (at >> 19) & 7;
+    switch ((at >> 22) & 3) {
+        case 0: return a == 7 && b == 7;
+        case 1: return a == 7 || b == 7;
+        case 2: return (a == 7 && b == 0) || (a == 0 && b == 7);
+        default: return (a == 7 && b == 7) || (a == 0 && b == 0);
+    }
+}
+
 static void record_primitive_timed(const Registers& r, uint8_t opcode, const uint8_t* data, uint32_t count) {
     if (count == 0) return;
     Frame& f = *g_frame;
@@ -1561,6 +1573,14 @@ static void record_primitive_timed(const Registers& r, uint8_t opcode, const uin
     d.pipeline.topology = type <= 4 ? 0 : type <= 6 ? 1 : 2;
     d.line_width = uint8_t(r.bp[0x22] & 255);         // in sixths of a pixel
     d.point_size = uint8_t((r.bp[0x22] >> 8) & 255);
+    if (d.pipeline.topology == 2) {
+        // Point sprites: each coordinate with its point offset bit (SU_SSIZE bit 19) runs from its
+        // vertex's value at the point's top left corner to that plus the offset at the bottom right.
+        for (unsigned i = 0; i < 8; ++i)
+            if ((r.bp[0x30 + 2 * i] >> 19) & 1) d.point_offsets = uint8_t(d.point_offsets | 1u << i);
+        d.point_offset = uint8_t((r.bp[0x22] >> 19) & 7);
+        if (d.point_offset == 0) d.point_offsets = 0;
+    }
     static constexpr uint8_t kCull[4] = {0, 2, 1, 3};  // none, back, front, all as Vulkan's
     d.cull = d.pipeline.topology == 0 ? kCull[(r.bp[0x00] >> 14) & 3] : 0;
     const uint32_t z = r.bp[0x40];
@@ -1572,6 +1592,10 @@ static void record_primitive_timed(const Registers& r, uint8_t opcode, const uin
     // Z textures change the depth written only when Z is compared after texturing
     // (BP 0x43 bit 6 clear); then the shader writes depth.
     if (((r.bp[0xF5] >> 2) & 3) != 0 && d.depth_test && !((r.bp[0x43] >> 6) & 1)) d.pipeline.depth_out = 1;
+    // The Z test before texturing (BP 0x43 bit 6) happens, and writes, before the alpha test: a
+    // pixel the alpha test drops still leaves its depth (a cut-out drawn so masks what is drawn
+    // behind it later). A discard in Vulkan drops the depth too, unless the tests run first.
+    else if (((r.bp[0x43] >> 6) & 1) && d.depth_test && d.depth_write && !alpha_test_passes(r.bp[0xF3])) d.pipeline.depth_out = 2;
     viewport_and_scissor(r, d);
     bind_textures(r, d);
     d.primitive = g_primitive_serial;
@@ -1685,11 +1709,22 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
     if (!alpha_target) c.clear_rgba[3] = 255;
     c.clear_z = r.bp[0x51] & 0xFFFFFF;
     if (c.to_xfb) {
-        // The frame buffer's height after vertical scaling (BP 0x4E: 256 / scale).
+        // The frame buffer's height after vertical scaling (BP 0x4E: 256 / scale), as the copy
+        // unit counts its lines (GXGetNumXfbLines): the first line, then one each 256 / yscale of
+        // the rest, and one more where a scale between 1/2 and 1 divides the height exactly.
         const uint32_t yscale = r.bp[0x4E] & 0x1FF;
-        const float scale = ((command >> 10) & 1) && yscale ? 256.0f / float(yscale) : 1.0f;
         c.dest_width = uint32_t(c.src[2]);
-        c.dest_height = uint32_t(std::lround(float(c.src[3]) * scale));
+        c.dest_height = uint32_t(c.src[3]);
+        if (((command >> 10) & 1) && yscale && yscale != 256) {
+            const uint32_t h = uint32_t(c.src[3]);
+            uint32_t lines = ((h - 1) << 8) / yscale + 1;
+            if (yscale > 128 && yscale < 256) {
+                uint32_t odd = yscale;
+                while (!(odd & 1)) odd >>= 1;
+                if (h % odd == 0) ++lines;
+            }
+            c.dest_height = std::min(lines, 1024u);
+        }
         c.texture = -1;
     } else {
         c.format = ((command >> 3) & 15) / 2 + (((command >> 3) & 1) * 8) + (((command >> 15) & 1) ? 0x100 : 0);  // + intensity flag

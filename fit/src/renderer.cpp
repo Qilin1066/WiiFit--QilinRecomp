@@ -75,6 +75,12 @@ struct Push {
     float scale;
     float point_size;
 };
+// A point draw's sprite coordinates for the shader's flags (state.glsl): bits 16-23 the texture
+// coordinates offset across the point, bits 24-26 the offset (gx.frag's kPointOffsets).
+uint32_t point_flags(const gx::Draw& d) {
+    if (d.pipeline.topology != 2 || !d.point_offsets) return 0;
+    return uint32_t(d.point_offsets) << 16 | uint32_t(d.point_offset & 7) << 24;
+}
 
 // GX's logic ops as blending, for GPUs without logic ops (Dolphin's
 // ApproximateLogicOpWithBlending): blend on or off, reverse-subtract, the
@@ -401,14 +407,14 @@ struct Renderer::Impl {
     uint64_t between_gpu_ns = 0, between_gpu_timed = 0;
     uint64_t cost_frames = 0, cost_pictures = 0, cost_cpu_ns = 0, cost_gpu_ns = 0, cost_gpu_timed = 0;  // FIT_INTERP_LOG
 
-    VkShaderModule gx_vert, gx_frag, gx_frag_depth, fs_vert, clear_frag, copy_frag;
+    VkShaderModule gx_vert, gx_frag, gx_frag_depth, gx_frag_early, fs_vert, clear_frag, copy_frag;
     VkShaderModule gx_frag_stages[16];  // specialised, by TEV stage count
     // The alpha test for each sample (build_gx): the ubershader's, and specialised to 1-4 TEV stages
     // (more: the ubershader's, specialised by its constants).
     static constexpr unsigned kCoverStages = 4;
     VkShaderModule gx_frag_cover, gx_frag_cover_stages[kCoverStages];
     // The plain modules with centroid inputs (with_centroid), for multisampled draws: the same kinds.
-    VkShaderModule gx_frag_ms, gx_frag_depth_ms, gx_frag_stages_ms[16];
+    VkShaderModule gx_frag_ms, gx_frag_depth_ms, gx_frag_early_ms, gx_frag_stages_ms[16];
     VkDescriptorSetLayout states_layout, textures_layout, copy_set_layout;
     VkPipelineLayout gx_layout, clear_layout, copy_layout;
     std::map<PipelineKey, VkPipeline> pipelines;  // the ubershader's (main thread)
@@ -489,6 +495,7 @@ struct Renderer::Impl {
     std::unordered_map<int32_t, Spare> textures;  // by id, with the usage they were made for
     std::vector<Spare> spares;
     std::map<uint32_t, Image> xfbs;  // by guest address
+    std::map<uint32_t, uint64_t> xfb_made;  // when each was last copied to (frames)
     // The picture the display shows (Renderer::set_shown): never handed out again or destroyed
     // as a spare, since the display draws it again under the menu.
     VkImage shown = VK_NULL_HANDLE;
@@ -666,6 +673,7 @@ struct Renderer::Impl {
         gx_vert = module(gpu.device, kGxVert, sizeof kGxVert);
         gx_frag = module(gpu.device, kGxFrag, sizeof kGxFrag);
         gx_frag_depth = module(gpu.device, kGxFragDepth, sizeof kGxFragDepth);
+        gx_frag_early = module(gpu.device, kGxFragEarly, sizeof kGxFragEarly);
         static constexpr struct {
             const uint32_t* code;
             size_t bytes;
@@ -678,6 +686,7 @@ struct Renderer::Impl {
         };
         gx_frag_ms = centroid(kGxFrag, sizeof kGxFrag);
         gx_frag_depth_ms = centroid(kGxFragDepth, sizeof kGxFragDepth);
+        gx_frag_early_ms = centroid(kGxFragEarly, sizeof kGxFragEarly);
         for (unsigned i = 0; i < 16; ++i) gx_frag_stages_ms[i] = centroid(kStages[i].code, kStages[i].bytes);
         gx_frag_cover = centroid(kGxFragCoverage, sizeof kGxFragCoverage);
         static constexpr struct {
@@ -963,8 +972,8 @@ struct Renderer::Impl {
         }
         const unsigned stages = shape ? (((*shape)[0] >> 10) & 15) : 0;  // (less one)
         const VkShaderModule fs = cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
-                                  : n > 1 ? shape ? gx_frag_stages_ms[stages] : k.depth_out ? gx_frag_depth_ms : gx_frag_ms
-                                  : shape ? gx_frag_stages[stages] : k.depth_out ? gx_frag_depth : gx_frag;
+                                  : n > 1 ? shape ? gx_frag_stages_ms[stages] : k.depth_out == 2 ? gx_frag_early_ms : k.depth_out ? gx_frag_depth_ms : gx_frag_ms
+                                  : shape ? gx_frag_stages[stages] : k.depth_out == 2 ? gx_frag_early : k.depth_out ? gx_frag_depth : gx_frag;
         return make_pipeline(gx_vert, fs, gx_layout, true, kTopology[k.topology], b, true, true, logic,
                              k.topology == 1 && gpu.wide_lines, shape || cover ? &info : nullptr, k.small_vertices != 0, gpu.dynamic_blend, n);
     }
@@ -996,7 +1005,7 @@ struct Renderer::Impl {
             // kLogicBlend) and reach Vulkan as invalid enums. Stop there, keeping what came before.
             const auto factor = [](uint8_t f) { return f <= VK_BLEND_FACTOR_SRC_ALPHA_SATURATE; };
             if (k.topology >= 3 || k.blend > 1 || !factor(k.src) || !factor(k.dst) || !factor(k.src_alpha) || !factor(k.dst_alpha) ||
-                k.op > VK_BLEND_OP_MAX || k.op_alpha > VK_BLEND_OP_MAX || k.write_mask > 15 || k.logic > 16 || k.depth_out > 1 ||
+                k.op > VK_BLEND_OP_MAX || k.op_alpha > VK_BLEND_OP_MAX || k.write_mask > 15 || k.logic > 16 || k.depth_out > 2 ||
                 k.small_vertices > 1)
                 return;
             k = base_key(k);
@@ -1051,7 +1060,7 @@ struct Renderer::Impl {
             // topology, depth-writing or not, either vertex layout) are all
             // built now, so no draw ever waits for one.
             for (uint8_t topology = 0; topology < 3; ++topology)
-                for (uint8_t depth_out = 0; depth_out < 2; ++depth_out)
+                for (uint8_t depth_out = 0; depth_out < 3; ++depth_out)
                     for (uint8_t small = 0; small < 2; ++small) {
                         gx::PipelineKey k{};
                         k.topology = topology, k.depth_out = depth_out, k.small_vertices = small;
@@ -1581,6 +1590,24 @@ struct Renderer::Impl {
         const uint32_t w = std::max(1u, c.dest_width * scale), h = std::max(1u, c.dest_height * scale);
         Image* target;
         if (c.to_xfb) {
+            if (!picture) {
+                // A frame buffer no copy has gone to for ten seconds, and not on screen, goes: a game
+                // that allocates its frame buffers anew (a video mode change, a scene's own heap)
+                // kept an image at every address it ever used, at the internal resolution.
+                xfb_made[c.dest & 0x1FFFFFFFu] = frames;
+                if (xfbs.size() > 3)
+                    for (auto it = xfbs.begin(); it != xfbs.end();) {
+                        const auto made = xfb_made.find(it->first);
+                        if (it->first != (c.dest & 0x1FFFFFFFu) && it->second.image != shown &&
+                            (made == xfb_made.end() || frames - made->second > 600)) {
+                            if (it->second.image) s.garbage.push_back({it->second, kXfb, 0});
+                            if (made != xfb_made.end()) xfb_made.erase(made);
+                            it = xfbs.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+            }
             Image& x = picture ? *picture : xfbs[c.dest & 0x1FFFFFFFu];
             if (x.width != w || x.height != h) {
                 if (x.image) s.garbage.push_back({x, kXfb, 0});
@@ -2135,7 +2162,7 @@ struct Renderer::Impl {
                     approximated(said, "points are one pixel: this GPU has no large points");
                 }
             }
-            Push push{d.state, d.has, 0u, sc, point};
+            Push push{d.state, d.has, point_flags(d), sc, point};
             const auto reads_src_alpha = [](uint8_t factor) { return factor == VK_BLEND_FACTOR_SRC_ALPHA || factor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; };
             if (d.pipeline.blend && (reads_src_alpha(d.pipeline.src) || reads_src_alpha(d.pipeline.dst))) push.flags |= 1u;
             if (d.pipeline.logic && !gpu.logic_op) push.flags |= kLogicBlend[d.pipeline.logic - 1u].help << 4;
@@ -2891,7 +2918,7 @@ struct Renderer::Impl {
             float point = 1.0f;
             if (d.pipeline.topology == 1 && gpu.wide_lines) vkCmdSetLineWidth(cmd, std::clamp(float(d.line_width) / 6.0f * sc, 1.0f, gpu.max_line_width));
             else if (d.pipeline.topology == 2) point = std::clamp(float(d.point_size) / 6.0f * sc, 1.0f, gpu.max_point_size);
-            Push push{d.state, d.has, 0u, sc, point};
+            Push push{d.state, d.has, point_flags(d), sc, point};
             if (d.pipeline.blend && (reads_src_alpha(d.pipeline.src) || reads_src_alpha(d.pipeline.dst))) push.flags |= 1u;
             if (d.pipeline.logic && !gpu.logic_op) push.flags |= kLogicBlend[d.pipeline.logic - 1u].help << 4;
             if (true_color) push.flags |= 0x100u;
@@ -2964,11 +2991,11 @@ struct Renderer::Impl {
         vkDestroySampler(gpu.device, efb_sampler, nullptr);
         for (VkPipelineLayout l : {gx_layout, clear_layout, copy_layout}) vkDestroyPipelineLayout(gpu.device, l, nullptr);
         for (VkDescriptorSetLayout l : {states_layout, textures_layout, copy_set_layout}) vkDestroyDescriptorSetLayout(gpu.device, l, nullptr);
-        for (VkShaderModule m : {gx_vert, gx_frag, gx_frag_depth, fs_vert, clear_frag, copy_frag}) vkDestroyShaderModule(gpu.device, m, nullptr);
+        for (VkShaderModule m : {gx_vert, gx_frag, gx_frag_depth, gx_frag_early, fs_vert, clear_frag, copy_frag}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
         vkDestroyShaderModule(gpu.device, gx_frag_cover, nullptr);
         for (VkShaderModule m : gx_frag_cover_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
-        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms}) vkDestroyShaderModule(gpu.device, m, nullptr);
+        for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms, gx_frag_early_ms}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages_ms) vkDestroyShaderModule(gpu.device, m, nullptr);
         if (timestamps) vkDestroyQueryPool(gpu.device, timestamps, nullptr);
         efb.destroy(gpu);

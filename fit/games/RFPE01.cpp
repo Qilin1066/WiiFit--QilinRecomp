@@ -9,6 +9,22 @@ namespace {
 
 constexpr uint8_t kLanguages[] = {1, 3, 4};  // English, French, Spanish
 
+// Pictures between frames (mtxtag.cpp), as Wii Fit's: the 3D models' and the Miis' matrix loads,
+// under NW4R g3d's current camera (G3DState::GetCameraMtxPtr, 800496F0: 48-byte matrices from
+// 80775628, numbered by the u16 at 807755F6).
+constexpr MatrixSite kMatrixSites[] = {
+    // G3DState::LoadResShpPrimitive (80048E80): a shape's one matrix; the shape (r27) points at its data.
+    {.lr = 0x80048F74u, .reg = 27, .field = 0, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x80775628u,
+     .view_index = 0x807755F6u, .view_stride = 48},
+    // RFLDrawOpaCore (8018D4BC), RFLDrawXluCore (8018D9C8), RFLDrawShape (8018EAE0): a Mii's head (r28, r29, r30).
+    {.lr = 0x8018D548u, .reg = 28, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x80775628u, .view_index = 0x807755F6u,
+     .view_stride = 48},
+    {.lr = 0x8018DA34u, .reg = 29, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x80775628u, .view_index = 0x807755F6u,
+     .view_stride = 48},
+    {.lr = 0x8018EB6Cu, .reg = 30, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x80775628u, .view_index = 0x807755F6u,
+     .view_stride = 48},
+};
+
 constexpr Program kPrograms[] = {
     {
         .name = "main",
@@ -21,6 +37,7 @@ constexpr Program kPrograms[] = {
                  .main = 0x801D8B24u, .exit = 0x80150FB0u, .db_init = 0x8011E6C0u, .os_init = 0x801428F0u},
         .camera_set_perspective = 0x8004FE80u,
         .gx_load_pos_mtx_imm = 0x80133B80u,  // GXLoadPosMtxImm
+        .matrix_sites = kMatrixSites,
         // sdk_fit.cpp's: the channel's content open (from CNT 8011E2F0), the title launch, the room
         // check before a save (from 802ECFB8) and the channel's data read.
         .fit_sdk = {.nand_content_open = 0x801418A0u, .title_launch = 0x80147750u, .save_space_check = 0x8014FF60u,

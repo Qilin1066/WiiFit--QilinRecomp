@@ -36,7 +36,7 @@ What this can't do on its own:
 
 The runtime runs the retrace at 60 Hz (NTSC), or at the display's refresh when that is a whole multiple of 60, up to eight times (`match_retrace_to_display`, `host/pacing.hpp`), so a game drawing once per retrace makes 60 frames a second whatever the display. More pictures a second come from here, without the guest.
 
-`frame_rate` is `original` (the default: each of the game's frames as it comes), `display` (a picture for each refresh of a display faster than 60 Hz) or `unlimited` (as fast as they draw, without vsync). The last two show the newest frame one tick (17 ms) later, since a picture between needs the frame after it. The setting is offered only for a game whose description has its matrix-load sites.
+`frame_rate` is `original` (the default: each of the game's frames as it comes), `display` (a picture for each refresh of a display faster than 60 Hz) or `unlimited` (as fast as they draw, without vsync). The last two show the newest frame one tick (17 ms) later, since a picture between needs the frame after it. The setting is offered only for a game whose description has its matrix-load sites. Both games have them: NW4R g3d's shape loads and the Miis' heads (RFL), under g3d's current camera (`MatrixSite::View::kIndexed3x4At`); layouts, effects and the home menu are drawn as the newer frame has them.
 
 ### How (Mario Kart's design)
 

@@ -678,8 +678,9 @@ uint32_t copy_bits(uint32_t format) {
 // The memory under a copy of `bits` a texel (copy_bits; 0: as 32), all of it: a write anywhere in
 // it (the CPU's, a heap's reuse) is seen. Hashed as textures are (again after a cache invalidation
 // or a frame's end).
+uint32_t copy_bytes(uint32_t w, uint32_t h, uint32_t bits) { return texture_bytes(bits == 4 ? 0 : bits == 8 ? 1 : bits == 16 ? 3 : 6, w, h); }
 uint64_t ram_hash(uint32_t address, uint32_t w, uint32_t h, uint32_t bits) {
-    const uint32_t n = texture_bytes(bits == 4 ? 0 : bits == 8 ? 1 : bits == 16 ? 3 : 6, w, h);
+    const uint32_t n = copy_bytes(w, h, bits);
     return hash_texture(address, guest(address, n), n);
 }
 
@@ -1503,7 +1504,21 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
 
 int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame) {
     forget_memo();
-    auto& e = g_copies[address & 0x1FFFFFFFu];
+    // On the console a copy writes its texels over whatever was there, older copies too: one made
+    // over part of another (an atlas of Mii faces, a shadow drawn into a corner of a bigger copy)
+    // leaves the older copy's memory changed, so that copy can't be found at its address any more.
+    // Here a copy is only on the GPU and memory never changes, so the older copies it overlaps go.
+    const uint32_t at = address & 0x1FFFFFFFu, bytes = copy_bytes(w, h, copy_bits(format));
+    for (auto it = g_copies.begin(); it != g_copies.end();) {
+        const uint32_t other = copy_bytes(it->second.width, it->second.height, it->second.bits);
+        if (it->first != at && it->first < at + bytes && at < it->first + other) {
+            frame.released.push_back(it->second.id);
+            it = g_copies.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    auto& e = g_copies[at];
     if (e.id) frame.released.push_back(e.id);
     e = {g_next_id++, w, h, copy_bits(format), ram_hash(address, w, h, copy_bits(format)), g_frame};
     return e.id;
