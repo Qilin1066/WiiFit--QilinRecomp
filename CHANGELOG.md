@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Graphics: each display list is copied as the game sends the call to it, and the GPU thread draws the copy. The GPU thread can be a frame behind, and a list the game had freed by then (its memory cleared or used again) was read part way through being cleared: entering Step Class once stopped with "unknown command". `FIT_GPU_COPY_LISTS=0` reads them from memory as before.
+
 - Pictures between frames: NW4R G3D's models (most of what both games draw in 3D, hundreds of matrices a frame loaded by index) are drawn under the camera they were worked out under, which G3D's matrix-array setter now marks for the renderer, so they move smoothly at 120 Hz and above instead of standing still between frames.
 - Wii Fit Plus: Bird's-Eye Bull's-Eye gets its own board mapping (lean both ways to steer and dive) and a *Flap both arms* control (`flap`, key `/`): held, the arms are raised; let go, they flap, which the board feels (a moment lighter, then heavier). Segway Circuit holds the remote sideways for its handlebars, so the stick's left and right steer (it went only straight ahead).
 - Replays: `FIT_RAM_DUMP` makes its folder (every dump failed into one that wasn't there).
