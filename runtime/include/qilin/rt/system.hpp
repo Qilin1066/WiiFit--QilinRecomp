@@ -73,6 +73,8 @@ void set_poll(IdleHook hook);
 // A Cpu for a new guest thread: zeroed registers, guest memory and the hooks.
 Cpu new_cpu();
 uint8_t* guest_base();
+// The same, or null before the memory is reserved (the crash report, which may run before it is).
+uint8_t* guest_base_if_reserved();
 
 // Call the guest function at `address` (lifted, or replaced): fatal if there's none.
 void call(Cpu& c, uint32_t address);

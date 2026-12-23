@@ -69,7 +69,7 @@ void AudioOut::close() {
 }
 
 void AudioOut::unavailable(const char* reason) {
-    if (!warned_) std::fprintf(stderr, "%s: sound unavailable: %s: %s (retrying)\n", g_program_name, reason, SDL_GetError());
+    if (!warned_) say_line("sound unavailable: %s: %s (retrying)", reason, SDL_GetError());
     warned_ = true;
     open_failures_.fetch_add(1, std::memory_order_relaxed);
     retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
@@ -79,7 +79,7 @@ void AudioOut::mark_failed(const char* reason) {
     // SDL errors are thread-local: report them on the callback/producer that
     // saw the failure, before the next producer schedules reopening.
     if (!failed_.exchange(true, std::memory_order_acq_rel))
-        std::fprintf(stderr, "%s: sound stream failure: %s: %s\n", g_program_name, reason, SDL_GetError());
+        say_line("sound stream failure: %s: %s", reason, SDL_GetError());
 }
 
 static std::vector<SDL_AudioDeviceID> playback_candidates(const std::string& wanted) {
@@ -202,10 +202,9 @@ bool AudioOut::try_open() {
         if (!stream && !prefer_default_) {
             if (!choices.empty()) {
                 preferred_backoff_ = std::min(preferred_backoff_ + 1, 5u);  // (try_preferred_device's wait)
-                std::fprintf(stderr, "%s: the settings' sound device \"%s\" can't be opened (%s): using the system's default\n", g_program_name,
-                             device_.c_str(), SDL_GetError());
+                say_line("the settings' sound device \"%s\" can't be opened (%s): using the system's default", device_.c_str(), SDL_GetError());
             } else if (!warned_) {
-                std::fprintf(stderr, "%s: the settings' sound device \"%s\" isn't connected: using the system's default\n", g_program_name, device_.c_str());
+                say_line("the settings' sound device \"%s\" isn't connected: using the system's default", device_.c_str());
             }
         }
     }
@@ -215,7 +214,7 @@ bool AudioOut::try_open() {
     prefer_default_ = false;
     adopt_shared_stream(stream);
     if (warned_) {
-        std::fprintf(stderr, "%s: sound output recovered\n", g_program_name);
+        say_line("sound output recovered");
         recoveries_.fetch_add(1, std::memory_order_relaxed);
         warned_ = false;
     }
@@ -264,7 +263,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
         if (feeds != feeds_seen_ && using_named_device_ && now - opened_at_ >= kPreferredHealthy) preferred_backoff_ = 0;
         feeds_seen_ = feeds, fed_at_ = now;
     } else if (now - fed_at_ > std::chrono::seconds(1)) {
-        std::fprintf(stderr, "%s: sound: the device stopped asking for sound (unplugged?): reopening playback\n", g_program_name);
+        say_line("sound: the device stopped asking for sound (unplugged?): reopening playback");
         failed_.store(true, std::memory_order_release);
         fed_at_ = now;
     }
@@ -285,7 +284,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
         }
     }
     if (try_preferred_device(SDL_GetTicksNS()))
-        std::fprintf(stderr, "%s: returned to the preferred output %s\n", app_title(), device_.c_str());
+        say_line("returned to the preferred output %s", device_.c_str());
     // SDL moves a stream on the system's default device to the new default when the system's
     // changes, and that device takes its sound in pieces of its own size: the period asked for at
     // open (a short one for a low latency) isn't asked of it. The queue's target follows the period,
@@ -307,7 +306,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
     if (period > 0 && std::fabs(period - device_period_ms_) >= 0.5) {
         const double was = device_period_ms_;
         set_device_period(period);
-        std::fprintf(stderr, "%s: sound: the device's period is now %.1f ms (was %.1f): aiming for %.1f ms queued\n", g_program_name, period, was,
+        say_line("sound: the device's period is now %.1f ms (was %.1f): aiming for %.1f ms queued", period, was,
                      target_ms_);
     }
     size_t before, dropped;

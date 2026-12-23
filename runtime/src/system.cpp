@@ -256,6 +256,7 @@ Cpu new_cpu() {
 }
 
 uint8_t* guest_base() { return g->memory.base(); }
+uint8_t* guest_base_if_reserved() { return g ? g->memory.base() : nullptr; }
 
 // Indirect calls (virtual functions, callbacks) go through a direct-mapped
 // cache of recent targets in front of the binary search over every function:

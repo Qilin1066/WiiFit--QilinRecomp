@@ -36,6 +36,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "qilin/program_name.hpp"
 #include "boot.hpp"
 #include "audio.hpp"
 #include "enhance.hpp"
@@ -587,6 +588,7 @@ int main(int argc, char** argv) {
         if (std::FILE* f = rt::open_file(log, "w")) {
             rt::set_log_file(f);  // open until the process ends
             rt::set_log_path(log_path.c_str());
+            qilin::g_log_line = [](const char* text) { rt::log("%s", text); };  // (the host's lines too)
         } else {
             std::fprintf(stderr, "%s: the log %s can't be written: only here\n", exe, log_path.c_str());
         }

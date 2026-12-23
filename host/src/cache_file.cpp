@@ -85,6 +85,11 @@ bool replace(const std::filesystem::path& path, Write write_contents) {
             if (ok || tries == 100) break;
             const DWORD error = GetLastError();
             const DWORD attributes = GetFileAttributesW(path.c_str());
+            // A cache file marked read-only (restored from a backup, copied off a disc) refused every
+            // replacement for the whole second, on every save, and was never updated: its mark cleared.
+            if (error == ERROR_ACCESS_DENIED && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+                !(attributes & FILE_ATTRIBUTE_DIRECTORY) && SetFileAttributesW(path.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY}))
+                continue;
             if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) ||
                 (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)))
                 break;

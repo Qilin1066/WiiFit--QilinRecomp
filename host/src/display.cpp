@@ -149,13 +149,12 @@ VkShaderModule module(const Gpu& gpu, const uint32_t* words, size_t bytes) {
 
 // What the console says about controllers, so a player can see what SDL found.
 void say(const char* format, ...) {
+    char text[1024];
     va_list a;
     va_start(a, format);
-    std::fprintf(stderr, "%s: ", g_program_name);
-    std::vfprintf(stderr, format, a);
-    std::fputc('\n', stderr);
+    std::vsnprintf(text, sizeof text, format, a);
     va_end(a);
-    std::fflush(stderr);
+    say_line("%s", text);  // (into the log too: program_name.hpp)
 }
 
 // Every joystick SDL sees, and whether it knows its layout (a gamepad).

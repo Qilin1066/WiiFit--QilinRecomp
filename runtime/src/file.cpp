@@ -157,8 +157,12 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
     };
     if (!valid_file_path(path)) return finish(std::make_error_code(std::errc::invalid_argument));
     std::error_code ec;
-    const auto destination = std::filesystem::absolute(path, ec);
+    auto destination = std::filesystem::absolute(path, ec);
     if (ec) return finish(ec);
+    // A file that is a symbolic link (a settings file or save kept in a synced folder): written where
+    // it points. Renamed over, the link itself became a plain file and the real one stopped changing.
+    if (std::error_code link_ec; std::filesystem::is_symlink(std::filesystem::symlink_status(destination, link_ec)) && !link_ec)
+        if (auto target = std::filesystem::weakly_canonical(destination, link_ec); !link_ec) destination = std::move(target);
     static std::atomic<unsigned> serial{0};
 #if defined(_WIN32)
     const auto pid = _getpid();
@@ -211,7 +215,10 @@ size_t remove_write_leftovers(const std::filesystem::path& folder, std::chrono::
             return true;
         };
         constexpr std::string_view kPart = ".part";
-        if (!at(0, ".qilin.tmp.write.") && !(at(0, ".qilin-capture-") && name.size() >= kPart.size() && at(name.size() - kPart.size(), kPart)))
+        // (And a settings file's backup staged but not yet published, settings_storage.hpp's keep_bad_copy:
+        // a crash between the two left it in the data folder for good.)
+        if (!at(0, ".qilin.tmp.write.") && !at(0, ".qilin-settings-backup-") &&
+            !(at(0, ".qilin-capture-") && name.size() >= kPart.size() && at(name.size() - kPart.size(), kPart)))
             continue;
         std::error_code e;
         if (!it->is_regular_file(e) || e) continue;

@@ -3,6 +3,7 @@
 // (formatting, stdio), but the program is ending either way; SA_RESETHAND
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
+#include "qilin/rt/system.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -23,6 +24,9 @@
 #else
 #include <csignal>
 #include <cstring>
+#if !defined(__APPLE__)  // (macOS's <signal.h> gives ucontext_t; its <ucontext.h> refuses without _XOPEN_SOURCE)
+#include <ucontext.h>
+#endif
 #if __has_include(<dlfcn.h>)
 #include <dlfcn.h>
 #define QILIN_HAVE_DLADDR 1
@@ -60,6 +64,15 @@ void describe_address(const void* at, char* out, size_t size) {
 #endif
     std::snprintf(out, size, "%p", at);
 }
+// A fault inside the guest's memory (lifted code reading or writing an address nothing backs): the
+// console's address it was, beside the host's, which alone said nothing (" = guest 81A00000"; empty
+// for any other address).
+void guest_note(const void* at, char* out, size_t size) {
+    out[0] = 0;
+    const auto base = reinterpret_cast<uintptr_t>(qilin::rt::guest_base_if_reserved()), a = reinterpret_cast<uintptr_t>(at);
+    if (base && a >= base && a - base < (uint64_t{1} << 32))
+        std::snprintf(out, size, " = guest %08llX", static_cast<unsigned long long>(a - base));
+}
 
 [[noreturn]] void on_terminate() {
     const char* what = "an error nothing caught (std::terminate)";
@@ -89,11 +102,14 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                                                                             : "an exception";
     char what[400], where[MAX_PATH + 64];
     describe_address(r.ExceptionAddress, where, sizeof where);
-    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %s", kind, r.ExceptionInformation[0] == 1   ? "writing"
+    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
+        char guest[48];
+        guest_note(reinterpret_cast<const void*>(r.ExceptionInformation[1]), guest, sizeof guest);
+        std::snprintf(what, sizeof what, "%s (%s address %p%s) at %s", kind, r.ExceptionInformation[0] == 1   ? "writing"
                                                                        : r.ExceptionInformation[0] == 8 ? "executing"
                                                                                                         : "reading",
-                      reinterpret_cast<void*>(r.ExceptionInformation[1]), where);
+                      reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, where);
+    }
     else
         std::snprintf(what, sizeof what, "%s (code %08lX) at %s", kind, static_cast<unsigned long>(r.ExceptionCode), where);
     report_crash(what);
@@ -114,16 +130,36 @@ void on_invalid_parameter(const wchar_t*, const wchar_t*, const wchar_t*, unsign
     std::_Exit(70);
 }
 #else
-void on_signal(int sig, siginfo_t* info, void*) {
+void on_signal(int sig, siginfo_t* info, void* context) {
     const char* kind = sig == SIGSEGV ? "a segmentation fault"
                        : sig == SIGBUS ? "a bus error"
                        : sig == SIGILL ? "an illegal instruction"
                        : sig == SIGFPE ? "an arithmetic fault"
                        : sig == SIGTRAP ? "a trap (a check that failed, or an unreachable point reached)"
                                        : "an abort";
-    char what[400], where[320];
+    char what[800], where[320], code[320], guest[48];
     describe_address(info ? info->si_addr : nullptr, where, sizeof where);
-    std::snprintf(what, sizeof what, "%s (address %s)", kind, where);
+    guest_note(info ? info->si_addr : nullptr, guest, sizeof guest);
+    // The code that faulted, from the signal's context (si_addr is the data address of a fault): the
+    // report had no place in the program, only the address it touched.
+    const void* pc = nullptr;
+#if defined(__linux__) && defined(__x86_64__) && defined(REG_RIP)
+    if (context) pc = reinterpret_cast<const void*>(static_cast<const ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__linux__) && defined(__aarch64__)
+    if (context) pc = reinterpret_cast<const void*>(static_cast<const ucontext_t*>(context)->uc_mcontext.pc);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    if (context) pc = reinterpret_cast<const void*>(static_cast<const ucontext_t*>(context)->uc_mcontext->__ss.__rip);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    if (context) pc = reinterpret_cast<const void*>(static_cast<const ucontext_t*>(context)->uc_mcontext->__ss.__pc);
+#else
+    (void)context;
+#endif
+    if (pc) {
+        describe_address(pc, code, sizeof code);
+        std::snprintf(what, sizeof what, "%s (address %s%s) at %s", kind, where, guest, code);
+    } else {
+        std::snprintf(what, sizeof what, "%s (address %s%s)", kind, where, guest);
+    }
     report_crash(what);
     std::_Exit(70);
 }
