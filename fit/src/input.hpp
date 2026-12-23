@@ -71,6 +71,9 @@ struct BoardInput {
 };
 
 inline std::mutex g_input_lock;
+// The settings menu's Nunchuk box with the Nunchuk as the game has it (nunchuk = game): player one's
+// plugged in (1) or out (0) at the next update (-1: nothing asked). The mode itself stays.
+inline std::atomic<int> g_nunchuk_request{-1};
 inline BoardInput g_board_input;
 inline std::array<RemoteInput, kRemotes> g_remote_input;
 inline std::array<std::deque<RealSample>, kRemotes> g_real_samples;  // (oldest first)

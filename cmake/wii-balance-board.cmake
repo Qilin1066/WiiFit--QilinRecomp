@@ -70,10 +70,44 @@ static void QilinReadBoardMemory(SDL_DriverWii_Context *ctx)
             return;
         }
         n = (r[3] >> 4) + 1;
+        if (n != 16) {  // (a short reply: the rest of the block was left zero, and taken as read)
+            ++ctx->m_unQilinBoardTries;
+            return;
+        }
         if (blocks[i] + n > QILIN_WII_BOARD_MEMORY) {
             return;
         }
         SDL_memcpy(ctx->m_rgucQilinBoardMemory + blocks[i], r + 6, n);
+    }
+    {
+        // The calibration's own CRC-32 (A4003C): over the 24 bytes of readings, then A40020, A40021,
+        // A40060 and A40061, as Wii Fit checks it. A read that came back intact but wrong was handed
+        // over, and the game waited at its board check for good: it's read again (taken as it is at
+        // the last try, for a board whose sum is its own).
+        const Uint8 *m = ctx->m_rgucQilinBoardMemory;
+        Uint8 bytes[28];
+        Uint32 c = 0xFFFFFFFFu, stored;
+        int k, b;
+        SDL_memcpy(bytes, m + 0x24, 24);
+        bytes[24] = m[0x20], bytes[25] = m[0x21], bytes[26] = m[0x60], bytes[27] = m[0x61];
+        for (k = 0; k < 28; ++k) {
+            c ^= bytes[k];
+            for (b = 0; b < 8; ++b) {
+                c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+            }
+        }
+        c = ~c;
+        stored = ((Uint32)m[0x3C] << 24) | ((Uint32)m[0x3D] << 16) | ((Uint32)m[0x3E] << 8) | m[0x3F];
+        if (stored != c) {
+            if (ctx->m_unQilinBoardTries < 30) {
+                if (ctx->m_unQilinBoardTries == 0) {
+                    SDL_Log("Wii Balance Board: its calibration's checksum doesn't match; reading it again");
+                }
+                ++ctx->m_unQilinBoardTries;
+                return;
+            }
+            SDL_Log("Wii Balance Board: its calibration's checksum still doesn't match: taken as it is");
+        }
     }
     ctx->m_bQilinBoardMemory = true;
     if (ctx->m_unQilinBoardTries) {

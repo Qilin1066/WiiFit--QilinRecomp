@@ -807,7 +807,12 @@ void Menu::controls_page() {
     const auto real_remote = display_.wii_remote(-1);
     if (real_remote.present) nunchuk = real_remote.nunchuk;
     ImGui::BeginDisabled(real_remote.present);
-    if (ImGui::Checkbox("Nunchuk connected", &nunchuk)) s_.nunchuk = nunchuk ? 1u : 2u;
+    // (With the Nunchuk as the game has it, the box plugs player one's in or out and the mode stays: it
+    // was set to always or never for good, and with never N and punches stopped plugging it in.)
+    if (ImGui::Checkbox("Nunchuk connected", &nunchuk)) {
+        if (s_.nunchuk == 0) g_nunchuk_request.store(nunchuk ? 1 : 0);
+        else s_.nunchuk = nunchuk ? 1u : 2u;
+    }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Plug or unplug the virtual Nunchuk when the menu closes.");
     if (s_.nunchuk != 0 && !real_remote.present) {  // back to the game's usual (the file's nunchuk = game)
@@ -830,10 +835,12 @@ void Menu::controls_page() {
         const auto real_board = display_.balance_board();
         if (real_board.present) {
             ImGui::TextUnformatted("Active board: the real Wii Balance Board (Bluetooth).");
-            const bool low = real_board.battery < board::kBatteryLow;  // (Wii Fit's own low mark)
+            // (Unknown until a report has carried it: 0 before then read as low.)
+            const bool known = real_board.reports > 0;
+            const bool low = known && real_board.battery < board::kBatteryLow;  // (Wii Fit's own low mark)
             if (low) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Its batteries are low: change them soon.");
             ImGui::TextDisabled("Battery %s (%u), %u reports. A connected real board always takes the simulated one's place.",
-                                low ? "low" : "good", unsigned(real_board.battery), unsigned(real_board.reports));
+                                !known ? "not yet known" : low ? "low" : "good", unsigned(real_board.battery), unsigned(real_board.reports));
         } else {
             if (real_board.connected)  // (its calibration unread: it can't be handed to the game, which needs it)
                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "A real Wii Balance Board is connected, but its calibration isn't read "
@@ -861,8 +868,12 @@ void Menu::controls_page() {
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("How fast \"Run in place\" (P) jogs with the Wii Remote in your pocket (Jogging); bound to a "
                               "trigger, the lighter it's pressed the slower (half the pace at the lightest).");
+        // (With player one on the keyboard, the second player's mode 2, player one has no controller to lean with.)
+        ImGui::BeginDisabled(s_.second_player == 2);
         ImGui::Checkbox("Lean with a motion controller", &s_.board_motion);
-        if (ImGui::IsItemHovered())
+        ImGui::EndDisabled();
+        if (s_.second_player == 2) ImGui::TextDisabled("(Player one is on the keyboard and mouse: no controller to lean with.)");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Player one's controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con), held flat, "
                               "leans the simulated board as you tilt it: 20 degrees is all the way. With the mouse, hold "
                               "\"Board: lean with the mouse\" (M) and move it: half the picture is all the way.");
@@ -918,8 +929,10 @@ void Menu::controls_page() {
         controls_changed_ = true;
         note_.clear();
     }
-    ImGui::TextDisabled("The right stick turns the Wii Remote (MotionPlus gyro); the left stick is the Nunchuk's. "
-                        "The mouse aims directly. Recentre resets the remote's direction. "
+    ImGui::TextDisabled("%s", s_.board == 1 ? "The right stick turns the Wii Remote (MotionPlus gyro); player one's left stick leans the simulated "
+                                        "board (the other players' is the Nunchuk's). "
+                                      : "The right stick turns the Wii Remote (MotionPlus gyro); the left stick is the Nunchuk's. ");
+    ImGui::TextDisabled("The mouse aims directly. Recentre resets the remote's direction. "
                         "Swings and thrusts draw back while held and strike when let go. The mouse wheel twists. "
                         "An input on one control moves there from another.");
 #if defined(QILIN_IOS)
@@ -1240,7 +1253,8 @@ void Menu::game_page() {
     int lang = game().languages.empty() ? 1 : game().languages[0];
     for (const uint8_t i : game().languages)
         if (i == s_.language) lang = i;
-    lang = std::clamp(lang, 1, 5);
+    // (Any of the console's: a clamp to 1-5 showed a chosen Dutch or Korean as Italian, Japanese as English.)
+    if (lang < 0 || lang >= int(std::size(kLanguages)) || !*kLanguages[lang]) lang = 1;
     if (ImGui::BeginCombo("Language", kLanguages[lang])) {
         for (const uint8_t i : game().languages)
             if (i < 10 && *kLanguages[i] && ImGui::Selectable(kLanguages[i], i == lang)) s_.language = i;

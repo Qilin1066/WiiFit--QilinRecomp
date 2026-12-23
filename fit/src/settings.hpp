@@ -42,6 +42,9 @@ enum Control : unsigned {
     // floor, on the other foot's side); the hips circled (Hula Hoop); running in place with the remote in a
     // pocket (Jogging); and the Nunchuk plugged in or out (Rhythm Boxing asks for it, Jogging for none).
     kCtlLeftFootOff, kCtlRightFootOff, kCtlHipsClockwise, kCtlHipsAnticlockwise, kCtlJog, kCtlNunchukPlug,
+    // Marching in place on the board (the feet lifted in turn: Rhythm Parade, Obstacle Course), a jump
+    // (off the board, then landing: Ski Jump's take-off), and the lean keys leaning gently while held.
+    kCtlMarch, kCtlJump, kCtlLeanGentle,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"

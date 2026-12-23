@@ -205,14 +205,29 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     // Nunchuk control or a Nunchuk punch plugs it in, as Rhythm Boxing asks; the control unplugs it again).
     if (s.nunchuk != 0)
         for (Player& p : players_) p.nunchuk_in = false;
+    else if (const int asked = g_nunchuk_request.exchange(-1); asked >= 0)
+        players_[0].nunchuk_in = asked != 0;
     const uint32_t all = display ? display->buttons() : 0;
     const uint32_t mouse = all & (host::kPadClick | host::kPadMouseRight | host::kPadMouseMiddle);
     float mx = 0, my = 0;
     const bool mouse_moved = display && display->mouse_moved(mx, my);
     const float wheel = display ? display->take_wheel() : 0;
 
-    // The simulated Balance Board leans with player one's left stick (so it isn't the cross pad then).
-    const bool board = s.board == 1;
+    // A real Balance Board, once its calibration is read, takes the simulated one's place (board.hpp). One
+    // whose reports stopped coming (its link stalled: the device stays open) is gone after half a second,
+    // so the game says to reconnect it, rather than reading a player frozen in place.
+    host::BalanceBoardState rb = display ? display->balance_board() : host::BalanceBoardState{};
+    bool board_stalled = false;
+    if (rb.present) {
+        if (rb.reports != board_reports_ || board_reports_at_ < 0) board_reports_ = rb.reports, board_reports_at_ = seconds;
+        else if (seconds - board_reports_at_ > 0.5) rb.present = false, board_stalled = true;
+    } else {
+        board_reports_at_ = -1;
+    }
+    // The simulated Balance Board leans with player one's left stick (so it isn't the cross pad then);
+    // not while a real board plays, whose player's stick and keys are their own again (nor while a real
+    // one has stalled: the simulated one taking its place mid-exercise jumped the weight).
+    const bool board = s.board == 1 && !rb.present && !board_stalled;
     BoardInput board_out;
     // The merged read discards every controller's queue, including
     // samples generated while the menu held the game paused.
@@ -303,7 +318,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         // remote's own Nunchuk is what's plugged in there).
         if (s.nunchuk == 0 && !real.present) {
             if (pressed & bit(kCtlNunchukPlug)) pl.nunchuk_in = !pl.nunchuk_in;
-            else if (pressed & bit(kCtlNunchukThrust)) pl.nunchuk_in = true;
+            // (A punch plugs it in, but not player one's on the simulated board, whose stick click while
+            // leaning hard plugged it in and took the stick over.)
+            else if ((pressed & bit(kCtlNunchukThrust)) && !(board && i == 0)) pl.nunchuk_in = true;
             if (pl.nunchuk_in != nunchuk) rt::log("player %zu: the Nunchuk %s", i + 1, pl.nunchuk_in ? "plugged in" : "unplugged");
             nunchuk = pl.nunchuk_in;
             r.nunchuk = nunchuk;
@@ -442,8 +459,12 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         float twist = pl.wheel_twist;
         const auto analog = [&](Control c, float value) {
             for (const Input& in : bindings_[c])
-                if (in.kind == Binding::kPad && (in.pad == host::kPadLT || in.pad == host::kPadRT))
-                    return in.pad == host::kPadLT ? ps.left_trigger : ps.right_trigger;
+                if (in.kind == Binding::kPad && (in.pad == host::kPadLT || in.pad == host::kPadRT)) {
+                    // (A dead zone at rest: a trigger resting at a tenth, a worn pad's or an adapter's, took
+                    // a tenth of the weight off the board, and its jitter moved it past the Body Test's 0.3 kg.)
+                    const float t = in.pad == host::kPadLT ? ps.left_trigger : ps.right_trigger;
+                    return std::clamp((t - 0.06f) / 0.94f, 0.0f, 1.0f);
+                }
             return value;
         };
         // As far as pressed: all the way when a key or a button holds it, else its trigger's travel
@@ -476,10 +497,13 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             // way into a corner is all the weight on that corner, as with two lean keys.
             float bx = ps.left_x, by = ps.left_y;
             board::square_lean(bx, by);
-            if (on(kCtlLeanLeft)) bx = -1;
-            if (on(kCtlLeanRight)) bx = 1;
-            if (on(kCtlLeanForward)) by = 1;
-            if (on(kCtlLeanBack)) by = -1;
+            // (The keys all the way, or gently while the gentle control is held: a small lean held still,
+            // as yoga's and the balance games' want, which keys alone couldn't give.)
+            const float key_lean = on(kCtlLeanGentle) ? 0.35f : 1.0f;
+            if (on(kCtlLeanLeft)) bx = -key_lean;
+            if (on(kCtlLeanRight)) bx = key_lean;
+            if (on(kCtlLeanForward)) by = key_lean;
+            if (on(kCtlLeanBack)) by = -key_lean;
             // The mouse, held: half the picture from where it was pressed is all the way (the
             // mouse's place is -1 to 1 across the picture: twice that was a quarter of it).
             if (mouse_leans) bx = pl.mouse_x - pl.lean_x0, by = pl.mouse_y - pl.lean_y0;
@@ -488,20 +512,37 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 const float cw = level(kCtlHipsClockwise), acw = level(kCtlHipsAnticlockwise);
                 const double dt = pl.board_seconds >= 0 ? std::clamp(seconds - pl.board_seconds, 0.0, 0.1) : 0.0;
                 if (cw > 0 || acw > 0) {
+                    // (Each circle starts where the lean is, else at the front: it started at the front
+                    // every press, a step from wherever the player stood.)
+                    if (!pl.hips_circling)
+                        pl.hip_turns = bx != 0 || by != 0 ? std::atan2(double(bx), double(by)) / (2 * 3.14159265358979323846) : 0.0;
+                    pl.hips_circling = true;
                     pl.hip_turns += (cw - acw) * dt / 0.7;
                     double hx = 0, hy = 0;
                     board::hip_circle(pl.hip_turns, hx, hy);
                     const float reach = std::max(cw, acw);
                     bx += static_cast<float>(hx) * reach, by += static_cast<float>(hy) * reach;
                 } else {
-                    pl.hip_turns = 0;  // (each circle starts at the front)
+                    pl.hips_circling = false;
+                }
+                // Marching in place, while held: the feet lifted in turn at half the running pace (a step
+                // each), the weight all on the foot still down, as a lifted foot leaves it.
+                if (const float march = wait_release_ ? 0.0f : level(kCtlMarch); march > 0) {
+                    pl.march_phase += double(std::clamp(s.jog_pace, 100u, 220u)) / 120.0 * dt * (0.5 + 0.5 * march);
+                    const double lift = std::sin(3.14159265358979323846 * pl.march_phase);  // + the left foot up, - the right
+                    bx += static_cast<float>(board::kFootX * lift * march);
+                } else {
+                    pl.march_phase = 0;
                 }
                 pl.board_seconds = seconds;
             }
 #if defined(QILIN_ANDROID)
             // The touch controls' Lean pad, where it leans further than the rest.
-            if (std::fabs(touch.lean_x) > std::fabs(bx)) bx = touch.lean_x;
-            if (std::fabs(touch.lean_y) > std::fabs(by)) by = touch.lean_y;
+            // (Squared up as the stick is: the pad's round reach gave a corner only 0.71 each way.)
+            float tx = touch.lean_x, ty = touch.lean_y;
+            board::square_lean(tx, ty);
+            if (std::fabs(tx) > std::fabs(bx)) bx = tx;
+            if (std::fabs(ty) > std::fabs(by)) by = ty;
 #endif
             // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
             // all the way. Right side down leans right, the far edge down leans forward.
@@ -514,9 +555,11 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                     pl.pad_gravity = {};
                 }
                 const auto& samples = pl.real ? readings : board_readings;
-                if (!samples.empty()) {
-                    const auto& m = samples.back();
-                    pl.pad_gravity = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                // (Smoothed over the readings, about 30 ms: each raw one's noise was the centre of balance's
+                // jitter, which the steadiness tests count.)
+                for (const auto& m : samples) {
+                    const motion::Vec3 g = motion::Vec3{m.accel[0], m.accel[1], m.accel[2]} * (1 / motion::kGravity);
+                    pl.pad_gravity = pl.pad_gravity + (g - pl.pad_gravity) * 0.15;
                 }
                 const motion::Vec3 g = pl.pad_gravity;
                 const double n = g.length();
@@ -536,6 +579,18 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             if (!wait_release_) {
                 pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
                 pl.foot_off[0] = level(kCtlLeftFootOff), pl.foot_off[1] = level(kCtlRightFootOff);
+                // A jump, from its press: a dip down (0.1 s), off the board (0.3 s), then the landing's
+                // push, fading over 0.25 s (it took LT then RT, timed by hand).
+                if (pressed & bit(kCtlJump)) pl.jump_at = seconds;
+                if (pl.jump_at >= 0) {
+                    const double t = seconds - pl.jump_at;
+                    float off = 0, push = 0;
+                    if (t < 0.1) push = 0.4f;
+                    else if (t < 0.4) off = 1.0f;
+                    else if (t < 0.65) push = static_cast<float>(1.0 - (t - 0.4) / 0.25);
+                    else pl.jump_at = -1;
+                    pl.board_off = std::max(pl.board_off, off), pl.board_push = std::max(pl.board_push, push);
+                }
             }
             // A foot stepped down onto the floor: the floor takes its share, and the centre goes over to
             // the foot still on the board (Step Basics' steps up and down, one at a time).
@@ -569,9 +624,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         }
         pl.held_before = held;
     }
-    // A real Balance Board, once its calibration is read, takes the simulated one's place (board.hpp).
+    // The real board (read above), in the simulated one's place.
     if (display) {
-        const host::BalanceBoardState rb = display->balance_board();
         if (rb.present) {
             board_out.present = board_out.real = board_out.real_memory = true;
             std::copy(rb.memory.begin(), rb.memory.end(), board_out.memory.begin());

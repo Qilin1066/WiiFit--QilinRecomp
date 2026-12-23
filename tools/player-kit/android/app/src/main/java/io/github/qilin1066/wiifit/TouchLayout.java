@@ -20,7 +20,10 @@ final class TouchLayout {
         C = 1 << 7, Z = 1 << 8, SWING_LEFT = 1 << 9, SWING_RIGHT = 1 << 10, SWING_UP = 1 << 11, SWING_DOWN = 1 << 12,
         THRUST = 1 << 13, NUNCHUK_THRUST = 1 << 14, FLICK = 1 << 15, SHAKE = 1 << 16, TWIST_LEFT = 1 << 17,
         TWIST_RIGHT = 1 << 18, TILT_FORWARD = 1 << 19, TILT_BACK = 1 << 20, SIDEWAYS = 1 << 21, RECENTRE = 1 << 22,
-        STEP_OFF = 1 << 23, PUSH_DOWN = 1 << 24, BOARD = 1 << 25;
+        STEP_OFF = 1 << 23, PUSH_DOWN = 1 << 24, BOARD = 1 << 25,
+        // The board's feet (one off at a time: Step Basics), the hips circled (Hula Hoop), running in place
+        // (Jogging) and the Nunchuk plugged in or out (Rhythm Boxing), as the desktop's keys.
+        LEFT_FOOT = 1 << 26, RIGHT_FOOT = 1 << 27, HIPS_CW = 1 << 28, HIPS_ACW = 1 << 29, JOG = 1 << 30, NUNCHUK_PLUG = 1 << 31;
     // Areas that aren't one control: the stick, the two motion pads, Tap (the overlay's own setting) and the board's Lean pad.
     static final int STICK = -1, SWING = -2, TILT = -3, TAP = -4, LEAN = -5;
     // How far from a pad's middle a finger has to go: a third of its radius.
@@ -72,6 +75,12 @@ final class TouchLayout {
             new Button("Step off", STEP_OFF, middle-100*s, edge-200*s, 26*s, false),
             new Button("Push", PUSH_DOWN, middle+100*s, edge-200*s, 26*s, false),
             new Button("Board", BOARD, middle+130*s, row, 24*s, false),
+            new Button("L foot", LEFT_FOOT, middle-40*s, edge-215*s, 22*s, false),
+            new Button("R foot", RIGHT_FOOT, middle+40*s, edge-215*s, 22*s, false),
+            new Button("Hula ↺", HIPS_ACW, middle-100*s, edge-262*s, 22*s, false),
+            new Button("Hula ↻", HIPS_CW, middle+100*s, edge-262*s, 22*s, false),
+            new Button("Jog", JOG, middle-170*s, edge-215*s, 22*s, false),
+            new Button("Nunchuk", NUNCHUK_PLUG, middle+170*s, edge-215*s, 22*s, false),
             new Button("C", C, left+214*s, edge-150*s, 24*s, true),
             new Button("Z", Z, left+214*s, edge-86*s, 24*s, true),
             new Button("Thrust", NUNCHUK_THRUST, left+272*s, edge-118*s, 24*s, true)

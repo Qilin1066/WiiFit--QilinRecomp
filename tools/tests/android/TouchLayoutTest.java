@@ -22,7 +22,9 @@ public final class TouchLayoutTest {
         TouchLayout.Button a=button(l,TouchLayout.A), b=button(l,TouchLayout.B), one=button(l,TouchLayout.ONE), two=button(l,TouchLayout.TWO);
         for (int code : new int[] { TouchLayout.PLUS, TouchLayout.MINUS, TouchLayout.HOME, TouchLayout.THRUST, TouchLayout.FLICK,
                                     TouchLayout.SHAKE, TouchLayout.SIDEWAYS, TouchLayout.RECENTRE, TouchLayout.C, TouchLayout.Z,
-                                    TouchLayout.NUNCHUK_THRUST, TouchLayout.STEP_OFF, TouchLayout.PUSH_DOWN, TouchLayout.BOARD })
+                                    TouchLayout.NUNCHUK_THRUST, TouchLayout.STEP_OFF, TouchLayout.PUSH_DOWN, TouchLayout.BOARD,
+                                    TouchLayout.LEFT_FOOT, TouchLayout.RIGHT_FOOT, TouchLayout.HIPS_CW, TouchLayout.HIPS_ACW,
+                                    TouchLayout.JOG, TouchLayout.NUNCHUK_PLUG })
             check(button(l,code) != null, "every remote button and motion shortcut has a button");
         check(l.down(10,l.stick.x,l.stick.y),"first finger captures the stick");
         l.move(10,l.stick.x+l.stick.radius*2,l.stick.y);

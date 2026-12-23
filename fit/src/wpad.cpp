@@ -236,6 +236,9 @@ void disconnect(uint32_t ch) {
         p.is_board = p.board_real = false;
         p.board_reading = {};
         p.dpd = 0, p.speaker = false, p.mpls = kMplsOff, p.mpls_cb = 0, p.mpls_due = 0;
+        // (And the core data format, as WPAD starts a new device in: a remote taking channel 3 after the
+        // board kept the board's format, its reports without accelerometer or camera until the game set one.)
+        p.format = 0;
         // A new controller on this channel starts without the previous one's input or motion.
         p.buttons = 0;
         p.sample = {};
@@ -507,9 +510,15 @@ void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
     int percent = -1;
     {
         std::lock_guard lock(g_input_lock);
-        if (!g_ch[ch & 3].is_board) percent = g_remote_input[ch & 3].battery;  // (the board's own is in its reports)
+        if (!g_ch[ch & 3].is_board) percent = g_remote_input[ch & 3].battery;
     }
-    const uint8_t level = percent < 0 ? 4 : percent >= 75 ? 4 : percent >= 50 ? 3 : percent >= 25 ? 2 : percent >= 10 ? 1 : 0;
+    uint8_t level = percent < 0 ? 4 : percent >= 75 ? 4 : percent >= 50 ? 3 : percent >= 25 ? 2 : percent >= 10 ? 1 : 0;
+    // A real board's from its reports (it was always full: the HOME Menu's bars never warned of the
+    // board's batteries); the game's own low mark is the second bar's bottom. The simulated one's is full.
+    if (g_ch[ch & 3].is_board && g_ch[ch & 3].board_real) {
+        const uint8_t b = g_ch[ch & 3].board_reading.battery;
+        level = b >= 0x82 ? 4 : b >= 0x7D ? 3 : b >= 0x78 ? 2 : b >= board::kBatteryLow ? 1 : 0;
+    }
     rt::poke32(info + 12, level <= 1);  // low
     rt::poke32(info + 16, level == 0);  // nearly empty
     rt::poke8(info + 20, level);        // 0 to 4
@@ -651,7 +660,11 @@ void WPADSendStreamData(Cpu& c) {  // (chan, data, length): 20 bytes of 4-bit AD
         c.r[3] = kErrNoController;
         return;
     }
-    if (n > 64) rt::fatal(&c, "WPADSendStreamData(%u, %08X, %u): more than a report holds", ch, c.r[4], n);
+    if (n > 64) {  // (more than a report holds: refused, as WPAD does, rather than stopping the game)
+        if (static bool said = false; !said) said = true, rt::log("WPADSendStreamData(%u, %08X, %u): more than a report holds: refused", ch, c.r[4], n);
+        c.r[3] = kErrInvalid;
+        return;
+    }
     if (g_ch[ch].speaker) g_speakers[ch].send(rt::guest_ptr(c.r[4]), n);
     c.r[3] = kErrNone;
 }

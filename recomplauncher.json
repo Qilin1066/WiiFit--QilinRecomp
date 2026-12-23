@@ -29,7 +29,9 @@
         },
         {
           "type": "file",
-          "extensions": ["dol"]
+          "extensions": [
+            "dol"
+          ]
         }
       ]
     },
@@ -58,7 +60,9 @@
         },
         {
           "type": "file",
-          "extensions": ["dol"]
+          "extensions": [
+            "dol"
+          ]
         }
       ]
     },
@@ -161,6 +165,70 @@
       }
     },
     {
+      "id": "wiifit_board",
+      "label": "Balance Board",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "defaults": {
+        "controls/board": "simulated"
+      },
+      "choices": [
+        {
+          "label": "Simulated (the controller or keyboard)",
+          "set": {
+            "controls/board": "simulated"
+          }
+        },
+        {
+          "label": "Off (a real board only)",
+          "set": {
+            "controls/board": "off"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiifit_board_weight",
+      "label": "Your weight on the simulated board (kg)",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "slider": {
+        "key": "controls/board_weight",
+        "min": 20,
+        "max": 150,
+        "step": 1
+      }
+    },
+    {
+      "id": "wiifit_nunchuk",
+      "label": "Nunchuk",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "defaults": {
+        "controls/nunchuk": "game"
+      },
+      "choices": [
+        {
+          "label": "As the game asks (plug it in with N)",
+          "set": {
+            "controls/nunchuk": "game"
+          }
+        },
+        {
+          "label": "Always plugged in",
+          "set": {
+            "controls/nunchuk": "always"
+          }
+        },
+        {
+          "label": "Never",
+          "set": {
+            "controls/nunchuk": "never"
+          }
+        }
+      ]
+    },
+    {
       "id": "wiifitplus_fullscreen",
       "label": "Fullscreen",
       "in": "wiifitplus",
@@ -194,6 +262,70 @@
         "max": 100,
         "step": 1
       }
+    },
+    {
+      "id": "wiifitplus_board",
+      "label": "Balance Board",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "defaults": {
+        "controls/board": "simulated"
+      },
+      "choices": [
+        {
+          "label": "Simulated (the controller or keyboard)",
+          "set": {
+            "controls/board": "simulated"
+          }
+        },
+        {
+          "label": "Off (a real board only)",
+          "set": {
+            "controls/board": "off"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wiifitplus_board_weight",
+      "label": "Your weight on the simulated board (kg)",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "slider": {
+        "key": "controls/board_weight",
+        "min": 20,
+        "max": 150,
+        "step": 1
+      }
+    },
+    {
+      "id": "wiifitplus_nunchuk",
+      "label": "Nunchuk",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "defaults": {
+        "controls/nunchuk": "game"
+      },
+      "choices": [
+        {
+          "label": "As the game asks (plug it in with N)",
+          "set": {
+            "controls/nunchuk": "game"
+          }
+        },
+        {
+          "label": "Always plugged in",
+          "set": {
+            "controls/nunchuk": "always"
+          }
+        },
+        {
+          "label": "Never",
+          "set": {
+            "controls/nunchuk": "never"
+          }
+        }
+      ]
     }
   ],
   "games": [

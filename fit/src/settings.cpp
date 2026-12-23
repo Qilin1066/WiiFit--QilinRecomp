@@ -26,7 +26,8 @@ constexpr const char* kControlNames[kControlCount] = {
     "swing_left", "swing_right", "swing_up", "swing_down", "thrust", "nunchuk_thrust", "flick", "shake",
     "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre",
     "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button", "board_mouse",
-    "left_foot_off", "right_foot_off", "hips_clockwise", "hips_anticlockwise", "jog", "nunchuk_plug"};
+    "left_foot_off", "right_foot_off", "hips_clockwise", "hips_anticlockwise", "jog", "nunchuk_plug",
+    "march", "jump", "lean_gently"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
@@ -39,7 +40,8 @@ constexpr const char* kControlLabels[kControlCount] = {
     "Board: lean with the mouse (hold)",
     "Board: left foot off (step down)", "Board: right foot off (step down)",
     "Board: circle the hips clockwise (hula)", "Board: circle the hips anticlockwise (hula)",
-    "Run in place (the remote in a pocket)", "Plug in or unplug the Nunchuk"};
+    "Run in place (the remote in a pocket)", "Plug in or unplug the Nunchuk",
+    "Board: march in place (the feet in turn)", "Board: jump (off, then land)", "Board: lean gently (hold with the lean keys)"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
@@ -233,6 +235,9 @@ Settings default_settings() {
     s.controls[kCtlHipsAnticlockwise] = {key(",")};
     s.controls[kCtlJog] = {key("P")};
     s.controls[kCtlNunchukPlug] = {key("N")};
+    s.controls[kCtlMarch] = {key("T")};
+    s.controls[kCtlJump] = {key("Right Ctrl")};
+    s.controls[kCtlLeanGentle] = {key("Left Alt")};
     return s;
 }
 

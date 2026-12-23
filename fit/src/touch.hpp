@@ -27,6 +27,8 @@ enum : uint32_t {
     kTouchTwistLeft = 1u << 17, kTouchTwistRight = 1u << 18, kTouchTiltForward = 1u << 19, kTouchTiltBack = 1u << 20,
     kTouchSideways = 1u << 21, kTouchRecentre = 1u << 22,
     kTouchStepOff = 1u << 23, kTouchPushDown = 1u << 24, kTouchBoardButton = 1u << 25,
+    kTouchLeftFootOff = 1u << 26, kTouchRightFootOff = 1u << 27, kTouchHipsClockwise = 1u << 28, kTouchHipsAnticlockwise = 1u << 29,
+    kTouchJog = 1u << 30, kTouchNunchukPlug = 1u << 31,
 };
 
 // What the overlay holds: its buttons, its stick and its Lean pad, each from
@@ -59,6 +61,8 @@ inline TouchHeld touch_held(const TouchState& t, bool nunchuk) {
         {kTouchTwistRight, kCtlTwistRight}, {kTouchTiltForward, kCtlTiltForward}, {kTouchTiltBack, kCtlTiltBack},
         {kTouchSideways, kCtlSideways}, {kTouchRecentre, kCtlRecentre}, {kTouchStepOff, kCtlStepOff},
         {kTouchPushDown, kCtlPushDown}, {kTouchBoardButton, kCtlBoardButton},
+        {kTouchLeftFootOff, kCtlLeftFootOff}, {kTouchRightFootOff, kCtlRightFootOff}, {kTouchHipsClockwise, kCtlHipsClockwise},
+        {kTouchHipsAnticlockwise, kCtlHipsAnticlockwise}, {kTouchJog, kCtlJog}, {kTouchNunchukPlug, kCtlNunchukPlug},
     };
     TouchHeld out;
     for (const auto& m : kMap)

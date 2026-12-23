@@ -84,7 +84,13 @@ private:
         double hip_turns = 0;                 // the hips' circle (turns from the front)
         double board_seconds = -1;            // the game's time at the last update (the circle's step)
         bool nunchuk_in = false;              // plugged in by its control (nunchuk = game)
+        bool hips_circling = false;           // the hips' circle held at the last update
+        double march_phase = 0;               // marching in place: steps (two a cycle)
+        double jump_at = -1;                  // the jump control's press (the game's time), -1 for none
     };
+    // A real board's reports as last seen, and when they last moved on (a board whose link stalled).
+    uint32_t board_reports_ = 0;
+    double board_reports_at_ = -1;
     std::vector<Input> bindings_[kControlCount];
     std::vector<Press> presses_[2];
     std::vector<Point> points_[2];
