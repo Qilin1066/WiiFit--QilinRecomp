@@ -70,6 +70,18 @@ public final class TouchLayoutTest {
         check(l.down(10,l.stick.x,l.stick.y) && l.stickX == 0 && l.leanX == 100,"the stick and Lean are separate");
         l.up(10); l.up(13); l.up(14); l.up(12);
         check(l.held == 0 && l.leanX == 0 && l.leanY == 0,"a lifted finger stands in the middle again");
+        // The Nunchuk's plug (bit 31, negative as a Java int) is held like any other button.
+        TouchLayout.Button plug=button(l,TouchLayout.NUNCHUK_PLUG);
+        check(l.down(15,plug.x,plug.y) && l.held == TouchLayout.NUNCHUK_PLUG,"the Nunchuk button is held");
+        l.up(15); check(l.held == 0,"and let go");
+        // March, Jump and the board's next mapping: past the first 32, in `more`.
+        for (int code : new int[] { TouchLayout.MORE_MARCH, TouchLayout.MORE_JUMP, TouchLayout.MORE_PRESET }) {
+            TouchLayout.Button m=null;
+            for (TouchLayout.Button x : l.buttons) if (x.more == code) m=x;
+            check(m != null,"every board control past the first 32 has a button");
+            check(l.down(16,m.x,m.y) && l.more == code && l.held == 0,"a button past the first 32 is held in more: " + m.label);
+            l.up(16); check(l.more == 0,"and let go: " + m.label);
+        }
         // The Nunchuk's buttons only with one.
         TouchLayout.Button c=button(l,TouchLayout.C);
         check(!l.down(7,c.x,c.y) && l.held == 0,"without a Nunchuk, C isn't there (a touch there is the pointer)");

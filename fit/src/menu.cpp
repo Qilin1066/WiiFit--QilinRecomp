@@ -421,6 +421,13 @@ void Menu::bind(const Binding& b) {
 
 void Menu::tick() {
     if (!ok_) return;
+    // The board's exercise mapping, moved on to the next by its control while playing: kept, and said.
+    if (const int preset = g_board_preset_request.exchange(-1); preset >= 0 && preset < int(board::Preset::count)) {
+        s_.board_preset = unsigned(preset);
+        const board::PresetInfo& info = board::preset_info(board::Preset(preset));
+        notify(std::string("Balance Board stick: ") + info.label + " (" + info.help + ")", 4000);
+        save();
+    }
     if (opening_ && game_parked()) {
         opening_ = false, open_ = true, hint_ = false;
         focus_next_ = true;  // (see draw: the window is focused at each visit's first frame)
@@ -695,6 +702,69 @@ void Menu::draw_menu() {
     ImGui::End();
 }
 
+// The board as it stands: a real one's four sensors (by its calibration) or what the simulated one's
+// left stick makes through the exercise mapping, as a square seen from above (the front at the top),
+// each corner's share of the weight and the centre of balance, so a player can see the lean before
+// playing (the game is paused while the menu is open: the stick's lean is worked out here).
+void Menu::board_view() {
+    const auto real = display_.balance_board();
+    std::array<double, 4> kg{};
+    double x = 0, y = 0;
+    const char* what = nullptr;
+    if (real.present) {
+        board::Memory memory{};
+        std::copy(real.memory.begin(), real.memory.end(), memory.begin());
+        const board::Calibration cal = board::calibration(memory);
+        for (size_t k = 0; k < 4; ++k) kg[k] = std::max(0.0, board::load(cal, k, real.press[k]));
+        what = "The real board now";
+    } else if (s_.board == 1) {
+        const host::PadState ps = display_.pad_state(-1);
+        float bx = ps.left_x, by = ps.left_y;
+        if (ps.left_raw) {
+            bx = ps.left_raw_x, by = ps.left_raw_y;
+            board::radial_dead_zone(bx, by, float(std::min(s_.pointer_deadzone, 95u)) / 100.0f);
+        }
+        const board::Preset preset = board::Preset(std::min(s_.board_preset, unsigned(board::Preset::count) - 1));
+        const board::PresetInfo& info = board::preset_info(preset);
+        float left_off = 0, right_off = 0;
+        if (info.stick_steps) {
+            board::stick_feet(bx, by, left_off, right_off);
+        } else {
+            if (info.stick_marches || info.stick_runs) by = 0;
+            if (info.stick_runs) bx = 0;
+            if (preset != board::Preset::hula) board::square_lean(bx, by);
+            board::shape_lean(preset, bx, by);
+        }
+        double foot_x = 0;
+        const double share = board::feet_share(left_off, right_off, foot_x);
+        kg = board::loads(board::simulated_weight(s_.board_weight, 1 - share, 0), std::clamp(bx + foot_x, -1.0, 1.0), by);
+        what = "The simulated board, from the left stick";
+    } else {
+        return;
+    }
+    const double total = board::centre_of(kg, x, y);
+    ImGui::TextDisabled("%s: %.1f kg, centre %+.0f%% right, %+.0f%% forward", what, total, x * 100, y * 100);
+    const float side = ImGui::GetFontSize() * 9;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 line = ImGui::GetColorU32(ImGuiCol_Border), fill = ImGui::GetColorU32(ImGuiCol_FrameBg),
+                load = ImGui::GetColorU32(ImGuiCol_PlotHistogram), dot = ImGui::GetColorU32(ImGuiCol_PlotLinesHovered);
+    draw->AddRectFilled(at, ImVec2(at.x + side * 1.6f, at.y + side), fill, side * 0.12f);
+    draw->AddRect(at, ImVec2(at.x + side * 1.6f, at.y + side), line, side * 0.12f);
+    draw->AddLine(ImVec2(at.x + side * 0.8f, at.y), ImVec2(at.x + side * 0.8f, at.y + side), line);
+    draw->AddLine(ImVec2(at.x, at.y + side * 0.5f), ImVec2(at.x + side * 1.6f, at.y + side * 0.5f), line);
+    // Each corner's share: a disc, all of it on one corner the largest.
+    const struct { size_t sensor; float u, v; } corners[] = {
+        {board::kTopLeft, 0.25f, 0.25f}, {board::kTopRight, 0.75f, 0.25f}, {board::kBottomLeft, 0.25f, 0.75f}, {board::kBottomRight, 0.75f, 0.75f}};
+    for (const auto& c : corners) {
+        const float part = total > 0.5 ? float(kg[c.sensor] / total) : 0.0f;
+        draw->AddCircleFilled(ImVec2(at.x + side * 1.6f * c.u, at.y + side * c.v), side * 0.2f * std::sqrt(part), load);
+    }
+    if (total > 0.5)
+        draw->AddCircleFilled(ImVec2(at.x + side * 0.8f * (1 + float(x)), at.y + side * 0.5f * (1 - float(y))), side * 0.06f, dot);
+    ImGui::Dummy(ImVec2(side * 1.6f, side));
+}
+
 void Menu::controls_page() {
     ImGui::SeparatorText("Controllers");
     int n = 0;
@@ -877,6 +947,26 @@ void Menu::controls_page() {
             ImGui::SetTooltip("Player one's controller with motion sensors (DualSense, DualShock 4, Switch Pro, Joy-Con), held flat, "
                               "leans the simulated board as you tilt it: 20 degrees is all the way. With the mouse, hold "
                               "\"Board: lean with the mouse\" (M) and move it: half the picture is all the way.");
+        // The exercise mappings (board.hpp's Preset): how the left stick stands on the simulated board.
+        {
+            const unsigned count = unsigned(board::Preset::count);
+            const unsigned now = std::min(s_.board_preset, count - 1);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 20);
+            if (ImGui::BeginCombo("Stick for the exercise", board::preset_info(board::Preset(now)).label)) {
+                for (unsigned k = 0; k < count; ++k) {
+                    const board::PresetInfo& info = board::preset_info(board::Preset(k));
+                    if (ImGui::Selectable(info.label, k == now)) s_.board_preset = k;
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", info.help);
+                    if (k == now) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s\n\nThe lean keys, the mouse, a motion controller and the other board controls work the same in "
+                                  "every one. \"Board: the next exercise mapping\" (F6) moves on to the next while you play.",
+                                  board::preset_info(board::Preset(now)).help);
+        }
+        board_view();
     }
 
     ImGui::SeparatorText("The Wii Remote and Nunchuk");

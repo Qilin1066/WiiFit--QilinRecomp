@@ -8,6 +8,7 @@
 #include <locale>
 #include <system_error>
 
+#include "board.hpp"
 #include "game.hpp"
 #include "qilin/host/pad.hpp"
 #include "qilin/rt/system.hpp"
@@ -27,7 +28,7 @@ constexpr const char* kControlNames[kControlCount] = {
     "twist_left", "twist_right", "tilt_forward", "tilt_back", "sideways", "recentre",
     "lean_left", "lean_right", "lean_forward", "lean_back", "step_off", "push_down", "board_button", "board_mouse",
     "left_foot_off", "right_foot_off", "hips_clockwise", "hips_anticlockwise", "jog", "nunchuk_plug",
-    "march", "jump", "lean_gently"};
+    "march", "jump", "lean_gently", "next_board_preset"};
 constexpr const char* kControlLabels[kControlCount] = {
     "Up", "Down", "Left", "Right", "1", "2", "A", "+", "-", "Home",
     "B (trigger)", "Nunchuk C", "Nunchuk Z", "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right",
@@ -41,7 +42,8 @@ constexpr const char* kControlLabels[kControlCount] = {
     "Board: left foot off (step down)", "Board: right foot off (step down)",
     "Board: circle the hips clockwise (hula)", "Board: circle the hips anticlockwise (hula)",
     "Run in place (the remote in a pocket)", "Plug in or unplug the Nunchuk",
-    "Board: march in place (the feet in turn)", "Board: jump (off, then land)", "Board: lean gently (hold with the lean keys)"};
+    "Board: march in place (the feet in turn)", "Board: jump (off, then land)", "Board: lean gently (hold with the lean keys)",
+    "Board: the next exercise mapping"};
 struct PadName {
     const char* name;   // in the file
     const char* label;  // in the menu
@@ -238,6 +240,7 @@ Settings default_settings() {
     s.controls[kCtlMarch] = {key("T")};
     s.controls[kCtlJump] = {key("Right Ctrl")};
     s.controls[kCtlLeanGentle] = {key("Left Alt")};
+    s.controls[kCtlBoardPreset] = {key("F6")};
     return s;
 }
 
@@ -636,6 +639,17 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         if (name == "board_weight") { if (!number(s.board_weight, 20, 150)) return false; return true; }
         if (name == "board_motion") { if (!boolean(s.board_motion)) return false; return true; }
         if (name == "jog_pace") { if (!number(s.jog_pace, 100, 220)) return false; return true; }
+        if (name == "board_preset") {
+            board::Preset p{};
+            if (!board::preset_named(v.c_str(), p)) {
+                std::string names;
+                for (size_t i = 0; i < size_t(board::Preset::count); ++i)
+                    names += std::string(i ? ", " : "") + board::preset_info(board::Preset(i)).name;
+                return fail("board_preset is one of " + names);
+            }
+            s.board_preset = unsigned(p);
+            return true;
+        }
         if (name == "nunchuk") {
             if (v == "game") s.nunchuk = 0;
             else if (v == "always") s.nunchuk = 1;
@@ -899,6 +913,13 @@ std::string settings_text(const Settings& s) {
         "board_motion = " + b(s.board_motion) + "\n"
         "# Running in place with the jog control (the remote in a pocket: Jogging), in steps a minute (100-220).\n"
         "jog_pace = " + std::to_string(s.jog_pace) + "\n"
+        "# How the left stick stands on the simulated board, for the exercise you play (next_board_preset, F6, picks\n"
+        "# the next): standard (any: the centre of balance), steer (Ski Slalom), sideways (Soccer Heading, Penguin\n"
+        "# Slide), tilt (Table Tilt, Balance Bubble), still (yoga, strength: small leans held still), forward\n"
+        "# (Ski Jump, Segway Circuit), hula (Hula Hoop: circle the stick), walk (Tightrope Walk, Obstacle\n"
+        "# Course: forward marches), steps (Step Basics: towards a foot keeps it on, back steps off) or run\n"
+        "# (Jogging: forward runs in place).\n"
+        "board_preset = " + std::string(board::preset_info(board::Preset(s.board_preset)).name) + "\n"
         "# The Wii Remote. Each of its controls takes a list of inputs, separated by commas; an empty list leaves\n"
         "# it unused. The settings menu's Controls page sets them by pressing them.\n"
         "#   pad:<button>  a gamepad's button by an Xbox pad's names: Up Down Left Right A B X Y Start Back Guide\n"
@@ -912,11 +933,13 @@ std::string settings_text(const Settings& s) {
         "#   mouse         the mouse's left button; mouse:right, mouse:middle the others\n"
         "# The right stick turns the virtual Wii Remote and its MotionPlus gyro; the left is the Nunchuk's stick.\n"
         "# Recentre resets its direction. The mouse aims directly. Swings, thrusts and flick draw back and strike when\n"
-        "# let go; the mouse wheel and the triggers twist it. tilt_back raises its nose (and the Nunchuk's: Boxing's\n"
-        "# guard), tilt_forward lowers it; held sideways they lean it back and forward (Charge!'s brake and speed).\n"
-        "# up/down/left/right are the cross pad as the player sees it: held sideways (Charge!, Resort's\n"
-        "# Wakeboarding), up is the remote's right. Wii Play's Charge! turns it sideways by itself, and back\n"
-        "# after; 'sideways' switches it at any time.\n";
+        "# let go; the mouse wheel and the triggers twist it. tilt_back raises its nose (and the Nunchuk's: Rhythm\n"
+        "# Boxing's guard), tilt_forward lowers it; held sideways they lean it back and forward.\n"
+        "# up/down/left/right are the cross pad as the player sees it: held sideways ('sideways' switches it,\n"
+        "# the game never does), up is the remote's right.\n"
+        "# The simulated board: lean_* lean it (lean_gently held: a little), step_off and push_down (the\n"
+        "# triggers, as far as pressed), left_foot_off/right_foot_off (Step Basics), hips_* (Hula Hoop), march\n"
+        "# (Rhythm Parade, Obstacle Course), jump (Ski Jump), next_board_preset the next exercise mapping (above).\n";
     for (unsigned c = 0; c < kControlCount; ++c) {
         std::string list;
         for (size_t i = 0; i < s.controls[c].size(); ++i) list += (i ? ", " : "") + binding_text(s.controls[c][i]);

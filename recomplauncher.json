@@ -200,6 +200,77 @@
       }
     },
     {
+      "id": "wiifit_board_preset",
+      "label": "Simulated board: the stick for the exercise",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "defaults": {
+        "controls/board_preset": "standard"
+      },
+      "choices": [
+        {
+          "label": "Any exercise (the stick is your balance)",
+          "set": {
+            "controls/board_preset": "standard"
+          }
+        },
+        {
+          "label": "Ski Slalom, Snowboard Slalom",
+          "set": {
+            "controls/board_preset": "steer"
+          }
+        },
+        {
+          "label": "Soccer Heading, Penguin Slide, Snowball Fight",
+          "set": {
+            "controls/board_preset": "sideways"
+          }
+        },
+        {
+          "label": "Table Tilt, Balance Bubble, Tilt City",
+          "set": {
+            "controls/board_preset": "tilt"
+          }
+        },
+        {
+          "label": "Yoga, Strength Training (held still)",
+          "set": {
+            "controls/board_preset": "still"
+          }
+        },
+        {
+          "label": "Ski Jump, Segway Circuit, Skateboard Arena",
+          "set": {
+            "controls/board_preset": "forward"
+          }
+        },
+        {
+          "label": "Hula Hoop (circle the stick)",
+          "set": {
+            "controls/board_preset": "hula"
+          }
+        },
+        {
+          "label": "Tightrope Walk, Obstacle Course, Cycling (forward marches)",
+          "set": {
+            "controls/board_preset": "walk"
+          }
+        },
+        {
+          "label": "Step Basics, Rhythm Kung-Fu (towards a foot)",
+          "set": {
+            "controls/board_preset": "steps"
+          }
+        },
+        {
+          "label": "Jogging, Island Run (forward runs)",
+          "set": {
+            "controls/board_preset": "run"
+          }
+        }
+      ]
+    },
+    {
       "id": "wiifit_nunchuk",
       "label": "Nunchuk",
       "in": "wiifit",
@@ -297,6 +368,77 @@
         "max": 150,
         "step": 1
       }
+    },
+    {
+      "id": "wiifitplus_board_preset",
+      "label": "Simulated board: the stick for the exercise",
+      "in": "wiifitplus",
+      "group": "Wii Fit Plus",
+      "defaults": {
+        "controls/board_preset": "standard"
+      },
+      "choices": [
+        {
+          "label": "Any exercise (the stick is your balance)",
+          "set": {
+            "controls/board_preset": "standard"
+          }
+        },
+        {
+          "label": "Ski Slalom, Snowboard Slalom",
+          "set": {
+            "controls/board_preset": "steer"
+          }
+        },
+        {
+          "label": "Soccer Heading, Penguin Slide, Snowball Fight",
+          "set": {
+            "controls/board_preset": "sideways"
+          }
+        },
+        {
+          "label": "Table Tilt, Balance Bubble, Tilt City",
+          "set": {
+            "controls/board_preset": "tilt"
+          }
+        },
+        {
+          "label": "Yoga, Strength Training (held still)",
+          "set": {
+            "controls/board_preset": "still"
+          }
+        },
+        {
+          "label": "Ski Jump, Segway Circuit, Skateboard Arena",
+          "set": {
+            "controls/board_preset": "forward"
+          }
+        },
+        {
+          "label": "Hula Hoop (circle the stick)",
+          "set": {
+            "controls/board_preset": "hula"
+          }
+        },
+        {
+          "label": "Tightrope Walk, Obstacle Course, Cycling (forward marches)",
+          "set": {
+            "controls/board_preset": "walk"
+          }
+        },
+        {
+          "label": "Step Basics, Rhythm Kung-Fu (towards a foot)",
+          "set": {
+            "controls/board_preset": "steps"
+          }
+        },
+        {
+          "label": "Jogging, Island Run (forward runs)",
+          "set": {
+            "controls/board_preset": "run"
+          }
+        }
+      ]
     },
     {
       "id": "wiifitplus_nunchuk",

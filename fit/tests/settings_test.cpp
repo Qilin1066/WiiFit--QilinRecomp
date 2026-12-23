@@ -37,7 +37,7 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
-        a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace)
+        a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace || a.board_preset != b.board_preset)
         return false;
     for (unsigned c = 0; c < fit::kControlCount; ++c) {
         if (a.controls[c].size() != b.controls[c].size()) return false;
@@ -301,6 +301,15 @@ int main() {
         check(!fit::parse_settings("[controls]\njog_pace = 99\n", pace, e) && fit::parse_settings("[controls]\njog_pace = 220\n", pace, e) &&
                   pace.jog_pace == 220,
               "the running pace is kept to 100-220 steps a minute");
+        fit::Settings mapping;
+        check(d.board_preset == 0 && fit::parse_settings("[controls]\nboard_preset = Tilt\n", mapping, e) && mapping.board_preset == 3 &&
+                  !fit::parse_settings("[controls]\nboard_preset = surfing\n", mapping, e) && e.find("hula") != std::string::npos &&
+                  mapping.board_preset == 3,
+              "the board's exercise mapping by its name (any case); an unknown one is refused, naming them, the old kept");
+        fit::Settings older;
+        check(fit::parse_settings("[controls]\none = key:F6\n", older, e) && older.controls[fit::kCtlBoardPreset].empty() &&
+                  d.controls[fit::kCtlBoardPreset].size() == 1,
+              "the next-mapping control, added since, leaves F6 to a file that gives it to another control");
     }
     {
         fit::Settings s = d;
@@ -317,7 +326,7 @@ int main() {
         s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
         s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
-        s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190;
+        s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190, s.board_preset = 6;
         for (unsigned c = 0; c < fit::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
         s.controls[fit::kCtlOne] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
         fit::Settings back;

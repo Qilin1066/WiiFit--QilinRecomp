@@ -45,6 +45,8 @@ enum Control : unsigned {
     // Marching in place on the board (the feet lifted in turn: Rhythm Parade, Obstacle Course), a jump
     // (off the board, then landing: Ski Jump's take-off), and the lean keys leaning gently while held.
     kCtlMarch, kCtlJump, kCtlLeanGentle,
+    // The next of the simulated board's exercise mappings (board.hpp's Preset), for the exercise about to start.
+    kCtlBoardPreset,
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"
@@ -160,6 +162,9 @@ struct Settings {
     bool board_motion = false;
     // Running in place (the jog control, the remote in a pocket): steps a minute (100-220).
     unsigned jog_pace = 160;
+    // How the left stick stands on the simulated board, for the exercise played (board.hpp's Preset, by
+    // its number; the file has its name).
+    unsigned board_preset = 0;
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Wii's own settings
     unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)

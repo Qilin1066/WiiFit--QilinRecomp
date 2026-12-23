@@ -56,6 +56,10 @@ struct PadState {
     float left_x = 0, left_y = 0, right_x = 0, right_y = 0;  // -1 to 1, y up, dead zone removed
     float left_trigger = 0, right_trigger = 0;               // 0 to 1
     bool motion = false;         // it has an accelerometer and a gyroscope, both on
+    // The left stick as it lies, -1 to 1 (y up), no dead zone taken out, where `left_raw` says the
+    // host has filled it in (for a round dead zone of the player's own: the board's lean).
+    float left_raw_x = 0, left_raw_y = 0;
+    bool left_raw = false;
 };
 // A motion-sensing controller's reading (SDL's axes for a pad held in front of
 // you: x right, y out of its face, z towards the player): acceleration in

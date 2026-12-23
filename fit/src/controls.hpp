@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "board.hpp"
 #include "motion.hpp"
 #include "settings.hpp"
 
@@ -87,7 +88,11 @@ private:
         bool hips_circling = false;           // the hips' circle held at the last update
         double march_phase = 0;               // marching in place: steps (two a cycle)
         double jump_at = -1;                  // the jump control's press (the game's time), -1 for none
+        board::LeanFilter lean_filter;        // the exercise mapping's smoothing of the stick's lean
     };
+    // The board's exercise mapping: the settings' (as last seen), or the one its control moved on to since.
+    unsigned preset_setting_ = ~0u;
+    int preset_cycled_ = -1;
     // A real board's reports as last seen, and when they last moved on (a board whose link stalled).
     uint32_t board_reports_ = 0;
     double board_reports_at_ = -1;

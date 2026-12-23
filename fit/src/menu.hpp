@@ -93,6 +93,7 @@ private:
     void save();  // the settings, with the window's full screen as it is now
     void draw_menu();
     void controls_page();
+    void board_view();  // (on the Controls page: the board as it stands)
     void display_page();
     void game_page();
     void draw_hint();

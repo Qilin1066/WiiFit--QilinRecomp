@@ -196,7 +196,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     else if (mode == 1) place[0] = 0, place[1] = 1, place[2] = 2, place[3] = 3;
     else place[1] = 0, place[2] = 1, place[3] = 2;
 
-    // Into Charge! the remotes turn sideways, and back out of it (the sideways control still switches).
+    // The scene, logged as it changes (where the build's description knows the scene manager).
     if (const int now_scene = scene(); now_scene != scene_) {
         if (now_scene >= 0) rt::log("scene %d (0x%X)", now_scene, static_cast<unsigned>(now_scene));
         scene_ = now_scene;
@@ -229,6 +229,11 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     // one has stalled: the simulated one taking its place mid-exercise jumped the weight).
     const bool board = s.board == 1 && !rb.present && !board_stalled;
     BoardInput board_out;
+    // The board's exercise mapping (board.hpp's Preset): the settings', or the one its control moved on to
+    // since they were last changed (the menu keeps that one in the settings at its next tick).
+    if (s.board_preset != preset_setting_) preset_setting_ = s.board_preset, preset_cycled_ = -1;
+    board::Preset preset = board::Preset(preset_cycled_ >= 0 ? unsigned(preset_cycled_)
+                                                             : std::min(s.board_preset, unsigned(board::Preset::count) - 1));
     // The merged read discards every controller's queue, including
     // samples generated while the menu held the game paused.
     if (wait_release_ && display) display->take_motion(-1);
@@ -486,31 +491,66 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         r.tilt = pl.real ? 0.0f : std::clamp(tilt, static_cast<float>(-kTiltFull), static_cast<float>(kTiltFull));
         // Running in place (the remote in a pocket, Jogging): steps a second, at the pace set, a trigger
         // down to half of it as it's pressed less.
-        if (const float jog = level(kCtlJog); jog > 0)
-            r.jog = static_cast<float>(std::clamp(s.jog_pace, 100u, 220u)) / 60.0f * (0.5f + 0.5f * jog);
+        // The board's exercise mapping moved on to the next (player one's control), from its start.
+        if (i == 0 && (pressed & bit(kCtlBoardPreset))) {
+            preset = board::Preset((unsigned(preset) + 1) % unsigned(board::Preset::count));
+            preset_cycled_ = int(preset);
+            g_board_preset_request.store(int(preset));
+            pl.lean_filter.reset();
+            rt::log("board: the %s mapping (%s)", board::preset_info(preset).name, board::preset_info(preset).label);
+        }
+        const board::PresetInfo& mapping = board::preset_info(preset);
+        // The stick that leans the simulated board, player one's: with one round dead zone where the host gives
+        // the stick as it lies (pad.hpp), and the touch Lean pad where it's further out.
+        float lean_sx = 0, lean_sy = 0;
+        if (i == 0 && board) {
+            lean_sx = ps.left_x, lean_sy = ps.left_y;
+            if (ps.left_raw && !wait_release_) {
+                lean_sx = ps.left_raw_x, lean_sy = ps.left_raw_y;
+                board::radial_dead_zone(lean_sx, lean_sy, stick_zone);
+            }
+#if defined(QILIN_ANDROID)
+            if (touch.lean_x * touch.lean_x + touch.lean_y * touch.lean_y > lean_sx * lean_sx + lean_sy * lean_sy)
+                lean_sx = touch.lean_x, lean_sy = touch.lean_y;
+#endif
+        }
+        float jog = level(kCtlJog);
+        // (The run mapping: the stick forward runs, from a tenth of the way, faster as it's pushed further.)
+        if (i == 0 && board && mapping.stick_runs) jog = std::max(jog, std::clamp((lean_sy - 0.1f) / 0.9f, 0.0f, 1.0f));
+        if (jog > 0) r.jog = static_cast<float>(std::clamp(s.jog_pace, 100u, 220u)) / 60.0f * (0.5f + 0.5f * jog);
 
         // The simulated board, player one's: the centre of balance from the left stick and the lean keys,
         // the weight the settings' less what stepping off takes (the left trigger: as far as pressed) and
         // more for pushing down (the right: up to half as much again, as landing from a jump).
         if (i == 0 && board) {
-            // The stick's round gate reaches only 0.71 each way on a diagonal: squared up, all the
+            const double dt = pl.board_seconds >= 0 ? std::clamp(seconds - pl.board_seconds, 0.0, 0.1) : 0.0;
+            // The stick, as the exercise mapping has it: feet off (steps), marching (walk), running (run, above),
+            // or a lean. The stick's round gate reaches only 0.71 each way on a diagonal: squared up, all the
             // way into a corner is all the weight on that corner, as with two lean keys.
-            float bx = ps.left_x, by = ps.left_y;
-            board::square_lean(bx, by);
+            float bx = lean_sx, by = lean_sy;
+            float stick_left_off = 0, stick_right_off = 0, stick_march = 0;
+            if (mapping.stick_steps) {
+                board::stick_feet(bx, by, stick_left_off, stick_right_off);
+            } else {
+                if (mapping.stick_marches) stick_march = std::clamp((by - 0.15f) / 0.85f, 0.0f, 1.0f), by = 0;
+                if (mapping.stick_runs) bx = by = 0;
+                // (Not for the hips' circle: squared up, the stick's circle would be a square.)
+                if (preset != board::Preset::hula) board::square_lean(bx, by);
+                board::shape_lean(preset, bx, by);
+            }
+            pl.lean_filter.step(mapping, bx, by, dt);
             // (The keys all the way, or gently while the gentle control is held: a small lean held still,
-            // as yoga's and the balance games' want, which keys alone couldn't give.)
+            // as yoga's and the balance games' want, which keys alone couldn't give. Both keys of a way
+            // held cancel, as a stick can't be pushed both ways: the later one leaned all the way before.)
             const float key_lean = on(kCtlLeanGentle) ? 0.35f : 1.0f;
-            if (on(kCtlLeanLeft)) bx = -key_lean;
-            if (on(kCtlLeanRight)) bx = key_lean;
-            if (on(kCtlLeanForward)) by = key_lean;
-            if (on(kCtlLeanBack)) by = -key_lean;
+            if (on(kCtlLeanLeft) || on(kCtlLeanRight)) bx = key_lean * (float(on(kCtlLeanRight)) - float(on(kCtlLeanLeft)));
+            if (on(kCtlLeanForward) || on(kCtlLeanBack)) by = key_lean * (float(on(kCtlLeanForward)) - float(on(kCtlLeanBack)));
             // The mouse, held: half the picture from where it was pressed is all the way (the
             // mouse's place is -1 to 1 across the picture: twice that was a quarter of it).
             if (mouse_leans) bx = pl.mouse_x - pl.lean_x0, by = pl.mouse_y - pl.lean_y0;
             // The hips circled, while held (Hula Hoop): round once in 0.7 s, a trigger slower as it's pressed less.
             {
                 const float cw = level(kCtlHipsClockwise), acw = level(kCtlHipsAnticlockwise);
-                const double dt = pl.board_seconds >= 0 ? std::clamp(seconds - pl.board_seconds, 0.0, 0.1) : 0.0;
                 if (cw > 0 || acw > 0) {
                     // (Each circle starts where the lean is, else at the front: it started at the front
                     // every press, a step from wherever the player stood.)
@@ -527,7 +567,7 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 }
                 // Marching in place, while held: the feet lifted in turn at half the running pace (a step
                 // each), the weight all on the foot still down, as a lifted foot leaves it.
-                if (const float march = wait_release_ ? 0.0f : level(kCtlMarch); march > 0) {
+                if (const float march = wait_release_ ? 0.0f : std::max(level(kCtlMarch), stick_march); march > 0) {
                     pl.march_phase += double(std::clamp(s.jog_pace, 100u, 220u)) / 120.0 * dt * (0.5 + 0.5 * march);
                     const double lift = std::sin(3.14159265358979323846 * pl.march_phase);  // + the left foot up, - the right
                     bx += static_cast<float>(board::kFootX * lift * march);
@@ -536,14 +576,6 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
                 }
                 pl.board_seconds = seconds;
             }
-#if defined(QILIN_ANDROID)
-            // The touch controls' Lean pad, where it leans further than the rest.
-            // (Squared up as the stick is: the pad's round reach gave a corner only 0.71 each way.)
-            float tx = touch.lean_x, ty = touch.lean_y;
-            board::square_lean(tx, ty);
-            if (std::fabs(tx) > std::fabs(bx)) bx = tx;
-            if (std::fabs(ty) > std::fabs(by)) by = ty;
-#endif
             // A motion controller held flat: its tilt (gravity, read while it's fairly still), 20 degrees
             // all the way. Right side down leans right, the far edge down leans forward.
             if (s.board_motion && ps.motion && display && at != -2 && (!display->sdl_window() || display->focused())) {
@@ -578,7 +610,8 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
             // where they stood: one stepped off isn't put back on the board for that moment.
             if (!wait_release_) {
                 pl.board_off = level(kCtlStepOff), pl.board_push = level(kCtlPushDown);
-                pl.foot_off[0] = level(kCtlLeftFootOff), pl.foot_off[1] = level(kCtlRightFootOff);
+                pl.foot_off[0] = std::max(level(kCtlLeftFootOff), stick_left_off);
+                pl.foot_off[1] = std::max(level(kCtlRightFootOff), stick_right_off);
                 // A jump, from its press: a dip down (0.1 s), off the board (0.3 s), then the landing's
                 // push, fading over 0.25 s (it took LT then RT, timed by hand).
                 if (pressed & bit(kCtlJump)) pl.jump_at = seconds;

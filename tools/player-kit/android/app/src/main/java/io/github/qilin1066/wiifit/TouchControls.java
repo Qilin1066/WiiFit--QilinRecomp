@@ -45,7 +45,9 @@ final class TouchControls extends View {
         rebuild(); return super.onApplyWindowInsets(insets);
     }
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { super.onSizeChanged(w,h,oldw,oldh); rebuild(); }
-    void release() { if (layout != null) layout.clear(); GameActivity.nativeTouch(0,0,0,0,0); invalidate(); }
+    // The controls past the first 32 (TouchLayout's MORE_ bits), from the game's library as nativeTouch is.
+    static native void nativeTouchMore(int more);
+    void release() { if (layout != null) layout.clear(); GameActivity.nativeTouch(0,0,0,0,0); nativeTouchMore(0); invalidate(); }
     void setState(boolean open, boolean withNunchuk) {
         boolean changed=menu != open || nunchuk != withNunchuk;
         if (menu != open) { menu=open; release(); }
@@ -57,7 +59,11 @@ final class TouchControls extends View {
         if (layout != null) { layout.mode(enabled,open); layout.nunchuk(withNunchuk); }
         if (changed) { send(); invalidate(); }
     }
-    private void send() { if (layout != null) GameActivity.nativeTouch(layout.held,layout.stickX,layout.stickY,layout.leanX,layout.leanY); }
+    private void send() {
+        if (layout == null) return;
+        GameActivity.nativeTouch(layout.held,layout.stickX,layout.stickY,layout.leanX,layout.leanY);
+        nativeTouchMore(layout.more);
+    }
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (layout == null) return false;
         layout.mode(enabled,menu);
@@ -126,7 +132,8 @@ final class TouchControls extends View {
                           layout.lean.y-layout.leanY/100f*layout.lean.radius*.6f,22*layout.scale,paint);
         paint.setColor(Color.argb(150,240,240,245)); paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(13*layout.scale);
         canvas.drawText("Lean",layout.lean.x,layout.lean.y-layout.lean.radius*.72f,paint);
-        for (TouchLayout.Button b : layout.buttons) if (layout.shown(b)) button(canvas,b,b.label,(layout.held & b.code) != 0);
+        for (TouchLayout.Button b : layout.buttons)
+            if (layout.shown(b)) button(canvas,b,b.label,(layout.held & b.code) != 0 || (layout.more & b.more) != 0);
     }
     @Override protected void onDetachedFromWindow() { release(); super.onDetachedFromWindow(); }
 }

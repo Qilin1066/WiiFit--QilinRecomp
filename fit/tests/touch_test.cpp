@@ -56,6 +56,16 @@ int main() {
     input(kTouchStepOff | kTouchPushDown | kTouchBoardButton, 0, 0);
     check(touch::held(false).controls == (bit(kCtlStepOff) | bit(kCtlPushDown) | bit(kCtlBoardButton)),
           "Step off, Push down and the board's button are the desktop's board controls");
+    // March, Jump and the next exercise mapping, past the first 32 buttons: sent apart, and let go with the rest.
+    input(0, 0, 0);
+    touch::set_more(int(kTouchMoreMarch | kTouchMoreJump | kTouchMorePreset));
+    check(touch::held(false).controls == (bit(kCtlMarch) | bit(kCtlJump) | bit(kCtlBoardPreset)),
+          "March, Jump and the board's next mapping are the desktop's controls");
+    touch::set_resumed(false);
+    touch::set_resumed(true);
+    check(touch::held(false).controls == 0, "the controls past the first 32 are let go in the background too");
+    input(kTouchNunchukPlug, 0, 0);
+    check(touch::held(false).controls == bit(kCtlNunchukPlug), "the 32nd button (the Nunchuk's plug) is a control too");
     input(0, 100, 0, -50, 25);
     h = touch::held(false);
     check(h.controls == bit(kCtlRight) && h.lean_x == -0.5f && h.lean_y == 0.25f, "the Lean pad leans the board, the stick is the cross pad still");

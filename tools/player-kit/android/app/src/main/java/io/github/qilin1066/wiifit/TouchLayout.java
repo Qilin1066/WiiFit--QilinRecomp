@@ -24,6 +24,9 @@ final class TouchLayout {
         // The board's feet (one off at a time: Step Basics), the hips circled (Hula Hoop), running in place
         // (Jogging) and the Nunchuk plugged in or out (Rhythm Boxing), as the desktop's keys.
         LEFT_FOOT = 1 << 26, RIGHT_FOOT = 1 << 27, HIPS_CW = 1 << 28, HIPS_ACW = 1 << 29, JOG = 1 << 30, NUNCHUK_PLUG = 1 << 31;
+    // Past the first word's 32, sent on their own (touch.hpp's kTouchMore): marching and jumping on the board
+    // (Rhythm Parade, Obstacle Course, Ski Jump) and the board's next exercise mapping.
+    static final int MORE_MARCH = 1, MORE_JUMP = 1 << 1, MORE_PRESET = 1 << 2;
     // Areas that aren't one control: the stick, the two motion pads, Tap (the overlay's own setting) and the board's Lean pad.
     static final int STICK = -1, SWING = -2, TILT = -3, TAP = -4, LEAN = -5;
     // How far from a pad's middle a finger has to go: a third of its radius.
@@ -33,8 +36,12 @@ final class TouchLayout {
         final int code;
         final float x, y, radius;
         final boolean nunchuk;  // only there with a Nunchuk
+        final int more;         // a control past the first 32 (MORE_), code 0
         Button(String label, int code, float x, float y, float radius, boolean nunchuk) {
-            this.label = label; this.code = code; this.x = x; this.y = y; this.radius = radius; this.nunchuk = nunchuk;
+            this(label, code, 0, x, y, radius, nunchuk);
+        }
+        Button(String label, int code, int more, float x, float y, float radius, boolean nunchuk) {
+            this.label = label; this.code = code; this.more = more; this.x = x; this.y = y; this.radius = radius; this.nunchuk = nunchuk;
         }
         boolean contains(float px, float py) { return (px-x)*(px-x)+(py-y)*(py-y) <= radius*radius; }
     }
@@ -49,7 +56,7 @@ final class TouchLayout {
     final Button[] buttons;
     private final Map<Integer, Pointer> pointers = new HashMap<>();
     boolean menu, enabled, nunchuk, tapA = true;
-    int held, stickX, stickY, leanX, leanY;
+    int held, more, stickX, stickY, leanX, leanY;
     TouchLayout(float width, float height, float density, float left, float top, float right, float bottom) {
         float w = width-left-right, h = height-top-bottom, edge = height-bottom, end = width-right, middle = left+w/2;
         float s = scale = Math.min(density*1.1f, Math.min(w/800, h/420)), row = top+32*s;
@@ -81,6 +88,9 @@ final class TouchLayout {
             new Button("Hula ↻", HIPS_CW, middle+100*s, edge-262*s, 22*s, false),
             new Button("Jog", JOG, middle-170*s, edge-215*s, 22*s, false),
             new Button("Nunchuk", NUNCHUK_PLUG, middle+170*s, edge-215*s, 22*s, false),
+            new Button("March", 0, MORE_MARCH, middle-170*s, edge-262*s, 22*s, false),
+            new Button("Jump", 0, MORE_JUMP, middle+170*s, edge-262*s, 22*s, false),
+            new Button("Stick", 0, MORE_PRESET, middle+190*s, row, 24*s, false),
             new Button("C", C, left+214*s, edge-150*s, 24*s, true),
             new Button("Z", Z, left+214*s, edge-86*s, 24*s, true),
             new Button("Thrust", NUNCHUK_THRUST, left+272*s, edge-118*s, 24*s, true)
@@ -118,9 +128,9 @@ final class TouchLayout {
         pointers.remove(id);
         sample();
     }
-    void clear() { pointers.clear(); held=stickX=stickY=leanX=leanY=0; }
+    void clear() { pointers.clear(); held=more=stickX=stickY=leanX=leanY=0; }
     private void sample() {
-        held=stickX=stickY=leanX=leanY=0;
+        held=more=stickX=stickY=leanX=leanY=0;
         for (Pointer p : pointers.values()) {
             Button b = p.button;
             float x=(p.x-b.x)/b.radius, y=(b.y-p.y)/b.radius;
@@ -137,7 +147,10 @@ final class TouchLayout {
                 else if (x >= PAD_DEAD) held |= TWIST_RIGHT;
                 if (y >= PAD_DEAD) held |= TILT_BACK;
                 else if (y <= -PAD_DEAD) held |= TILT_FORWARD;
-            } else if (b.code > 0 && b.contains(p.x,p.y)) held |= b.code;
+            } else if (b != tap && b.contains(p.x,p.y)) {  // (not b.code > 0: NUNCHUK_PLUG, bit 31, is negative)
+                held |= b.code;
+                more |= b.more;
+            }
         }
     }
 }

@@ -156,6 +156,73 @@ int main() {
         check(std::fabs(hx) < 1e-9 && std::fabs(hy + kHipRadius) < 1e-9, "whole turns come round again (half: at the back)");
     }
 
+    {
+        // The exercise mappings (Preset): by name, each axis's gain and the curve, feet from the stick, the smoothing.
+        Preset p{};
+        check(preset_named("hula", p) && p == Preset::hula && !preset_named("Hula", p) && !preset_named("", p),
+              "mappings are found by the file's (lower-case) names");
+        for (size_t i = 0; i < size_t(Preset::count); ++i) {
+            Preset q{};
+            check(preset_named(preset_info(Preset(i)).name, q) && q == Preset(i) && preset_info(Preset(i)).label[0] != 0,
+                  "every mapping has a name that finds it, and a label");
+        }
+        float x = 0.5f, y = 0.5f;
+        shape_lean(Preset::standard, x, y);
+        check(x == 0.5f && y == 0.5f, "the standard mapping leaves the lean as it is");
+        x = 0.5f, y = 0.5f;
+        shape_lean(Preset::sideways, x, y);
+        check(y == 0 && x > 0.4f && x < 0.5f, "sideways: no forward lean, and finer near the middle");
+        x = 1, y = -1;
+        shape_lean(Preset::still, x, y);
+        check(std::fabs(x - 0.35f) < 1e-6f && std::fabs(y + 0.35f) < 1e-6f, "still: all the way is a third of the board's reach");
+        x = 1, y = 0;
+        shape_lean(Preset::hula, x, y);
+        check(std::fabs(x - float(kHipRadius)) < 1e-6f, "hula: the stick's edge is the hips' circle");
+        float lo = 0, ro = 0;
+        x = -1, y = 0;
+        stick_feet(x, y, lo, ro);
+        check(lo == 0 && ro == 1 && x == 0 && y == 0, "steps: the stick left keeps the left foot on, the right one off");
+        x = 0.1f, y = -0.8f;
+        stick_feet(x, y, lo, ro);
+        check(lo == 1 && ro == 1, "steps: the stick back steps off with both feet");
+        x = 0.2f, y = 0.2f;
+        stick_feet(x, y, lo, ro);
+        check(lo == 0 && ro == 0, "steps: near the middle both feet are on");
+        // The smoothing: a step to the edge is followed, not jumped to; held, it gets there.
+        LeanFilter f;
+        float fx = 0, fy = 0;
+        f.step(preset_info(Preset::tilt), fx, fy, 0);
+        fx = 1, fy = 0;
+        f.step(preset_info(Preset::tilt), fx, fy, 1.0 / 60);
+        check(fx > 0.05f && fx < 0.3f, "tilt: a sudden lean is smoothed");
+        for (int k = 0; k < 120; ++k) fx = 1, fy = 0, f.step(preset_info(Preset::tilt), fx, fy, 1.0 / 60);
+        check(fx > 0.99f, "tilt: held, the lean gets all the way");
+        // Hold still: a wobble smaller than its steadiness is left out; let go, back to the middle.
+        LeanFilter g;
+        float gx = 0.2f, gy = 0;
+        g.step(preset_info(Preset::still), gx, gy, 0);
+        gx = 0.22f, gy = 0.01f;
+        g.step(preset_info(Preset::still), gx, gy, 1.0 / 60);
+        check(gx == 0.2f && gy == 0, "still: a thumb's small wobble is left out");
+        for (int k = 0; k < 600; ++k) gx = 0, gy = 0, g.step(preset_info(Preset::still), gx, gy, 1.0 / 60);
+        check(std::fabs(gx) < 1e-3f && std::fabs(gy) < 1e-3f, "still: a stick let go goes back to the middle");
+        // One round dead zone in place of each axis's own.
+        float dx = 0.2f, dy = 0.9f;
+        radial_dead_zone(dx, dy, 0.25f);
+        check(dx > 0.1f && dy > 0.8f && dy < 0.9f, "a lean a little off the forward line keeps its sideways part");
+        dx = 0.15f, dy = -0.15f;
+        radial_dead_zone(dx, dy, 0.25f);
+        check(dx == 0 && dy == 0, "within the dead zone: the middle");
+        dx = 1, dy = 1;
+        radial_dead_zone(dx, dy, 0.25f);
+        check(std::fabs(std::sqrt(dx * dx + dy * dy) - 1) < 1e-5f, "past the edge: at most all the way");
+        // The centre of balance from the four corners, the other way from loads().
+        double cx = 0, cy = 0;
+        const double w = centre_of(loads(60, 0.4, -0.3), cx, cy);
+        check(std::fabs(w - 60) < 1e-9 && std::fabs(cx - 0.4) < 1e-9 && std::fabs(cy + 0.3) < 1e-9, "centre_of reads back what loads() put");
+        check(centre_of({0.1, 0.1, 0.0, 0.1}, cx, cy) < 0.5 && cx == 0 && cy == 0, "nobody on it: the middle");
+    }
+
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

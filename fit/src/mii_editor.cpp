@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -227,6 +228,83 @@ void personal(Editor& e, mii::Raw& m) {
     if (changed) e.put(m);
 }
 
+// A sketch of the Mii's face, from its fields: the skin, the hair's colour over the top of the head, the
+// eyebrows, eyes (their colour, size, angle, height and spacing), nose, mouth (its lips' colour),
+// glasses, mustache, beard and mole where the fields put them, so an edit is seen as it's made
+// (the Mii Channel's parts themselves are the console's art: these are plain shapes in their places).
+// Each position is the field's step from the Mii Channel's starting value, about a fortieth of the face.
+void face_sketch(const mii::Raw& m) {
+    const float side = ImGui::GetFontSize() * 8;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const auto get = [&](FieldId f) { return float(mii::get(m, f)); };
+    const auto rgb = [](const Rgb* c, const Rgb& fallback) {
+        const Rgb& k = c ? *c : fallback;
+        return IM_COL32(k.r, k.g, k.b, 255);
+    };
+    const float w = side * 0.36f, h = side * 0.44f;  // the head's half width and height
+    const ImVec2 c(at.x + side * 0.5f, at.y + side * 0.52f);
+    const auto y_of = [&](FieldId f, float start, float frac) { return c.y - h + 2 * h * (frac + (get(f) - start) * 0.025f); };
+    const auto scale = [&](FieldId f) { return 0.6f + 0.1f * get(f); };  // (4, the starting size: 1)
+    const ImU32 skin = rgb(swatch(mii::kFaceColor, unsigned(get(mii::kFaceColor))), kSkin[0]);
+    const ImU32 hair = rgb(swatch(mii::kHairColor, unsigned(get(mii::kHairColor))), kHair[0]);
+    const ImU32 brow = rgb(swatch(mii::kEyebrowColor, unsigned(get(mii::kEyebrowColor))), kHair[0]);
+    const ImU32 beard = rgb(swatch(mii::kBeardColor, unsigned(get(mii::kBeardColor))), kHair[0]);
+    const ImU32 iris = rgb(swatch(mii::kEyeColor, unsigned(get(mii::kEyeColor))), kEye[0]);
+    const ImU32 lips = rgb(swatch(mii::kMouthColor, unsigned(get(mii::kMouthColor))), kLips[0]);
+    const ImU32 frame = rgb(swatch(mii::kGlassColor, unsigned(get(mii::kGlassColor))), kGlasses[0]);
+    const ImU32 ink = IM_COL32(40, 30, 30, 255), white = IM_COL32(250, 250, 250, 255);
+    draw->AddRectFilled(at, ImVec2(at.x + side, at.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg), side * 0.08f);
+    // The head (a rounder or longer face by its shape), the hair over its top, and the ears.
+    const float face_w = w * (0.92f + 0.02f * get(mii::kFaceType));
+    draw->AddEllipseFilled(ImVec2(c.x - face_w, c.y), ImVec2(w * 0.12f, h * 0.16f), skin);
+    draw->AddEllipseFilled(ImVec2(c.x + face_w, c.y), ImVec2(w * 0.12f, h * 0.16f), skin);
+    draw->AddEllipseFilled(c, ImVec2(face_w, h), skin);
+    draw->PathArcTo(ImVec2(c.x, c.y - h * 0.25f), face_w * 1.04f, 3.14159265f, 2 * 3.14159265f);
+    draw->PathFillConvex(hair);
+    // Eyebrows and eyes: a pair each, spaced from the middle, tilted by their angle.
+    const float brow_y = y_of(mii::kEyebrowY, 10, 0.36f), eye_y = y_of(mii::kEyeY, 12, 0.47f);
+    const float brow_dx = w * (0.30f + 0.03f * (get(mii::kEyebrowX) - 2)), eye_dx = w * (0.32f + 0.03f * (get(mii::kEyeX) - 2));
+    const float brow_len = w * 0.22f * scale(mii::kEyebrowScale), eye_r = w * 0.11f * scale(mii::kEyeScale);
+    const float brow_tilt = (get(mii::kEyebrowRotate) - 6) * 0.08f, eye_tilt = (get(mii::kEyeRotate) - 4) * 0.08f;
+    for (const float side_sign : {-1.0f, 1.0f}) {
+        const ImVec2 b(c.x + side_sign * brow_dx, brow_y);
+        const float dx = std::cos(brow_tilt) * brow_len * 0.5f, dy = std::sin(brow_tilt) * brow_len * 0.5f * side_sign;
+        draw->AddLine(ImVec2(b.x - dx, b.y + dy), ImVec2(b.x + dx, b.y - dy), brow, std::max(1.5f, w * 0.05f * scale(mii::kEyebrowScale)));
+        const ImVec2 e(c.x + side_sign * eye_dx, eye_y);
+        draw->AddEllipseFilled(e, ImVec2(eye_r, eye_r * 1.25f), white, eye_tilt * side_sign);
+        draw->AddCircleFilled(ImVec2(e.x, e.y + eye_r * 0.1f), eye_r * 0.6f, iris);
+        draw->AddEllipse(e, ImVec2(eye_r, eye_r * 1.25f), ink, eye_tilt * side_sign, 0, 1.0f);
+    }
+    // Glasses round the eyes.
+    if (get(mii::kGlassType) > 0) {
+        const float gy = y_of(mii::kGlassY, 10, 0.47f), gr = eye_r * 1.7f * scale(mii::kGlassScale);
+        for (const float side_sign : {-1.0f, 1.0f}) draw->AddCircle(ImVec2(c.x + side_sign * eye_dx, gy), gr, frame, 0, 2.0f);
+        draw->AddLine(ImVec2(c.x - eye_dx + gr, gy), ImVec2(c.x + eye_dx - gr, gy), frame, 2.0f);
+    }
+    // The nose, the mustache under it, the mouth, and a beard round the chin.
+    const float nose_y = y_of(mii::kNoseY, 9, 0.60f), nose = w * 0.09f * scale(mii::kNoseScale);
+    draw->AddBezierQuadratic(ImVec2(c.x - nose, nose_y), ImVec2(c.x, nose_y + nose * 1.2f), ImVec2(c.x + nose, nose_y), ink, 1.5f);
+    const float mouth_y = y_of(mii::kMouthY, 13, 0.76f), mouth = w * 0.22f * scale(mii::kMouthScale);
+    if (get(mii::kBeardType) > 0) {
+        draw->PathArcTo(ImVec2(c.x, c.y), face_w * 0.98f, 0.15f * 3.14159265f, 0.85f * 3.14159265f);
+        draw->PathArcTo(ImVec2(c.x, mouth_y - h * 0.05f), mouth * 0.8f, 0.85f * 3.14159265f, 0.15f * 3.14159265f);
+        draw->PathFillConcave(beard);
+    }
+    draw->AddBezierQuadratic(ImVec2(c.x - mouth * 0.5f, mouth_y), ImVec2(c.x, mouth_y + mouth * 0.35f), ImVec2(c.x + mouth * 0.5f, mouth_y), lips,
+                             std::max(2.0f, w * 0.05f));
+    if (get(mii::kMustacheType) > 0) {
+        const float my = y_of(mii::kBeardY, 10, 0.69f), mw = w * 0.25f * scale(mii::kBeardScale);
+        draw->AddEllipseFilled(ImVec2(c.x - mw * 0.45f, my), ImVec2(mw * 0.5f, mw * 0.16f), beard, 0.2f);
+        draw->AddEllipseFilled(ImVec2(c.x + mw * 0.45f, my), ImVec2(mw * 0.5f, mw * 0.16f), beard, -0.2f);
+    }
+    if (get(mii::kMoleType) > 0) {
+        const float mx = c.x + w * (get(mii::kMoleX) - 2) * 0.05f + w * 0.25f, my = y_of(mii::kMoleY, 20, 0.66f);
+        draw->AddCircleFilled(ImVec2(mx, my), std::max(1.5f, w * 0.03f * scale(mii::kMoleScale)), ink);
+    }
+    ImGui::Dummy(ImVec2(side, side));
+}
+
 void list(Editor& e) {
     ImGui::BeginChild("list", ImVec2(ImGui::GetFontSize() * 12, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
     for (unsigned i = 0; i < mii::kSlots; ++i) {
@@ -322,6 +400,7 @@ void mii_page() {
         const mii::CreateId id = mii::create_id(m);
         ImGui::SameLine();
         ImGui::TextDisabled("(create ID %02X%02X%02X%02X-%02X%02X%02X%02X)", id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
+        face_sketch(m);
         ImGui::SeparatorText("About");
         personal(e, m);
         m = mii::slot(e.db, unsigned(e.selected));

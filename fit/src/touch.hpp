@@ -30,6 +30,8 @@ enum : uint32_t {
     kTouchLeftFootOff = 1u << 26, kTouchRightFootOff = 1u << 27, kTouchHipsClockwise = 1u << 28, kTouchHipsAnticlockwise = 1u << 29,
     kTouchJog = 1u << 30, kTouchNunchukPlug = 1u << 31,
 };
+// The overlay's controls past the first word's 32 (TouchLayout.java's MORE_ bits, sent on their own).
+enum : uint32_t { kTouchMoreMarch = 1u << 0, kTouchMoreJump = 1u << 1, kTouchMorePreset = 1u << 2 };
 
 // What the overlay holds: its buttons, its stick and its Lean pad, each from
 // -100 to 100 (y up; the Lean pad's up is leaning forward).
@@ -37,6 +39,7 @@ struct TouchState {
     uint32_t buttons = 0;
     int stick_x = 0, stick_y = 0;
     int lean_x = 0, lean_y = 0;
+    uint32_t more = 0;  // kTouchMore bits
 };
 
 // The same as the player's controls: bit(Control) for each held (more than
@@ -67,6 +70,14 @@ inline TouchHeld touch_held(const TouchState& t, bool nunchuk) {
     TouchHeld out;
     for (const auto& m : kMap)
         if (t.buttons & m.touch) out.controls |= uint64_t{1} << m.control;
+    // (Marching and jumping on the board, and its next exercise mapping: Rhythm Parade, Obstacle Course
+    // and Ski Jump had no touch control at all.)
+    static constexpr struct {
+        uint32_t touch;
+        Control control;
+    } kMore[] = {{kTouchMoreMarch, kCtlMarch}, {kTouchMoreJump, kCtlJump}, {kTouchMorePreset, kCtlBoardPreset}};
+    for (const auto& m : kMore)
+        if (t.more & m.touch) out.controls |= uint64_t{1} << m.control;
     const auto limit = [](int v) { return v < -100 ? -100 : v > 100 ? 100 : v; };
     // The Lean pad: within a circle, as the stick's.
     const float lx = float(limit(t.lean_x)), ly = float(limit(t.lean_y)), lean = std::sqrt(lx * lx + ly * ly);

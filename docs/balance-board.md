@@ -106,6 +106,35 @@ The host keeps the board out of the players' controllers
 simulated board's place on channel 3, with its own memory: the games check
 its checksum and convert its readings as on a console.
 
+## Exercise mappings
+
+Without a board, the left stick stands on the simulated one. How it does depends on the exercise, so the
+stick has a mapping per kind of exercise: `board_preset` in `[controls]`, the Controls page's *Stick for the
+exercise*, the launcher's *Simulated board: the stick for the exercise*, or the `next_board_preset` control
+(F6, and the touch overlay's *Stick* button) to move on to the next while playing (it is said on screen
+and kept in the settings). The lean keys, the mouse, a motion controller and the other board controls
+(step off, push down, feet, hips, march, jump) work the same in every mapping.
+
+| Mapping | For | The left stick |
+|---|---|---|
+| `standard` | any exercise | the centre of balance, as far as it's pushed |
+| `steer` | Ski Slalom, Snowboard Slalom | left and right, finer near the middle; forward and back at half |
+| `sideways` | Soccer Heading, Penguin Slide, Snowball Fight | left and right only |
+| `tilt` | Table Tilt, Balance Bubble, Tilt City | both ways, finer near the middle, smoothed (0.12 s) |
+| `still` | yoga, strength, balance checks | a third of the reach, smoothed (0.3 s), a small wobble left out |
+| `forward` | Ski Jump, Segway Circuit, Skateboard Arena | forward and back; left and right at half |
+| `hula` | Hula Hoop, Super Hula Hoop, Perfect 10 | circled at its edge: the hips' circle, as wide as the hula keys' |
+| `walk` | Tightrope Walk, Obstacle Course, Cycling | forward marches in place (faster further out); left and right lean |
+| `steps` | Step Basics, Rhythm Kung-Fu, Free Step | towards a foot keeps that foot on, the other off; back steps off |
+| `run` | Jogging, Island Run | forward runs in place, the remote in a pocket |
+
+The mapping can't be chosen by the game's own scene: neither build's description knows where its
+scene is kept, so the player picks it. The Controls page draws the board as it stands: a real board's
+four sensors (by its calibration), or what the left stick makes through the mapping, each corner's share
+of the weight and the centre of balance. Where the host gives the stick as it lies, the board's lean
+takes one round dead zone (`pointer_deadzone`) in place of each axis's own, so a lean a little off a
+diagonal keeps both its parts.
+
 ## The Body Test with the simulated board
 
 Both games zero the board before weighing: they ask you to step off and
