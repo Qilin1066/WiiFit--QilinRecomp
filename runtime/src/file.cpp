@@ -207,7 +207,9 @@ size_t remove_write_leftovers(const std::filesystem::path& folder, std::chrono::
         // name it can't (on Windows one outside the ANSI code page before UTF-8 was the process's, or any
         // with an unpaired UTF-16 half), and the start ended on an uncaught exception over a file in the
         // data folder (a screenshot, a backup the player put there) that wasn't even a leftover.
-        const auto& name = it->path().filename().native();
+        // (filename() is a path of its own: kept here, as native() is a reference into it.)
+        const fs::path file_name = it->path().filename();
+        const auto& name = file_name.native();
         const auto at = [&name](size_t from, std::string_view ascii) {
             if (from > name.size() || name.size() - from < ascii.size()) return false;
             for (size_t k = 0; k < ascii.size(); ++k)
