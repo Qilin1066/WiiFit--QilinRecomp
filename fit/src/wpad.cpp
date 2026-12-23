@@ -100,6 +100,7 @@ struct Channel {
     m::Sample sample;
     uint16_t buttons = 0;  // with the sample
     bool connecting = false, disconnecting = false;  // transitions awaiting delivery
+    bool info_pending = false;   // WPADGetInfoAsync asked, its callback not yet run
     bool is_board = false;       // the Balance Board (channel 3), as connected
     bool board_real = false;     // ... a real one
     board::Reading board_reading;
@@ -109,6 +110,7 @@ struct Channel {
 Channel g_ch[kRemotes];
 bool g_motor_enabled = true;      // (WPADInit: the console's setting)
 uint8_t g_speaker_volume = 0x58;  // (WPADInit: the console's setting)
+bool g_sensor_bar_on = true;      // the console powers its sensor bar (WPADSetSensorBarPower)
 uint64_t g_next_look = 0;  // when to look again for players coming or going
 // The first connections: a console's remotes (and board) link a moment after WPAD starts, once the
 // Bluetooth stack is up, and Wii Fit's RP engine sets its connect callback before the controller
@@ -236,6 +238,7 @@ void disconnect(uint32_t ch) {
         p.is_board = p.board_real = false;
         p.board_reading = {};
         p.dpd = 0, p.speaker = false, p.mpls = kMplsOff, p.mpls_cb = 0, p.mpls_due = 0;
+        p.info_pending = false;
         // (And the core data format, as WPAD starts a new device in: a remote taking channel 3 after the
         // board kept the board's format, its reports without accelerometer or camera until the game set one.)
         p.format = 0;
@@ -351,7 +354,8 @@ void make_sample(Cpu& c, uint32_t ch) {
         p.jog_phase = 0;
     }
     m::accelerometer_body(force, m::kAccOneG, s.acc);
-    s.dots = in.native && !in.native_idle ? in.dots : in.pointer_on ? m::camera(pose) : std::array<m::Dot, 4>{};
+    // (A virtual remote's lights are the console's sensor bar: none while the game has it powered off.)
+    s.dots = in.native && !in.native_idle ? in.dots : in.pointer_on && g_sensor_bar_on ? m::camera(pose) : std::array<m::Dot, 4>{};
     m::gyroscope(p.remote.rate(), s.gyro, s.gyro_slow);
     // The Nunchuk: in the other hand, pointing ahead (level unless the player tilts or twists it).
     p.nunchuk_body.step(m::nunchuk_hold(in.nunchuk_twist, in.nunchuk_tilt), {});
@@ -456,9 +460,12 @@ void WPADSetClearDeviceCallback(Cpu& c) {
 void WPADGetWorkMemorySize(Cpu& c) { c.r[3] = 0x14A78; }  // WUD's, as the 2009 build returns it
 void WPADGetRadioSensitivity(Cpu& c) { c.r[3] = here(c.r[3]) ? 100 : 0; }  // (chan): a strong signal
 void WPADGetSensorBarPosition(Cpu& c) { c.r[3] = console_settings().sensor_bar_top; }
-void WPADGetAddress(Cpu& c) {  // (chan, u8 addr[6]): one made up for each
+void WPADGetAddress(Cpu& c) {  // (chan, u8 addr[6]): one made up for each remote there
+    // A channel with nothing on it has no link, and WPAD gives an all-zero address for it (an empty
+    // channel had a made-up address, as if a remote were there).
     static constexpr uint8_t kAddress[6] = {0x00, 0x19, 0x1D, 0x52, 0x10, 0x00};
-    for (uint32_t i = 0; i < 6; ++i) rt::poke8(c.r[4] + i, static_cast<uint8_t>(kAddress[i] + (i == 5 ? c.r[3] : 0)));
+    const bool on = here(c.r[3]);
+    for (uint32_t i = 0; i < 6; ++i) rt::poke8(c.r[4] + i, on ? static_cast<uint8_t>(kAddress[i] + (i == 5 ? c.r[3] : 0)) : uint8_t{0});
 }
 
 // ---- connection
@@ -493,13 +500,23 @@ void WPADDisconnect(Cpu& c) {  // (the player's controller stays: so does the re
 }
 void WPADGetDataFormat(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].format; }
 void WPADSetDataFormat(Cpu& c) {
-    g_ch[c.r[3] & 3].format = c.r[4];
-    c.r[3] = here(c.r[3]) ? kErrNone : kErrNoController;
+    // With nothing on the channel WPAD refuses before it changes the format (it was kept, and a
+    // remote connecting later started in it instead of the core format).
+    if (!here(c.r[3])) {
+        c.r[3] = kErrNoController;
+        return;
+    }
+    g_ch[c.r[3]].format = c.r[4];
+    c.r[3] = kErrNone;
 }
 void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
     const uint32_t ch = c.r[3], info = c.r[4], cb = c.r[5];
-    if (!here(ch)) {
-        c.r[3] = kErrNoController;
+    // As WPAD: a refusal calls the callback too, with the error (no remote; or busy, an earlier
+    // request's answer not yet in). Without it, a caller waiting on its callback waited for ever.
+    if (!here(ch) || g_ch[ch].info_pending) {
+        const uint32_t error = here(ch) ? kErrBusy : kErrNoController;
+        later(cb, ch, error);
+        c.r[3] = error;
         return;
     }
     rt::poke32(info + 0, g_ch[ch].dpd != 0);
@@ -523,11 +540,17 @@ void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
     rt::poke32(info + 16, level == 0);  // nearly empty
     rt::poke8(info + 20, level);        // 0 to 4
     rt::poke8(info + 21, static_cast<uint8_t>(1u << ch));  // its player's light
-    later(cb, ch, kErrNone);
+    // Pending until the answer's callback has run (WPAD clears it after the callback).
+    g_ch[ch].info_pending = true;
+    post_interrupt([ch, cb, epoch = g_ch[ch].sample_epoch](Cpu& cc) {
+        if (cb) guest_callback(cc, cb, ch, kErrNone);
+        if (g_ch[ch].sample_epoch == epoch) g_ch[ch].info_pending = false;
+    });
     c.r[3] = kErrNone;
 }
 void WPADGetAccGravityUnit(Cpu& c) {  // (chan, type, WPADAccGravityUnit*): 1 g on each axis, the remote's or the Nunchuk's
-    if (!c.r[5]) return;
+    // Type 0 the remote, 1 the Nunchuk; WPAD leaves the struct alone for any other (it was given the remote's).
+    if (!c.r[5] || c.r[4] > 1) return;
     const uint16_t g = c.r[4] == 1 ? m::kNunchukOneG : m::kAccOneG;
     rt::poke16(c.r[5], g), rt::poke16(c.r[5] + 2, g), rt::poke16(c.r[5] + 4, g);
 }
@@ -614,8 +637,8 @@ void WPADRead(Cpu& c) {
 }
 
 // ---- rumble
-void WPADControlMotor(Cpu& c) {  // (chan, cmd): 1 on, 0 off
-    if (here(c.r[3])) g_rumble[c.r[3]].store(g_motor_enabled && c.r[4] == 1, std::memory_order_relaxed);
+void WPADControlMotor(Cpu& c) {  // (chan, cmd): 0 stops, any other rumbles (as WPAD takes it; only 1 did)
+    if (here(c.r[3])) g_rumble[c.r[3]].store(g_motor_enabled && c.r[4] != 0, std::memory_order_relaxed);
 }
 void WPADEnableMotor(Cpu& c) {
     g_motor_enabled = c.r[3] != 0;
@@ -624,7 +647,11 @@ void WPADEnableMotor(Cpu& c) {
 }
 void WPADIsMotorEnabled(Cpu& c) { c.r[3] = g_motor_enabled; }
 void WPADSaveConfig(Cpu& c) {  // (cb) -> BOOL
-    later(c.r[3], 0, 0);
+    // WPAD writes its speaker volume and rumble setting into the console's settings, then flushes
+    // them (the callback hears SC's result). They weren't kept, so SC still gave the old ones: the
+    // HOME Button Menu's volume and rumble changes went back the next time a reader asked SC.
+    save_wpad_settings(g_speaker_volume, g_motor_enabled);
+    later(c.r[3], 0, 0);  // SC_STATUS_OK
     c.r[3] = 1;
 }
 
@@ -632,7 +659,8 @@ void WPADSaveConfig(Cpu& c) {  // (cb) -> BOOL
 void WPADIsSpeakerEnabled(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].speaker; }
 void WPADControlSpeaker(Cpu& c) {  // (chan, cmd, cb)
     const uint32_t ch = c.r[3];
-    if (!here(ch)) {
+    if (!here(ch)) {  // (the callback hears the refusal, as WPAD's does)
+        later(c.r[5], ch, kErrNoController);
         c.r[3] = kErrNoController;
         return;
     }
@@ -650,7 +678,8 @@ void WPADControlSpeaker(Cpu& c) {  // (chan, cmd, cb)
 }
 void WPADGetSpeakerVolume(Cpu& c) { c.r[3] = g_speaker_volume; }
 void WPADSetSpeakerVolume(Cpu& c) {
-    g_speaker_volume = static_cast<uint8_t>(c.r[3]);
+    // (u8 volume): kept to the speaker's 0-127, as WPAD keeps it; WPADGetSpeakerVolume gave back 128-255 as set.
+    g_speaker_volume = static_cast<uint8_t>(std::min<uint32_t>(c.r[3] & 0xFF, 127));
     for (Speaker& s : g_speakers) s.set_volume(g_speaker_volume);
 }
 void WPADCanSendStreamData(Cpu& c) { c.r[3] = here(c.r[3]); }
@@ -670,17 +699,29 @@ void WPADSendStreamData(Cpu& c) {  // (chan, data, length): 20 bytes of 4-bit AD
 }
 
 // ---- the camera
-void WPADGetDpdSensitivity(Cpu& c) { c.r[3] = console_settings().ir_sensitivity; }
-void WPADSetSensorBarPower(Cpu& c) { c.r[3] = 1; }  // (on) -> it was on
+// (The console's, kept to SC's 1-5 as WPADInit takes it from SCGetBtDpdSensibility.)
+void WPADGetDpdSensitivity(Cpu& c) { c.r[3] = std::clamp<uint32_t>(console_settings().ir_sensitivity, 1, 5); }
+// (on) -> whether it was on before (it said "on" whatever had been set).
+void WPADSetSensorBarPower(Cpu& c) {
+    const bool was = g_sensor_bar_on;
+    g_sensor_bar_on = c.r[3] != 0;
+    c.r[3] = was;
+}
 void WPADIsDpdEnabled(Cpu& c) { c.r[3] = g_ch[c.r[3] & 3].dpd != 0; }
 void WPADControlDpd(Cpu& c) {  // (chan, cmd, cb)
-    const uint32_t ch = c.r[3];
-    if (!here(ch)) {
+    const uint32_t ch = c.r[3], cmd = c.r[4], cb = c.r[5];
+    if (!here(ch)) {  // (the callback hears the refusal, as WPAD's does)
+        later(cb, ch, kErrNoController);
         c.r[3] = kErrNoController;
         return;
     }
-    g_ch[ch].dpd = c.r[4];
-    later(c.r[5], ch, kErrNone);
+    // The camera's new mode takes effect once the remote has answered, just before the callback (WPAD's
+    // own callback sets it, and WPADIsDpdEnabled reads it): it changed at the call, so reports already
+    // on their way came with the new mode's data.
+    post_interrupt([ch, cmd, cb, epoch = g_ch[ch].sample_epoch](Cpu& cc) {
+        if (g_ch[ch].sample_epoch == epoch && g_ch[ch].connected) g_ch[ch].dpd = cmd;
+        if (cb) guest_callback(cc, cb, ch, kErrNone);
+    });
     c.r[3] = kErrNone;
 }
 
@@ -776,13 +817,16 @@ void WPADGetBLCalibration(Cpu& c) {  // (chan, u8* out, addr, len, cb): within A
     later(cb, ch, kErrNone);
     c.r[3] = kErrNone;
 }
-void WPADControlBLC(Cpu& c) {  // (chan, cmd, cb): the board's sensors on (0xAA) or off (0x55), and others
-    const uint32_t ch = c.r[3];
-    if (!board_here(ch)) {
-        c.r[3] = kErrNoController;
+void WPADControlBLC(Cpu& c) {  // (chan, cmd, cb): the board's sensors on (0xAA) or off (0x55), or 0
+    const uint32_t ch = c.r[3], cmd = c.r[4] & 0xFF;
+    // As WPAD: no board, or a command it doesn't know (WPAD_ERR_BUSY), and the callback hears it too.
+    if (!board_here(ch) || (cmd != 0 && cmd != 0x55 && cmd != 0xAA)) {
+        const uint32_t error = board_here(ch) ? kErrBusy : kErrNoController;
+        later(c.r[5], ch, error);
+        c.r[3] = error;
         return;
     }
-    if (board_log()) rt::log("board: WPADControlBLC %02X", c.r[4]);
+    if (board_log()) rt::log("board: WPADControlBLC %02X", cmd);
     later(c.r[5], ch, kErrNone);
     c.r[3] = kErrNone;
 }

@@ -21,6 +21,9 @@ struct ConsoleSettings {
 // Before the game starts (and the menu may change them while it runs).
 void set_console_settings(const ConsoleSettings& settings);
 const ConsoleSettings& console_settings();
+// WPADSaveConfig's (wpad.cpp): the remote's speaker volume (to 127) and rumble, as WPAD writes them
+// into SYSCONF; the other settings are left as they are.
+void save_wpad_settings(uint8_t speaker_volume, bool rumble);
 
 // SYSCONF's MPLS.MOVIE (Wii Sports Resort): whether the MotionPlus
 // introduction movie has been shown on this console. The movie's program sets

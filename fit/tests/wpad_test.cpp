@@ -122,6 +122,9 @@ int main() {
           "a real remote at 20% reads one bar, low");
     fit::g_remote_input[0].battery = -1;
     call(c, "WPADGetInfoAsync", kInfo);
+    check(c.r[3] == 0xFFFFFFFEu, "a second WPADGetInfoAsync before the first's answer is busy, as WPAD's");
+    fit::deliver_interrupts_idle(c);
+    call(c, "WPADGetInfoAsync", kInfo);
     check((rt::peek16(kInfo + 20) >> 8) == 4 && rt::peek32(kInfo + 12) == 0, "a remote that tells no battery reads full");
     if (mpls) {
         fit::g_remote_input[0].motion_plus = false;
@@ -134,6 +137,15 @@ int main() {
         call(c, "WPADiControlMpls", 4);
         check(c.r[3] == 0xFFFFFFFCu, "releasing controls for F1 preserves the physical remote's capabilities");
     }
+    // A format set on an empty channel is refused and not kept (WPAD's check comes first).
+    c.r[3] = 2, c.r[4] = 5;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADSetDataFormat") == 0) p.fn(c);
+    const uint32_t refused = c.r[3];
+    c.r[3] = 2;
+    for (const auto& p : fit::wpad_replacements())
+        if (std::strcmp(p.name, "WPADGetDataFormat") == 0) p.fn(c);
+    check(refused == 0xFFFFFFFFu && c.r[3] == 0, "WPADSetDataFormat on an empty channel changes nothing");
     // The board's calibration read: a range that wraps past 2^32 is refused, not read from far past
     // the board's 256 bytes of memory (the check is made before the board's presence).
     c.r[3] = fit::board::kChannel, c.r[4] = kStatus, c.r[5] = 0xFFFFFFF0u, c.r[6] = 0x20, c.r[7] = 0;

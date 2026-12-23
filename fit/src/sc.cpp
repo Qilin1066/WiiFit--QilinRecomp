@@ -2,6 +2,7 @@
 // a console of the disc's region holds in SYSCONF, with the aspect ratio, language, sound and
 // the Wii Remote's settings from the settings file. Nothing is read from a
 // SYSCONF file; SCInit's load of it finishes at once.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <system_error>
@@ -53,16 +54,18 @@ void SCGetAspectRatio(Cpu& c) { c.r[3] = g_settings.widescreen ? 1 : 0; }  // SC
 void SCGetEuRgb60Mode(Cpu& c) { c.r[3] = eu_rgb60(); }
 void SCGetLanguage(Cpu& c) { c.r[3] = language(); }
 void SCGetProgressiveMode(Cpu& c) { c.r[3] = kProgressive; }
-void SCGetSoundMode(Cpu& c) { c.r[3] = g_settings.sound; }
+// (Anything but mono, stereo or surround is read as stereo, as SC reads a bad value.)
+void SCGetSoundMode(Cpu& c) { c.r[3] = g_settings.sound <= 2 ? g_settings.sound : 1; }
 void SCGetProductArea(Cpu& c) { c.r[3] = product_area(); }
 void SCGetDisplayOffsetH(Cpu& c) { c.r[3] = 0; }  // the picture's sideways shift: none
-void SCGetCounterBias(Cpu& c) {                   // (u32* bias) -> TRUE: the clock's offset, here none
-    rt::poke32(c.r[3], 0);
-    c.r[3] = 1;
-}
-void SCGetBtDpdSensibility(Cpu& c) { c.r[3] = g_settings.ir_sensitivity; }
+// () -> u32: the seconds the console's clock is set off its counter, here none. It takes no
+// argument and returns the bias itself: it was taken as (u32* bias) -> TRUE, so it wrote a zero
+// wherever r3 happened to point and returned a bias of 1 second.
+void SCGetCounterBias(Cpu& c) { c.r[3] = 0; }
+// (Kept to 1-5 as SC keeps it: the settings could hold 0, or more than the Wii Menu's five steps.)
+void SCGetBtDpdSensibility(Cpu& c) { c.r[3] = std::clamp<uint32_t>(g_settings.ir_sensitivity, 1, 5); }
 void SCGetWpadSensorBarPosition(Cpu& c) { c.r[3] = g_settings.sensor_bar_top ? 1 : 0; }
-void SCGetWpadSpeakerVolume(Cpu& c) { c.r[3] = g_settings.speaker_volume; }
+void SCGetWpadSpeakerVolume(Cpu& c) { c.r[3] = std::min<uint32_t>(g_settings.speaker_volume, 127); }  // (as SC keeps it)
 void SCSetWpadSpeakerVolume(Cpu& c) {  // (volume): kept until the program ends (the HOME Button Menu sets it)
     g_settings.speaker_volume = static_cast<uint8_t>(c.r[3] > 127 ? 127 : c.r[3]);
 }
@@ -130,6 +133,10 @@ const Hle kReplacements[] = {
 }  // namespace
 
 void set_console_settings(const ConsoleSettings& settings) { g_settings = settings; }
+void save_wpad_settings(uint8_t speaker_volume, bool rumble) {
+    g_settings.speaker_volume = speaker_volume > 127 ? uint8_t{127} : speaker_volume;
+    g_settings.rumble = rumble;
+}
 const ConsoleSettings& console_settings() { return g_settings; }
 
 // The settings file's [console] (main.cpp): language, widescreen, sound.
