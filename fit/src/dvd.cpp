@@ -272,6 +272,9 @@ int32_t read_file(Cpu& c, uint32_t start, uint32_t addr, uint32_t length, uint32
         const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && length <= hi - a; };
         if (!inside(0, 0x01800000u) && !inside(0x10000000u, 0x14000000u))
             rt::fatal(&c, "DVD read of %s into %08X (%u bytes), outside the console's memory", e.path.c_str(), addr, length);
+        // Written through the cached view: the drive's DMA takes any view of the memory, but only the
+        // cached ones are at rt::guest_ptr (an uncached buffer, valid on the console, faulted here).
+        addr = cached_view(addr);
     }
     const auto host = disc_file(e.host);
     const uint32_t data_size = offset < e.size ? std::min(length, e.size - offset) : 0;
@@ -371,7 +374,7 @@ int32_t guest_path_entry(uint32_t at) {
     for (uint32_t i = 0; i < 1024; ++i) {
         const uint32_t a = (at + i) & 0x3FFFFFFFu;
         if (!(a < 0x01800000u || (a >= 0x10000000u && a < 0x14000000u))) return -1;
-        const char ch = static_cast<char>(*rt::guest_ptr(at + i));
+        const char ch = static_cast<char>(*rt::guest_ptr(cached_view(at + i)));  // (an uncached view's at its cached one)
         if (!ch) return path_to_entry(path);
         path += ch;
     }
@@ -434,6 +437,9 @@ void DVDReadPrio(Cpu& c) {  // (fileInfo, addr, length, offset, prio) -> bytes r
 
 void DVDReadAsyncPrio(Cpu& c) {  // (fileInfo, addr, length, offset, callback, prio) -> TRUE
     const uint32_t fi = c.r[3], callback = c.r[7];
+    // (Another read of a block still busy with one: the first ends first, with its callback, as in
+    // DVDReadPrio. Overwritten, its callback never ran and a game waiting on it waited for good.)
+    if (g_pending_reads.contains(fi)) deliver_interrupts(c);
     const int32_t n = read_file(c, rt::peek32(fi + 0x30), c.r[4], c.r[5], c.r[6]);
     rt::poke32(fi + 0x20, 0);
     rt::poke32(fi + 0x38, callback);

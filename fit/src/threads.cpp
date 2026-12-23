@@ -1039,9 +1039,9 @@ std::string describe_running_thread() {
     // (Only through guest RAM: a corrupted stack, the usual reason for the report, pointed into the
     // gap between MEM1 and MEM2, and the report faulted on it and was lost.)
     for (int i = 0; i < 24 && (sp & 3) == 0 && guest_range_ok(sp, 4); ++i) {
-        const uint32_t next = rt::peek32(sp);
+        const uint32_t next = rt::peek32(cached_view(sp));
         if (next <= sp || !guest_range_ok(next, 8)) break;
-        std::snprintf(text, sizeof text, " %08X", rt::peek32(next + 4));
+        std::snprintf(text, sizeof text, " %08X", rt::peek32(cached_view(next) + 4));
         s += text;
         sp = next;
     }

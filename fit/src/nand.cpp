@@ -114,14 +114,15 @@ std::string errno_text(int error) { return error ? std::strerror(error) : "the s
 
 // Guest RAM (MEM1 or MEM2, cached or not) holding [at, at + size): a buffer or path the game passes,
 // checked before it's read or written (a bad pointer or length ran on into host memory).
+// Only the guest's own (virtual) addresses: a physical one, null among them, isn't memory the host
+// has (rt::guest_ptr of address 0 faulted); read or write it through cached_view.
 bool in_guest_ram(uint32_t at, uint32_t size) {
-    const uint32_t a = at & 0x3FFFFFFFu;  // (cached, uncached or physical)
-    const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && size <= hi - a; };
-    return inside(0, 0x01800000u) || inside(0x10000000u, 0x14000000u);
+    return guest_range_ok(at, size);
 }
 // A guest path, read no further than the console's NAND_MAX_PATH (64 with its end): one with no end
 // there (or a bad pointer) comes back too long, which odd_path refuses as invalid, as the console does.
 std::string guest_string(uint32_t a) {
+    a = cached_view(a);
     std::string s;
     for (uint32_t i = 0; i < 65; ++i) {
         if (!in_guest_ram(a + i, 1)) return std::string(65, 'x');
@@ -383,7 +384,12 @@ void reply_async(Cpu& c, int32_t result, uint32_t cb, uint32_t block, uint64_t t
 }
 // A guest buffer for an answer (a length, a type, a status, a path): one outside the console's
 // memory was written through into the host's.
-bool answer_fits(uint32_t at, uint32_t size) { return at && in_guest_ram(at, size); }
+// (`at` comes back as its cached view, to be written through.)
+bool answer_fits(uint32_t& at, uint32_t size) {
+    if (!in_guest_ram(at, size)) return false;
+    at = cached_view(at);
+    return true;
+}
 
 FILE* file_of(uint32_t info) {
     if (!info) return nullptr;
@@ -445,12 +451,15 @@ int32_t remove_kept(const fs::path& p) {
     fs::remove_all(p, ec);
     return ec ? kAccess : kOk;
 }
+void forget_made(const std::string& name);
 int32_t do_delete(const std::string& path) {
     if (odd_path(path) || absolute(path) == "/") return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
     if (!fs::exists(p, ec)) return kNoExists;
-    return remove_kept(p);
+    const int32_t result = remove_kept(p);
+    if (result == kOk) forget_made(absolute(path));  // (a file made again there has the defaults)
+    return result;
 }
 // A NANDFileInfo opened again while it is still open. The SDK's NANDOpen (and its private, async
 // and safe opens) never looks at what the info held: on success it writes the new descriptor over
@@ -587,6 +596,7 @@ int32_t do_read(uint32_t info, uint32_t buf, uint32_t len) {
     if (!(g_modes[rt::peek32(info)] & 1)) return kAccess;
     if (!len) return 0;
     if (!in_guest_ram(buf, len)) return kInvalid;
+    buf = cached_view(buf);
     std::clearerr(f);  // (one failed read, a network drive's say, failed every later read on this descriptor)
     const size_t n = rt::read_file_to_guest(f, rt::guest_ptr(buf), len);  // (through a host buffer: see file.hpp)
     return std::ferror(f) ? kAccess : static_cast<int32_t>(n);
@@ -598,6 +608,7 @@ int32_t do_write(uint32_t info, uint32_t buf, uint32_t len) {
     if (!(g_modes[fd] & 2)) return kAccess;
     if (!len) return 0;
     if (!in_guest_ram(buf, len)) return kInvalid;
+    buf = cached_view(buf);
     if (!g_dirty[fd] && g_safe_targets[fd].empty() && !in_tmp(g_paths[fd])) {
         std::string error;
         if (!backup_save(g_root, g_paths[fd], error)) {
@@ -661,6 +672,12 @@ int32_t do_length(uint32_t info, uint32_t out) {
 }
 // The permission and attribute each file or folder was made with this run (NANDGetStatus).
 std::map<std::string, std::pair<uint8_t, uint8_t>> g_made_with;  // absolute path -> (permission, attribute)
+// What was made at `name` and inside it is gone (deleted, or replaced by a move): NANDGetStatus of a
+// file put there later gave the old one's permission and attribute.
+void forget_made(const std::string& name) {
+    for (auto it = g_made_with.begin(); it != g_made_with.end();)
+        it = it->first == name || it->first.starts_with(name + "/") ? g_made_with.erase(it) : std::next(it);
+}
 int32_t do_move(const std::string& path, const std::string& dir) {
     if (odd_path(path) || odd_path(dir)) return kInvalid;
     {  // (the new path, the folder and the name, must fit NAND_MAX_PATH too: each was checked alone)
@@ -706,6 +723,7 @@ int32_t do_move(const std::string& path, const std::string& dir) {
             ++it;
         }
     }
+    forget_made(new_name);  // (what the move replaced)
     for (auto& [name, made] : moved) g_made_with[name] = made;
     return kOk;
 }
@@ -816,17 +834,18 @@ int32_t made_with(int32_t result, const std::string& path, uint32_t perm, uint32
 // (NANDBanner*, flags, title, subtitle): a save's banner, blank, with its two
 // lines (UTF-16, 32 characters each; an empty one becomes a space).
 void NANDInitBanner(Cpu& c) {
-    const uint32_t b = c.r[3];
+    uint32_t b = c.r[3];
     if (!answer_fits(b, 0xF0A0)) return;  // (cleared through into the host's memory)
     std::memset(rt::guest_ptr(b), 0, 0xF0A0);  // sizeof(NANDBanner): 8 icon frames
     rt::poke32(b, 0x5749424Eu);  // 'WIBN'
     rt::poke32(b + 4, c.r[4]);
     const auto copy = [](uint32_t to, uint32_t from) {
         // (No string, as a subtitle may be, or one outside guest RAM: a blank, not a read of address 0.)
-        if (!in_guest_ram(from, 64) || rt::peek16(from) == 0) {
+        if (!in_guest_ram(from, 64) || rt::peek16(cached_view(from)) == 0) {
             rt::poke16(to, 0x20);
             return;
         }
+        from = cached_view(from);
         for (uint32_t i = 0; i < 32; ++i) {  // wcsncpy: up to the end, then zeros (already there)
             const uint16_t ch = rt::peek16(from + 2 * i);
             if (!ch) break;
@@ -844,10 +863,12 @@ void NANDInitBanner(Cpu& c) {
 // whatever the disk had.) Files have no limit here.
 uint32_t check_answer(uint32_t blocks) {
     constexpr uint64_t kBlockBytes = 16 * 1024;  // NAND_FSBLOCK_SIZE
-    constexpr uint32_t kSystemFull = 0x4;  // NAND_CHECK_SYS_INSSPACE
+    // NAND_CHECK_HOME_INSSPACE | NAND_CHECK_SYS_INSSPACE: with the disk full the title's home can't
+    // take the blocks either (only the system bit was set, and a game testing the home's saw room).
+    constexpr uint32_t kFull = 0x1 | 0x4;
     std::error_code ec;
     const fs::space_info room = fs::space(g_root, ec);
-    return !ec && room.available / kBlockBytes < blocks ? kSystemFull : 0;
+    return !ec && room.available / kBlockBytes < blocks ? kFull : 0;
 }
 void NANDCheck(Cpu& c) {
     if (!answer_fits(c.r[5], 4)) return reply(c, kInvalid);

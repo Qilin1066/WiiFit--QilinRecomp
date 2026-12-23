@@ -14,6 +14,7 @@
 #include "audio.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -140,7 +141,7 @@ void OSRegisterVersion(Cpu& c) { rt::log("%s", guest_text_or(c.r[3], 256, "(a li
 // A guest's printf format with its arguments, as the SDK's variadic calls pass them (the PowerPC
 // EABI): integers and pointers from r<first_arg> to r10, then the caller's parameter save area
 // (r1+8); a long long in an aligned register pair (r5:r6, r7:r8, r9:r10) or an 8-byte aligned
-// stack slot; doubles in f1-f8.
+// stack slot; doubles in f1-f8, then 8-byte aligned stack slots.
 std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
     std::string out;
     const auto text = guest_text;
@@ -164,6 +165,15 @@ std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
         stack += stack & 1;  // (8-byte aligned)
         const uint64_t hi = next(), lo = next();
         return hi << 32 | lo;
+    };
+    // A double past f8: the next 8-byte-aligned stack slot, shared with the integers that spilled (the
+    // EABI's overflow area). It printed 0.
+    const auto stack_double = [&]() -> double {
+        stack += stack & 1;
+        const uint32_t at = c.r[1] + 8 + 4 * stack;
+        stack += 2;
+        if (!guest_ram(at) || !guest_ram(at + 4)) return 0.0;
+        return std::bit_cast<double>(uint64_t(rt::peek32(cached(at))) << 32 | rt::peek32(cached(at + 4)));
     };
     for (size_t i = 0; i < f.size(); ++i) {
         if (f[i] != '%') {
@@ -217,7 +227,7 @@ std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
             out += piece;
         } else if (std::strchr("eEfFgGaA", conv)) {
             spec += conv;
-            const double v = fp <= 8 ? c.ps0[fp++] : 0.0;
+            const double v = fp <= 8 ? c.ps0[fp++] : stack_double();
             std::snprintf(piece, sizeof piece, spec.c_str(), v);
             out += piece;
         } else if (conv == 'p') {
@@ -361,7 +371,7 @@ void DCZeroRange(Cpu& c) {
     // (A range outside MEM1 and MEM2, or one wrapping past 4 GB, was zeroed in the host's memory.)
     if (end - start > 0xFFFFFFFFu || !guest_range_ok(start, uint32_t(end - start)))
         rt::fatal(&c, "DCZeroRange(%08X, %u) is outside the console's memory", c.r[3], c.r[4]);
-    std::memset(rt::guest_ptr(start), 0, size_t(end - start));
+    std::memset(rt::guest_ptr(cached_view(start)), 0, size_t(end - start));  // (an uncached range at its cached view)
 }
 
 // ---- the locked cache: 16 KB at 0xE0000000 (the runtime backs it). Its DMA
@@ -392,7 +402,7 @@ void LCStoreBlocks(Cpu& c) {  // (destAddr, srcLC, blocks)
     std::memmove(rt::guest_ptr(dma_memory(c, "LCStoreBlocks", c.r[3], n)), rt::guest_ptr(locked_cache(c, "LCStoreBlocks", c.r[4], n)), n);
 }
 void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
-    const uint32_t n = (c.r[5] + 31) / 32;
+    const uint32_t n = uint32_t((uint64_t{c.r[5]} + 31) / 32);  // (a count near 4 GB wrapped to none, past the bounds check)
     std::memmove(rt::guest_ptr(dma_memory(c, "LCStoreData", c.r[3], 32 * n)), rt::guest_ptr(locked_cache(c, "LCStoreData", c.r[4], 32 * n)), 32 * n);
     c.r[3] = (n + 127) / 128;
 }
@@ -411,7 +421,9 @@ void OSGetTick(Cpu& c) { c.r[3] = static_cast<uint32_t>(time_base()); }
 // usec.
 void OSTicksToCalendarTime(Cpu& c) {
     const int64_t ticks = static_cast<int64_t>(uint64_t(c.r[3]) << 32 | c.r[4]);
-    const uint32_t td = c.r[5];
+    if (!guest_range_ok(c.r[5], 40))  // (ten words written through into the host's memory)
+        rt::fatal(&c, "OSTicksToCalendarTime into %08X, outside the console's memory", c.r[5]);
+    const uint32_t td = cached_view(c.r[5]);
     constexpr int64_t kPerSecond = int64_t(kTimerHz), kPerDay = kPerSecond * 86400;
     int64_t days = ticks / kPerDay, rest = ticks % kPerDay;
     if (rest < 0) rest += kPerDay, --days;
@@ -467,14 +479,17 @@ void PADControlMotor(Cpu&) {}            // (port, command): no GameCube control
 uint32_t g_font = 0;  // the buffer OSInitFont filled
 void OSGetFontEncode(Cpu& c) { c.r[3] = 0; }  // OS_FONT_ENCODE_ANSI
 void OSInitFont(Cpu& c) {  // (OSFontHeader* buffer, 32-byte aligned) -> TRUE
-    g_font = c.r[3];
+    // (The font was written through any pointer, into the host's memory past the guest's.)
+    if (!guest_range_ok(c.r[3], rom_font::kSize)) rt::fatal(&c, "OSInitFont into %08X, outside the console's memory", c.r[3]);
+    g_font = cached_view(c.r[3]);
     rom_font::write(rt::guest_ptr(g_font));
     c.r[3] = 1;
 }
 // One character of an ANSI string: its code (0 at the end), and the string past it.
 uint32_t font_char(Cpu& c, uint32_t string, uint32_t& code) {
     if (!g_font) rt::fatal(&c, "the system font is read before OSInitFont");
-    code = *rt::guest_ptr(string);
+    if (!guest_range_ok(string, 1)) rt::fatal(&c, "the system font asked for a character at %08X, outside the console's memory", string);
+    code = *rt::guest_ptr(cached_view(string));
     return code ? string + 1 : string;
 }
 // OSGetFontTexture(string, void** image, s32* x, s32* y, s32* width) -> the string past the character.
@@ -482,17 +497,20 @@ void OSGetFontTexture(Cpu& c) {
     uint32_t code;
     const uint32_t next = font_char(c, c.r[3], code);
     const uint32_t cell = rom_font::cell(code);
-    rt::poke32(c.r[4], g_font + rom_font::kSheetImage);  // one sheet holds every character
-    rt::poke32(c.r[5], cell % rom_font::kColumns * rom_font::kCellWidth);
-    rt::poke32(c.r[6], cell / rom_font::kColumns * rom_font::kCellHeight);
-    rt::poke32(c.r[7], *rt::guest_ptr(g_font + rom_font::kWidthTable + cell));
+    for (unsigned r = 4; r <= 7; ++r)  // (each answer written through into the host's memory)
+        if (!guest_range_ok(c.r[r], 4)) rt::fatal(&c, "OSGetFontTexture answers into %08X, outside the console's memory", c.r[r]);
+    rt::poke32(cached_view(c.r[4]), g_font + rom_font::kSheetImage);  // one sheet holds every character
+    rt::poke32(cached_view(c.r[5]), cell % rom_font::kColumns * rom_font::kCellWidth);
+    rt::poke32(cached_view(c.r[6]), cell / rom_font::kColumns * rom_font::kCellHeight);
+    rt::poke32(cached_view(c.r[7]), *rt::guest_ptr(g_font + rom_font::kWidthTable + cell));
     c.r[3] = next;
 }
 // OSGetFontWidth(string, s32* width) -> the string past the character.
 void OSGetFontWidth(Cpu& c) {
     uint32_t code;
     const uint32_t next = font_char(c, c.r[3], code);
-    rt::poke32(c.r[4], *rt::guest_ptr(g_font + rom_font::kWidthTable + rom_font::cell(code)));
+    if (!guest_range_ok(c.r[4], 4)) rt::fatal(&c, "OSGetFontWidth answers into %08X, outside the console's memory", c.r[4]);
+    rt::poke32(cached_view(c.r[4]), *rt::guest_ptr(g_font + rom_font::kWidthTable + rom_font::cell(code)));
     c.r[3] = next;
 }
 
@@ -629,7 +647,7 @@ void NETCalcCRC32(Cpu& c) {
     uint32_t crc = 0xFFFFFFFFu;
     if (c.r[4] && !guest_range_ok(c.r[3], c.r[4]))  // (read the host's memory past the guest's)
         rt::fatal(&c, "NETCalcCRC32(%08X, %u) reads outside the console's memory", c.r[3], c.r[4]);
-    const uint8_t* p = rt::guest_ptr(c.r[3]);
+    const uint8_t* p = rt::guest_ptr(cached_view(c.r[3]));
     for (uint32_t i = 0; i < c.r[4]; ++i) {
         crc ^= p[i];
         for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));

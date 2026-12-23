@@ -220,7 +220,8 @@ void VIWaitForRetrace(Cpu& c) {
 
 // The render mode's frame buffer size: fbWidth at +4, xfbHeight at +8.
 void VIConfigure(Cpu& c) {
-    g_mode = c.r[3];
+    if (!guest_range_ok(c.r[3], 0x3C)) rt::fatal(&c, "VIConfigure with a render mode at %08X, outside the console's memory", c.r[3]);
+    g_mode = cached_view(c.r[3]);
     g_set.width = rt::peek16(g_mode + 4);
     g_set.height = rt::peek16(g_mode + 8);
 }

@@ -85,6 +85,10 @@ bool press_power_button();
 bool replay();
 // Guest RAM (MEM1 or MEM2, cached, uncached or physical) holds all of [at, at + size): a buffer the
 // game passes, checked before the host reads or writes it through rt::guest_ptr.
+// The cached view of a guest address in an uncached mirror (0xC0000000 MEM1, 0xD0000000 MEM2): the same
+// memory, but rt::guest_ptr adds an address to the host's base as it is, and only the cached views are
+// there. A buffer the SDK takes may be in either (the console's DMA goes by the physical address).
+inline uint32_t cached_view(uint32_t at) { return (at >> 28) == 0xC || (at >> 28) == 0xD ? at - 0x40000000u : at; }
 inline bool guest_range_ok(uint32_t at, uint32_t size) {
     const uint32_t a = at & 0x3FFFFFFFu;
     const auto inside = [&](uint32_t lo, uint32_t hi) { return a >= lo && a < hi && size <= hi - a; };

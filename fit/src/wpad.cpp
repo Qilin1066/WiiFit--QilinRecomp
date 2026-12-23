@@ -465,7 +465,9 @@ void WPADGetAddress(Cpu& c) {  // (chan, u8 addr[6]): one made up for each remot
     // channel had a made-up address, as if a remote were there).
     static constexpr uint8_t kAddress[6] = {0x00, 0x19, 0x1D, 0x52, 0x10, 0x00};
     const bool on = here(c.r[3]);
-    for (uint32_t i = 0; i < 6; ++i) rt::poke8(c.r[4] + i, on ? static_cast<uint8_t>(kAddress[i] + (i == 5 ? c.r[3] : 0)) : uint8_t{0});
+    if (!guest_range_ok(c.r[4], 6)) return;  // (written through into the host's memory)
+    const uint32_t out = cached_view(c.r[4]);
+    for (uint32_t i = 0; i < 6; ++i) rt::poke8(out + i, on ? static_cast<uint8_t>(kAddress[i] + (i == 5 ? c.r[3] : 0)) : uint8_t{0});
 }
 
 // ---- connection
@@ -510,7 +512,12 @@ void WPADSetDataFormat(Cpu& c) {
     c.r[3] = kErrNone;
 }
 void WPADGetInfoAsync(Cpu& c) {  // (chan, WPADInfo*, cb) -> error
-    const uint32_t ch = c.r[3], info = c.r[4], cb = c.r[5];
+    const uint32_t ch = c.r[3], info = cached_view(c.r[4]), cb = c.r[5];
+    // (A null or wild WPADInfo was written through into the host's memory: refused as invalid.)
+    if (!guest_range_ok(c.r[4], 22)) {
+        c.r[3] = kErrInvalid;
+        return;
+    }
     // As WPAD: a refusal calls the callback too, with the error (no remote; or busy, an earlier
     // request's answer not yet in). Without it, a caller waiting on its callback waited for ever.
     if (!here(ch) || g_ch[ch].info_pending) {
@@ -566,7 +573,7 @@ void WPADRead(Cpu& c) {
         board::pack_status(g_ch[ch].board_reading, out);
         const size_t n = g_ch[ch].format == board::kFormat ? board::kStatusSize : size_t{0x2A};
         if (!guest_range_ok(s, uint32_t(n))) return;  // (copied into the host's memory)
-        std::memcpy(rt::guest_ptr(s), out, n);
+        std::memcpy(rt::guest_ptr(cached_view(s)), out, n);
         // FIT_BOARD_LOG=1: each second, what the game reads, and (Wii Fit: WPADRead(3, board + 0x1340) at
         // 80273D98) its board object's set-up state (+0x1784), ready flag (+0x17E4) and total weight (+0x1858).
         // The games' own objects only in the builds whose description has the board log's addresses
@@ -636,7 +643,7 @@ void WPADRead(Cpu& c) {
     uint8_t out[m::kStatusMax];
     const size_t n = m::pack_status(info, here(ch) ? g_ch[ch].sample : m::Sample{}, out);
     if (!guest_range_ok(s, uint32_t(n))) return;  // (copied into the host's memory)
-    std::memcpy(rt::guest_ptr(s), out, n);
+    std::memcpy(rt::guest_ptr(cached_view(s)), out, n);
 }
 
 // ---- rumble
@@ -697,7 +704,11 @@ void WPADSendStreamData(Cpu& c) {  // (chan, data, length): 20 bytes of 4-bit AD
         c.r[3] = kErrInvalid;
         return;
     }
-    if (g_ch[ch].speaker) g_speakers[ch].send(rt::guest_ptr(c.r[4]), n);
+    if (n && !guest_range_ok(c.r[4], n)) {  // (read from the host's memory)
+        c.r[3] = kErrInvalid;
+        return;
+    }
+    if (g_ch[ch].speaker && n) g_speakers[ch].send(rt::guest_ptr(cached_view(c.r[4])), n);
     c.r[3] = kErrNone;
 }
 
@@ -735,7 +746,11 @@ void WPADReadFaceData(Cpu& c) {  // (chan, dst, size, src, cb) -> error
         c.r[3] = kErrNoController;
         return;
     }
-    std::memset(rt::guest_ptr(c.r[4]), 0, c.r[5] & 0xFFFF);
+    if ((c.r[5] & 0xFFFF) && !guest_range_ok(c.r[4], c.r[5] & 0xFFFF)) {  // (cleared through into the host's memory)
+        c.r[3] = kErrInvalid;
+        return;
+    }
+    if (c.r[5] & 0xFFFF) std::memset(rt::guest_ptr(cached_view(c.r[4])), 0, c.r[5] & 0xFFFF);
     later(c.r[7], ch, kErrNone);
     c.r[3] = kErrNone;
 }

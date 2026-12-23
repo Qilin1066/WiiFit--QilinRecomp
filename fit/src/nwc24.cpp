@@ -12,6 +12,7 @@
 #include <string>
 
 #include "boot.hpp"
+#include "os.hpp"
 #include "sdk.hpp"
 
 namespace fit {
@@ -53,8 +54,11 @@ std::string letter_text(const Letter& l) {
         }
     };
     const uint32_t end = l.size < 2048 ? l.size : 2048;
+    // (The text the game set, read only from its memory: a bad pointer faulted while logging.)
+    if (end && !guest_range_ok(l.text, end)) return "(the text is outside the console's memory)";
+    const uint32_t at = cached_view(l.text);
     for (uint32_t i = 0; i + 1 < end; i += 2) {
-        const uint32_t ch = rt::peek16(l.text + i);
+        const uint32_t ch = rt::peek16(at + i);
         if (ch == 0) break;
         if (ch == '\n' || ch == '\r' || ch == '\t') {
             text += ' ';
@@ -83,8 +87,10 @@ void NWC24CloseLib(Cpu& c) {
 }
 void NWC24IsMsgLibOpened(Cpu& c) { c.r[3] = g_open; }
 void NWC24GetMyUserId(Cpu& c) {  // (u64* id)
-    rt::poke32(c.r[3], static_cast<uint32_t>(kUserId >> 32));
-    rt::poke32(c.r[3] + 4, static_cast<uint32_t>(kUserId));
+    if (!guest_range_ok(c.r[3], 8)) rt::fatal(&c, "NWC24GetMyUserId into %08X, outside the console's memory", c.r[3]);
+    const uint32_t id = cached_view(c.r[3]);
+    rt::poke32(id, static_cast<uint32_t>(kUserId >> 32));
+    rt::poke32(id + 4, static_cast<uint32_t>(kUserId));
     ok(c);
 }
 void NWC24InitMsgObj(Cpu& c) {  // (msg, type)

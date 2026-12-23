@@ -82,9 +82,9 @@ int main() {
     // doesn't, and is said so (NAND_CHECK_SYS_INSSPACE) rather than "fits" (as it was, whatever the disk).
     rt::poke32(result, 0xEEEEEEEEu);
     check(call("NANDCheck", 1, 1, result) == 0 && rt::peek32(result) == 0, "a save the disk can hold fits");
-    check(call("NANDCheck", 0xFFFFFFFFu, 1, result) == 0 && rt::peek32(result) == 4, "one the disk can't hold doesn't");
+    check(call("NANDCheck", 0xFFFFFFFFu, 1, result) == 0 && rt::peek32(result) == 5, "one the disk can't hold fits neither the home nor the system");
     rt::poke32(result, 0xEEEEEEEEu);
-    check(call("NANDCheckAsync", 0xFFFFFFFFu, 1, result, 123, block) == 0 && rt::peek32(result) == 4, "nor asked asynchronously");
+    check(call("NANDCheckAsync", 0xFFFFFFFFu, 1, result, 123, block) == 0 && rt::peek32(result) == 5, "nor asked asynchronously");
     pending.clear();
     rt::poke32(buffer, 0x12345678u);
     check(call("ESP_SeekContentFile", 1, 0, 0) == -1017 && call("ESP_ReadContentFile", 1, buffer, 32) == -1017 &&
@@ -158,6 +158,18 @@ int main() {
     check(call("NANDWrite", info, buffer + 16, 1) == 1 && now_reads("oldXsave"), "a write after a read lands where the read ended");
     std::memcpy(rt::guest_ptr(buffer + 16), "-", 1);
     check(call("NANDSeek", info, 3, 0) == 3 && call("NANDWrite", info, buffer + 16, 1) == 1 && now_reads("old-save"), "and put back");
+    // Buffers in the uncached mirror (valid on the console, which DMAs by the physical address) are
+    // read into and answered through their cached view; a null one is refused, not written through.
+    {
+        const uint32_t uncached = 0xC0000000u | (buffer & 0x1FFFFFFFu);
+        std::memset(rt::guest_ptr(buffer + 48), 0, 8);
+        check(call("NANDSeek", info, 0, 0) == 0 && call("NANDRead", info, uncached + 48, 8) == 8 &&
+                  std::memcmp(rt::guest_ptr(buffer + 48), "old-save", 8) == 0,
+              "a read into an uncached buffer lands in the same memory");
+        check(call("NANDGetLength", info, 0xC0000000u | (result & 0x1FFFFFFFu)) == 0 && rt::peek32(result) == 8,
+              "a length answered into an uncached word");
+        check(call("NANDRead", info, 0, 8) == -8 && call("NANDGetLength", info, 0) == -8, "null buffers are refused as invalid");
+    }
     check(call("NANDClose", info) == 0 && rt::peek32(info) == 0xFFFFFFFFu, "close invalidates descriptor");
     check(call("NANDClose", info) == -8 && call("NANDRead", info, buffer, 1) == -8 &&
               call("NANDSeek", info, 0, 0) == -8 && call("NANDGetLength", info, result) == -8,

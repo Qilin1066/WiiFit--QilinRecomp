@@ -85,8 +85,12 @@ void SCGetSimpleAddressRegionIdHi(Cpu& c) { c.r[3] = 0; }  // (u8* id) -> BOOL
 // originals read an empty buffer, and SCFlushAsync would write it out through the NAND's IPC.
 // Idle mode (SCIdleModeInfo*: WiiConnect24 on standby, the slot's light) -> TRUE: both off.
 void SCGetIdleMode(Cpu& c) {
-    rt::poke8(c.r[3], 0);
-    rt::poke8(c.r[3] + 1, 0);
+    if (!guest_range_ok(c.r[3], 2)) {  // (written through into the host's memory)
+        c.r[3] = 0;
+        return;
+    }
+    rt::poke8(cached_view(c.r[3]), 0);
+    rt::poke8(cached_view(c.r[3]) + 1, 0);
     c.r[3] = 1;
 }
 void SCGetScreenSaverMode(Cpu& c) { c.r[3] = 1; }  // (the screen burn-in reduction: on, as a console ships)
@@ -97,7 +101,7 @@ void SCGetBtDeviceInfoArray(Cpu& c) {
         c.r[3] = 0;
         return;
     }
-    std::memset(rt::guest_ptr(c.r[3]), 0, 0x461);
+    std::memset(rt::guest_ptr(cached_view(c.r[3])), 0, 0x461);
     c.r[3] = 1;
 }
 void SCSetBtDeviceInfoArray(Cpu& c) { c.r[3] = 1; }
