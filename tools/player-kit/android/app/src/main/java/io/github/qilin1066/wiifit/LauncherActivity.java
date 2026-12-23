@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.util.Log;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -29,8 +30,8 @@ import java.util.List;
 // is told which game it is (DeviceRecipe.gameOf) and kept as that game's, with
 // its own build and saves, beside the other games'.
 public final class LauncherActivity extends Activity {
-    private static final int IMPORT = 1, EXPORT_LOG = 2;
-    private Button choose, log;
+    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_IMAGE = 3;
+    private Button choose, log, imageButton;
     // Each game's Build or Play button (DeviceRecipe.games), shown once its disc is copied in.
     private final List<Button> games = new ArrayList<>();
     private boolean copying;
@@ -85,6 +86,18 @@ public final class LauncherActivity extends Activity {
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT));
+        // A disc image read on the phone itself (an .rvz or .wia, which keep the game's partition as it is: the
+        // recompiler unpacks it), with no PC and no Dolphin. Only where the app builds the game itself.
+        if (DeviceBuild.installed(this)) {
+            Button image = new Button(this); image.setAllCaps(false); image.setText("Choose a disc image (.rvz or .wia)");
+            view.addView(image); imageButton = image;
+            image.setOnClickListener(v -> {
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("*/*");
+                startActivityForResult(pick, IMPORT_IMAGE);
+            });
+        }
         for (String game : DeviceRecipe.games(this)) {
             Button play = new Button(this); play.setAllCaps(false); view.addView(play); games.add(play);
             play.setOnClickListener(v -> {
@@ -141,6 +154,8 @@ public final class LauncherActivity extends Activity {
             }
             if (fresh) DeviceBuild.clearInterruptedImports(this, incoming(this), "disc.importing", game -> importDestination(this, game),
                 new File(discs(this), "disc"));
+            // (An image import the app was closed in the middle of: its copy, gigabytes, goes too.)
+            if (fresh && new File(discs(this), "disc.image").delete()) Log.i("QilinImport", "Removed an interrupted image copy");
             runOnUiThread(() -> {
                 copying = false;
                 update();
@@ -188,6 +203,7 @@ public final class LauncherActivity extends Activity {
     }
     private void update() {
         choose.setEnabled(!copying); log.setEnabled(!copying);
+        if (imageButton != null) imageButton.setEnabled(!copying);
         if (copying) { for (Button play : games) play.setEnabled(false); return; }
         boolean supported = hasVulkan13();
         int imported = 0, ready = 0;
@@ -253,16 +269,70 @@ public final class LauncherActivity extends Activity {
         return DocumentTree.copy(getContentResolver(), tree, id, into, copied, true, 64L << 20,
             total -> runOnUiThread(() -> status.setText("Preparing your game… " + (total >> 20) + " MB copied")), skip);
     }
+    // The chosen image copied onto the phone (the recompiler runs as its own process, which can't read
+    // the picker's document), checked to be one of this app's games in seconds, and unpacked into
+    // `temporary` by the recompiler (qilin extract); the copy is removed after. An encrypted image (an
+    // .iso, .wbfs or .ciso of a retail disc) is said so: those need converting to .rvz on a PC first.
+    private File unpackImage(Uri uri, File temporary) throws IOException, InterruptedException {
+        File image = new File(discs(this), "disc.image");
+        long size = -1;
+        try (android.database.Cursor c = getContentResolver().query(uri, new String[] { android.provider.OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) size = c.getLong(0);
+        }
+        long free = discs(this).getUsableSpace();
+        if (size > 0 && 2 * size + (1L << 30) > free)
+            throw new IOException(String.format(java.util.Locale.ROOT,
+                "The image and its unpacked disc need about %.1f GB free on this device and %.1f GB are free. Free some space, then try again.",
+                (2 * size + (1L << 30)) / 1e9, free / 1e9));
+        try {
+            long copied = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream out = new java.io.FileOutputStream(image)) {
+                if (in == null) throw new IOException("Cannot open the disc image.");
+                byte[] buffer = new byte[1 << 20];
+                for (int n; (n = in.read(buffer)) != -1;) {
+                    out.write(buffer, 0, n);
+                    long before = copied >> 28;
+                    copied += n;
+                    if (copied >> 28 != before) {
+                        final long done = copied;
+                        runOnUiThread(() -> status.setText(String.format(java.util.Locale.ROOT, "Copying the disc image… %.1f GB", done / 1e9)));
+                    }
+                }
+            }
+            if (size > 0 && copied != size) throw new IOException("The disc image was cut short while copying: choose it again.");
+            runOnUiThread(() -> status.setText("Checking which game it is…"));
+            DeviceBuild.identifyEarly(this, image);
+            runOnUiThread(() -> status.setText("Unpacking the disc image…"));
+            int code = DeviceBuild.start(this, discs(this).toPath(), "Disc unpack",
+                java.util.List.of(DeviceBuild.tool(this, "qilin_lift").getPath(), "extract", image.getPath(), "--out", temporary.getPath()), null);
+            if (code == 4)
+                throw new IOException("This disc image keeps the game encrypted (an .iso, .wbfs or .ciso of a retail disc), which this phone "
+                    + "can't read. Convert it to .rvz in Dolphin on a PC (right-click the game, Convert File, RVZ) and choose that.");
+            if (code != 0) throw new IOException("The disc image couldn't be unpacked (" + code + "). See the build log.");
+            return temporary;
+        } finally {
+            if (image.exists() && !image.delete()) Log.w("QilinImport", "Cannot remove the copied disc image");
+        }
+    }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (copying) return;
         Uri uri = data.getData();
         copying = true; update();
-        status.setText(request == IMPORT ? "Copying the game…" : "Exporting log…");
+        status.setText(request == IMPORT || request == IMPORT_IMAGE ? "Copying the game…" : "Exporting log…");
         new Thread(() -> {
             try {
-                if (request == IMPORT) {
+                if (request == IMPORT_IMAGE) {
+                    String added = DeviceBuild.importDisc(this, incoming(this), game -> importDestination(this, game), "disc.importing",
+                                                          temporary -> unpackImage(uri, temporary));
+                    if (added != null) {
+                        String name = DeviceRecipe.title(this, added);
+                        runOnUiThread(() -> { copying = false; update(); status.setText(name + " is added. Tap Build " + name + " to build it."); });
+                        return;
+                    }
+                } else if (request == IMPORT) {
                     String added = DeviceBuild.importDisc(this, incoming(this), game -> importDestination(this, game), "disc.importing", temporary -> {
                         // The disc's sys folder first, and which game it is, then its files (the gigabytes).
                         String top = DocumentsContract.getTreeDocumentId(uri);
@@ -310,7 +380,7 @@ public final class LauncherActivity extends Activity {
                     }
                 } else if (request == EXPORT_LOG) {
                     try (InputStream in = new FileInputStream(logFile());
-                         OutputStream out = getContentResolver().openOutputStream(uri)) {
+                         OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {  // (truncated: "w" left a longer old file's tail on some providers)
                         if (out == null) throw new IOException("Cannot write the log.");
                         byte[] buffer = new byte[65536]; int n;
                         while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
@@ -318,7 +388,7 @@ public final class LauncherActivity extends Activity {
                 }
                 runOnUiThread(() -> { copying = false; update(); });
             } catch (Exception e) {
-                String title = request == IMPORT ? "Could not use this folder" : "Could not save the log";
+                String title = request == IMPORT ? "Could not use this folder" : request == IMPORT_IMAGE ? "Could not use this disc image" : "Could not save the log";
                 runOnUiThread(() -> { copying = false; update(); message(title, reason(e)); });
             }
         }, "disc-copy").start();

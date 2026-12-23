@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -211,8 +212,9 @@ def license_answer(text):
     return sys.stdin.readline().strip() == "accept"
 
 
-def stream_command(command, env, *, consent=None, report=emit):
-    """Read prompts without newlines; never blanket-accept SDK licences."""
+def stream_command(command, env, *, consent=None, report=emit, failed=None):
+    """Read prompts without newlines; never blanket-accept SDK licences. `failed(output)` words a
+    failure from the command's output (None: the build tool's message)."""
     with subprocess.Popen([str(x) for x in command], env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True,
                           encoding="utf-8", errors="replace", creationflags=hidden()) as child:
@@ -234,7 +236,8 @@ def stream_command(command, env, *, consent=None, report=emit):
             if line.strip():
                 report("log", message=line.strip())
             if child.wait():
-                raise RuntimeError("The build tool stopped. See the log above for its message.")
+                said = failed(terms) if failed else None
+                raise RuntimeError(said or "The build tool stopped. See the log above for its message.")
         except BaseException:
             child.kill()
             child.wait()
@@ -319,8 +322,55 @@ def install_apk(root, apk):
     devices = [r[0] for r in rows if len(r) >= 2 and r[1] == "device"]
     if len(devices) != 1:
         raise RuntimeError("Connect one phone with USB debugging enabled. Disconnect other devices and emulators.")
-    stream_command([adb, "-s", devices[0], "install", "-r", apk], os.environ.copy())
+    stream_command([adb, "-s", devices[0], "install", "-r", apk], os.environ.copy(), failed=adb_install_failure)
     emit("installed", message="Installed on your phone. Copy your extracted disc's folder to it, open the game, choose that folder, then tap Play.")
+
+
+def unpack_image(root, tools, image):
+    """A disc image given for the disc (.rvz, .wia, a GameCube image, an unencrypted Wii image): unpacked
+    once by the kit's recompiler into root/discs/<name>, which is the disc from then on. (Only a folder was
+    taken.) An encrypted Wii image (a retail .iso or .wbfs) can't be read without a key: said so."""
+    tool = tools / ("qilin.exe" if os.name == "nt" else "qilin")
+    if not tool.is_file():
+        raise RuntimeError("Extract the whole Android setup ZIP, then open " + SETUP + " from that folder.")
+    out = root / "discs" / re.sub(r"[^A-Za-z0-9._-]+", "_", image.stem)
+    if (out / "sys" / "main.dol").is_file():
+        return out
+    if out.exists():
+        shutil.rmtree(out)  # (an unpacking stopped part way)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    emit("status", message="Unpacking the disc image. This takes a few minutes; it is done once.")
+    result = subprocess.run([str(tool), "extract", str(image), "--out", str(out)], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", creationflags=hidden())
+    said = (result.stdout + result.stderr).strip()
+    if said:
+        emit("log", message=said)
+    if result.returncode == 4:
+        raise RuntimeError("This disc image keeps the game encrypted (a retail .iso or .wbfs). Convert it to .rvz in Dolphin "
+                           "(right-click the game, Convert File, RVZ), or extract the whole disc there, and choose that.")
+    if result.returncode != 0 or not (out / "sys" / "main.dol").is_file():
+        raise RuntimeError(said.splitlines()[-1] if said else "The disc image couldn't be unpacked.")
+    return out
+
+
+def adb_install_failure(output):
+    """What an `adb install` failure means for the player (it was called the build tool stopping)."""
+    found = re.search(r"Failure \[([A-Z_]+)", output)
+    code = found.group(1) if found else ""
+    if code in ("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE"):
+        return ("The phone has this app already, signed by another computer's build. Uninstall it from the phone first "
+                "(its saves go with it: copy them off first if you want them), then install again.")
+    if code in ("INSTALL_FAILED_INSUFFICIENT_STORAGE", "INSTALL_FAILED_MEDIA_UNAVAILABLE"):
+        return "The phone hasn't the room for the app. Free some space on it, then install again."
+    if code == "INSTALL_FAILED_VERSION_DOWNGRADE":
+        return "The phone has a newer version of this app. Uninstall it from the phone first, then install again."
+    if code in ("INSTALL_FAILED_NO_MATCHING_ABIS", "INSTALL_FAILED_OLDER_SDK"):
+        return "This phone can't run the app: it needs Android 13 or newer on a 64-bit ARM processor."
+    if code == "INSTALL_FAILED_USER_RESTRICTED":
+        return "The phone refused the install: allow installs over USB in its developer options, then install again."
+    if code:
+        return f"The phone refused the app ({code}). See the log above."
+    return "Installing on the phone failed. See the log above for its message."
 
 
 def main():
@@ -346,6 +396,8 @@ def main():
             raise RuntimeError("Build an APK first.")
         install_apk(root, args.apk.resolve())
     else:
+        if args.disc and args.disc.is_file():
+            args.disc = unpack_image(root, tools, args.disc.resolve())
         if not args.disc or not args.disc.is_dir():
             raise RuntimeError("Choose your extracted disc's folder first (Dolphin: Properties, Filesystem, Extract Entire Disc).")
         game = None
@@ -379,4 +431,9 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         emit("error", message=str(error))
+        sys.exit(1)
+    except (KeyError, StopIteration, zipfile.BadZipFile, tarfile.TarError, json.JSONDecodeError) as error:
+        # (A damaged download or kit file: a traceback, which the desktop builder couldn't read, before.)
+        emit("error", message=f"A downloaded or kit file is damaged or not what was expected ({type(error).__name__}: {error}). "
+                              "Delete the download folder and try again.")
         sys.exit(1)

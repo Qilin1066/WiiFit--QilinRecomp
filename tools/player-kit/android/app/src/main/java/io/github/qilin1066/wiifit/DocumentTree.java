@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -22,11 +24,13 @@ final class DocumentTree {
     static final class Entry {
         final String id, name;
         final boolean folder;
+        final long size;  // as the provider tells it, -1 if it doesn't
 
-        Entry(String id, String name, boolean folder) {
+        Entry(String id, String name, boolean folder, long size) {
             this.id = id;
             this.name = name;
             this.folder = folder;
+            this.size = size;
         }
     }
 
@@ -36,7 +40,7 @@ final class DocumentTree {
         List<Entry> entries = new ArrayList<>();
         Set<String> names = new HashSet<>();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
-        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE };
+        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE };
         try (Cursor cursor = resolver.query(children, columns, null, null, null)) {
             if (cursor == null) throw new IOException("Cannot read the chosen folder.");
             while (cursor.moveToNext()) {
@@ -46,7 +50,7 @@ final class DocumentTree {
                     name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\"))
                     throw new IOException("The chosen folder contains an invalid file or directory entry.");
                 if (!names.add(name)) throw new IOException("The chosen folder contains duplicate entries named " + name + ".");
-                entries.add(new Entry(id, name, Document.MIME_TYPE_DIR.equals(mime)));
+                entries.add(new Entry(id, name, Document.MIME_TYPE_DIR.equals(mime), cursor.isNull(3) ? -1 : cursor.getLong(3)));
             }
         }
         return entries;
@@ -110,13 +114,23 @@ final class DocumentTree {
                 Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, entry.id);
                 try (InputStream input = resolver.openInputStream(document)) {
                     if (input == null) throw new IOException("Cannot open " + entry.name + ".");
-                    try (OutputStream stream = Files.newOutputStream(output.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                    // Every byte the provider says the file has (one that ended its stream early, a USB drive
+                    // pulled or a cloud provider's dropped download, left a short file the import took as
+                    // whole), and on the flash before the copy counts as done (a power cut left empty files).
+                    try (FileChannel channel = FileChannel.open(output.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                         OutputStream stream = Channels.newOutputStream(channel)) {
+                        long written = 0;
                         for (int size; (size = input.read(buffer)) != -1;) {
                             stream.write(buffer, 0, size);
+                            written += size;
                             long before = copied / interval;
                             copied += size;
                             if (copied / interval != before) progress.accept(copied);
                         }
+                        if (entry.size >= 0 && written != entry.size)
+                            throw new IOException(entry.name + " was cut short while copying (" + written + " of " + entry.size +
+                                                  " bytes): copy the folder again.");
+                        channel.force(true);
                     }
                 }
             }

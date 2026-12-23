@@ -186,8 +186,15 @@ final class DeviceBuild {
         process.environment().put("HOME", home);
         process.environment().put("ZIG_GLOBAL_CACHE_DIR", home + "/zig-cache");
         process.environment().put("ZIG_LOCAL_CACHE_DIR", home + "/zig-cache");
-        process.redirectErrorStream(true);
-        process.redirectOutput(output != null ? ProcessBuilder.Redirect.to(output) : ProcessBuilder.Redirect.appendTo(log(context)));
+        // Output kept in a file (identify's JSON) gets standard output alone: a warning on standard error
+        // went into the JSON, which then couldn't be read ("could not read the folder"). It goes to the log.
+        if (output != null) {
+            process.redirectOutput(ProcessBuilder.Redirect.to(output));
+            process.redirectError(ProcessBuilder.Redirect.appendTo(log(context)));
+        } else {
+            process.redirectErrorStream(true);
+            process.redirectOutput(ProcessBuilder.Redirect.appendTo(log(context)));
+        }
         appendLog(context, "\n" + stage + "\n");
         Process child;
         try {
