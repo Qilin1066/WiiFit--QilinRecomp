@@ -1185,6 +1185,12 @@ void test_command_line(const std::filesystem::path& qilin_exe) {
     // --help is asked for (exit 0); a command that isn't one is an error, even with arguments.
     CHECK(run_program(qilin_exe, {"--help"}, disc.dir / "help.txt") == 0);
     CHECK(run_program(qilin_exe, {"infos", loose}, disc.dir / "typo.txt") == 2);
+    // An option the command doesn't read, one given twice, and --files 0 are refused, not ignored.
+    CHECK(run_program(qilin_exe, {"info", loose, "-o", disc.dir / "info-o.txt"}, disc.dir / "wrong-option.txt") == 1);
+    CHECK(!fs::exists(disc.dir / "info-o.txt"));
+    CHECK(run_program(qilin_exe, {"insns", loose, "-o", disc.dir / "a.txt", "--out", disc.dir / "b.txt"}, disc.dir / "twice.txt") == 1);
+    CHECK(run_program(qilin_exe, {"lift", loose, "-o", disc.dir / "gen5", "--files", "0"}, disc.dir / "files0.txt") == 1);
+    CHECK(!fs::exists(disc.dir / "gen5"));
     // A plan's bad address is said with its file and line.
     std::ofstream(disc.dir / "bad.tsv") << "# start\tend\tplan\tlibrary\n80003100\t8000zz00\tlift\tgame\n";
     CHECK(run_program(qilin_exe, {"lift", loose, "-o", disc.dir / "gen4", "--plan", disc.dir / "bad.tsv"}, disc.dir / "lift4.txt") != 0);
@@ -2048,6 +2054,11 @@ void test_fp_single_mode() {
     CHECK(saves.ok && saves.code.contains("ea = r1 - 288u; write32_stack(m, ea, r1);") && saves.code.contains("ea = r1 + 272u; write64_stack(m, ea,"));
     CHECK(saves.code.contains("ea = r1 + 280u; psq_store_stack(m, ea,") || saves.code.contains("ea = r1 + 280u; psq_store_s_stack(m, ea,"));
     CHECK(saves.code.contains("if (is_slow_stack(ea, 12u))") && saves.code.contains("read64_stack(m, ea)") && !saves.code.contains("write32(c, ea"));
+    // stwu r5,8(r4); stbu r6,1(r3); blr: stores with update through another base use the function's
+    // memory base (Mem) as every other access does, not the Cpu's, which is read again after each store.
+    const Lifted update = fn({0x94A40008u, 0x9CC30001u, 0x4E800020u});
+    CHECK(update.ok && update.code.contains("ea = r4 + 8u; write32(m, ea, r5); r4 = ea;") &&
+          update.code.contains("ea = r3 + 1u; write8(m, ea, r6); r3 = ea;") && !update.code.contains("(c, ea"));
     // fadds f1,f1,f2; blr: f1 and f2 are read first, so the double version stays behind a check.
     const Lifted args = fn({0xEC21102Au, 0x4E800020u});
     CHECK(args.ok && args.code.contains("static void fn_80003000_d(Cpu& c)") && args.code.contains("fp::single(fp::add(f1, f2))"));

@@ -112,15 +112,44 @@ uint32_t parse_u32(std::string_view s) {
     return v;
 }
 
+// The options each command reads: one it doesn't (qilin info main.dol -o x.json, whose listing
+// goes to --json) is refused, where it was taken and then quietly left unused.
+std::string_view options_of(std::string_view command) {
+    if (command == "info" || command == "cfg") return " --json ";
+    if (command == "insns") return " -o --out ";
+    if (command == "disasm") return " -o --out --base ";
+    if (command == "coverage") return " --list ";
+    if (command == "lift") return " -o --out --plan --plans --files --game --leaf-single --full-sync --no-ps-vectors ";
+    if (command == "sdk") return " -o --out --game --from ";
+    return " ";  // profile, suspects
+}
+
 Args parse_args(std::span<char*> argv) {
     Args a;
     a.command = argv[1];
+    const std::string_view allowed = options_of(a.command);
+    std::vector<std::string_view> seen;  // (-o and --out are one option)
     for (size_t i = 2; i < argv.size(); ++i) {
         const std::string_view arg = argv[i];
         auto value = [&]() -> std::string {
             if (i + 1 >= argv.size()) throw Failure{std::format("{} needs a value", arg)};
             return argv[++i];
         };
+        if (arg.starts_with("-") && arg.size() > 1) {
+            if (allowed.find(std::format(" {} ", arg)) == std::string_view::npos) {
+                if (options_of("lift").find(std::format(" {} ", arg)) != std::string_view::npos ||
+                    options_of("sdk").find(std::format(" {} ", arg)) != std::string_view::npos ||
+                    options_of("info").find(std::format(" {} ", arg)) != std::string_view::npos ||
+                    options_of("disasm").find(std::format(" {} ", arg)) != std::string_view::npos ||
+                    options_of("coverage").find(std::format(" {} ", arg)) != std::string_view::npos)
+                    throw Failure{std::format("{} isn't an option of {}", arg, a.command)};
+                throw Failure{std::format("unknown option {}", arg)};
+            }
+            // Given twice, the second won without a word (two -o: the first file was never written).
+            const std::string_view key = arg == "-o" ? std::string_view("--out") : arg;
+            if (std::ranges::find(seen, key) != seen.end()) throw Failure{std::format("{} is given twice", arg)};
+            seen.push_back(key);
+        }
         if (arg == "-o" || arg == "--out") a.out = value();
         else if (arg == "--json") a.json = value();
         else if (arg == "--base") a.base = parse_u32(value());
@@ -128,12 +157,16 @@ Args parse_args(std::span<char*> argv) {
         else if (arg == "--plans") a.plans = value();
         else if (arg == "--game") a.game = value();
         else if (arg == "--from") a.from = value();
-        else if (arg == "--files") a.files = parse_u32(value());
+        else if (arg == "--files") {
+            a.files = parse_u32(value());
+            // 0 was the default's own value: --files 0 split by 400 functions a file instead of being refused.
+            if (a.files == 0) throw Failure{"--files needs at least 1"};
+        }
         else if (arg == "--list") a.list = true;
         else if (arg == "--leaf-single") a.leaf_single = true;
         else if (arg == "--full-sync") a.full_sync = true;
         else if (arg == "--no-ps-vectors") a.no_ps_vectors = true;
-        else if (arg.starts_with("-")) throw Failure{std::format("unknown option {}", arg)};
+        else if (arg.starts_with("-") && arg.size() > 1) throw Failure{std::format("unknown option {}", arg)};
         else if (a.input.empty()) a.input = arg;
         else throw Failure{std::format("unexpected argument {}", arg)};
     }
@@ -758,6 +791,7 @@ int cmd_identify(int argc, char** argv) {
         const std::string_view a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--build" && i + 1 < argc) build = argv[++i];
+        else if (a == "--build" && problem.empty()) problem = "identify: --build needs a title";  // (was "unexpected argument --build")
         else if (!a.starts_with("-") && !path) path = std::string(a);
         else if (!a.starts_with("-") && problem.empty()) problem = "identify takes one folder";
         else if (problem.empty()) problem = std::format("identify: unexpected argument {}", a);
@@ -788,7 +822,14 @@ int cmd_extract(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if ((a == "--out" || a == "-o") && i + 1 < argc) {
+            if (out) {
+                std::println(stderr, "qilin extract: {} is given twice", a);
+                return 2;
+            }
             out = argv[++i];
+        } else if (a == "--out" || a == "-o") {
+            std::println(stderr, "qilin extract: {} needs a folder", a);  // (was "unexpected argument")
+            return 2;
         } else if (!a.starts_with("-") && !image) {
             image = std::string(a);
         } else {
