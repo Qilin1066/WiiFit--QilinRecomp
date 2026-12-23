@@ -1259,6 +1259,37 @@ std::condition_variable& g_queue_cv = *new std::condition_variable;
 std::deque<std::unique_ptr<Frame>> g_queue;
 bool g_rendering = false;
 
+// A matrix loaded from memory by index (LOAD_INDX_A: NW4R G3D's models) carries no camera of its own and
+// takes the last tagged load's: drawn before any such load in the frame, it had none and was never
+// blended (about 7 loads a frame in a stretch of Wii Fit's Plaza). In a frame with one camera, the only one
+// there is is theirs. (One flat view, a layout's identity, is no camera for a model: in Wii Fit's busiest
+// scenes, 650 indexed loads a frame, that is the only view there is, and they stay out; with two or more
+// cameras it can't be told whose they are.)
+void indexed_loads_take_view(Frame& f) {
+    if (f.views.size() != 1) return;
+    const float* m = f.views[0].m;
+    bool identity = true;
+    for (unsigned i = 0; i < 12; ++i) identity &= m[i] == (i % 5 == 0 ? 1.0f : 0.0f);
+    if (identity) return;
+    std::vector<uint8_t> taken(f.loads.size(), 0);
+    bool any = false;
+    for (size_t i = 0; i < f.loads.size(); ++i) {
+        Load& l = f.loads[i];
+        if (l.view != kNoView || (l.tag & 3u) != 1u) continue;  // (indexed loads' tags: the source's address | 1)
+        l.view = 0, taken[i] = 1, any = true;
+    }
+    if (!any) return;
+    // The draws under them: their state's view is the same camera's.
+    for (StateInfo& info : f.state_info) {
+        if (info.view != kNoView) continue;
+        for (unsigned slot = 0; slot < kMatrixSlots; ++slot)
+            if (info.load[slot] != kNoLoad && info.load[slot] < taken.size() && taken[info.load[slot]]) {
+                info.view = 0;
+                break;
+            }
+    }
+}
+
 }  // namespace
 
 void set_rendering(bool on) {
@@ -1752,6 +1783,7 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
         textures_end_frame(f);
         f.serial = g_stats.frames.load(std::memory_order_relaxed) + 1;
         f.retrace = g_retraces_seen.load(std::memory_order_relaxed);
+        indexed_loads_take_view(f);
         hud::place(f);  // a wider picture: the frame's shape, its cameras and its flat parts (hud.hpp)
         g_stats.frames.fetch_add(1, std::memory_order_relaxed);
         submit(std::move(g_frame));
