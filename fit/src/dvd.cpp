@@ -388,19 +388,22 @@ void DVDConvertPathToEntrynum(Cpu& c) {
 }
 
 // A scene's own files opened: the simulated board's mapping for the exercise (board::stage_preset;
-// controls.cpp takes it with board_preset_auto). Said in the log when it changes. Two signs, the same in
-// both games: a file of its Stage/<name>/ folder, and its language folder's <lang>/<name>/local.carc
-// (US/, FU/, SU/...), which the game opens as the scene starts. (Stage/ alone missed most exercises:
-// their Stage folders are empty on both discs, so Soccer Heading, the skiing, Table Tilt, Hula Hoop,
-// Step and Wii Fit Plus's new games never changed the mapping. Common/<name>/ is no sign: Wii Fit
-// loads a dozen scenes' at start-up.)
+// controls.cpp takes it with board_preset_auto). Said in the log when it changes. A scene's name is the
+// same in both games, and three signs of one starting were seen in the disc log (FIT_DISC_LOG): a file of
+// its Stage/<name>/ folder (yoga and strength, Jogging), its language folder's <lang>/<name>/local.carc
+// (US/, FU/, SU/...: the menus, Ski Slalom, Ski Jump, Island Cycling), and its Common/<name>/ folder once
+// past start-up (Table Tilt, Wii Fit Plus's games). Stage/ alone missed most exercises: their Stage
+// folders are empty on both discs. (Wii Fit loads a dozen scenes' Common folders at start-up and keeps
+// them: Basic Step opens nothing as it starts, and keeps the mapping it finds.)
 void note_stage(const std::string& path) {
     const size_t first = path.find('/');
     if (first == std::string::npos) return;
     const size_t from = first + 1, end = path.find('/', from);
     if (end == std::string::npos) return;
     const std::string_view top = std::string_view(path).substr(0, first), rest = std::string_view(path).substr(end + 1);
-    if (top != "Stage" && !(rest == "local.carc" && !top.starts_with("Layout"))) return;
+    const bool sign = top == "Stage" || (rest == "local.carc" && !top.starts_with("Layout")) ||
+                      (top == "Common" && frame_count() > 5 * 60);  // (past the start-up loads, at half a second)
+    if (!sign) return;
     const std::string_view name = std::string_view(path).substr(from, end - from);
     const int preset = board::stage_preset(name);
     if (preset == -2) {

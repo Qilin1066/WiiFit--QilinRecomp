@@ -118,9 +118,11 @@ and kept in the settings). The lean keys, the mouse, a motion controller and the
 With `board_preset_auto` (on by default; the Controls page's *Each exercise's own mapping*) the stick takes
 each exercise's mapping as the game loads it. Each scene has a name, the same in both games (`RPHealthSki` is
 Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on; `board::stage_preset`),
-and the game opens its language folder's `US/<name>/local.carc` (or `FU/`, `SU/`...) as the scene starts, and
-the files of its `Stage/<name>/` folder where it has any (most exercises' are empty; `Common/<name>/` is no
-sign: Wii Fit loads a dozen of those at start-up). A menu's scene gives back the mapping chosen in
+and as a scene starts the game opens some of its files: those of its `Stage/<name>/` folder where it has any
+(most exercises' are empty), its language folder's `US/<name>/local.carc` (or `FU/`, `SU/`...), or its
+`Common/<name>/` folder. Wii Fit loads a dozen scenes' `Common` folders at start-up and keeps them; Basic
+Step opens nothing as it starts (Soccer Heading and Hula Hoop, also kept, weren't looked at), so such a scene
+keeps the mapping it finds: F6 or the setting picks its own. The game's own scene, which would cover them, isn't known in either build. A menu's scene gives back the mapping chosen in
 `board_preset`; a shared one changes nothing, and one with no mapping is said once in the log. F6 moves on
 from an exercise's mapping until the next exercise is loaded, without changing the setting. The log says
 each change ("board: RPHealthSki loaded: steer"). `FIT_DISC_LOG=1` logs every file the
