@@ -369,17 +369,19 @@ void tev_stage(uint stage, uint genmode, inout ivec3 tevcoord) {
                 indcoord.z += (bias & 4u) != 0u ? -128 : 0;
                 AlphaBump = AlphaBump & 0xf8;
                 break;
+            // The narrower formats: the offset is the low bits of each component, the bump alpha the
+            // high ones (they were the other way round: coarse offsets, a wrong bump alpha).
             case 1u:
-                indcoord = (indcoord >> 3) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
-                AlphaBump = AlphaBump << 5;
+                indcoord = (indcoord & 0x1f) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
+                AlphaBump = AlphaBump & 0xe0;
                 break;
             case 2u:
-                indcoord = (indcoord >> 4) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
-                AlphaBump = AlphaBump << 4;
+                indcoord = (indcoord & 0x0f) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
+                AlphaBump = AlphaBump & 0xf0;
                 break;
             default:
-                indcoord = (indcoord >> 5) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
-                AlphaBump = AlphaBump << 3;
+                indcoord = (indcoord & 0x07) + ivec3((bias & 1u) != 0u ? 1 : 0, (bias & 2u) != 0u ? 1 : 0, (bias & 4u) != 0u ? 1 : 0);
+                AlphaBump = AlphaBump & 0xf8;
                 break;
             }
             if (matrix_index != 0u) {
@@ -574,10 +576,6 @@ void main() {
     // true colour (pc.flags bit 8, the "true colour" setting) all eight bits
     // are kept and nothing is dithered.
     bool rgba6 = bits(bp(0x43u), 0u, 3u) == 1u && (pc.flags & 0x100u) == 0u;
-    if (rgba6 && bits(bp(0x41u), 2u, 1u) != 0u) {  // dither, 2x2 Bayer
-        ivec2 d = ivec2(gl_FragCoord.xy / pc.scale) & 1;
-        TevResult.rgb = (TevResult.rgb - (TevResult.rgb >> 6)) + (d.x ^ d.y) * 2 + d.y;
-    }
 
     // Fog.
     uint f3 = bp(0xF1u);
@@ -604,6 +602,12 @@ void main() {
         TevResult.rgb = (TevResult.rgb * (256 - ifog) + S.misc[1].rgb * ifog) >> 8;
     }
 
+    // (Dithered after the fog, as the pixel engine quantises the fogged colour: before it, fog washed the
+    // pattern out and distant fogged scenery banded.)
+    if (rgba6 && bits(bp(0x41u), 2u, 1u) != 0u) {  // dither, 2x2 Bayer
+        ivec2 d = ivec2(gl_FragCoord.xy / pc.scale) & 1;
+        TevResult.rgb = (TevResult.rgb - (TevResult.rgb >> 6)) + (d.x ^ d.y) * 2 + d.y;
+    }
     if (rgba6) ocol0.rgb = vec3(TevResult.rgb >> 2) / 63.0;
     else ocol0.rgb = vec3(TevResult.rgb) / 255.0;
     uint dstalpha = bp(0x42u);

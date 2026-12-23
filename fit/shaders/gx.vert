@@ -160,7 +160,7 @@ void main() {
             else
                 out_tex = vec3(dot(coord, S.posmtx[m]), dot(coord, S.posmtx[m + 1u]), 1.0);
         }
-        if (S.xf[1].y != 0u) {  // dual texture transform
+        if (S.xf[1].y != 0u && type == 0u) {  // dual texture transform: regular texgens only (not emboss or colour)
             uint post = S.xf[4u + (texgen >> 2)][texgen & 3u];
             uint base = bits(post, 0u, 6u);
             vec4 Q0 = S.postmtx[base & 63u], Q1 = S.postmtx[(base + 1u) & 63u], Q2 = S.postmtx[(base + 2u) & 63u];

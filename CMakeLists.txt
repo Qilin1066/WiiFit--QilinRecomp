@@ -256,6 +256,22 @@ target_link_libraries(qilin_rt PUBLIC qilin_paths PRIVATE qilin_warnings)
 
 enable_testing()
 
+# glslang from its source, to regenerate the committed SPIR-V (tools/build_shaders.py finds it in a
+# build folder's _deps, or takes --compiler): the game's build needs no shader compiler.
+option(QILIN_SHADER_COMPILER "Build glslang, to regenerate the committed SPIR-V" OFF)
+if(QILIN_SHADER_COMPILER)
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
+    set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glslang GIT_REPOSITORY https://github.com/KhronosGroup/glslang GIT_TAG 15.1.0 GIT_SHALLOW ON
+                         EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(glslang)
+    add_custom_target(qilin_shader_compiler DEPENDS glslang-standalone)
+endif()
+
 # The downloads' launcher (tools/player-kit/launcher, the same files in every
 # QilinRecomp project, copied from Toy Commander's: ADOPTING.md there): its
 # core and tests here, its program in the host section below (where SDL3 and
@@ -439,7 +455,7 @@ if(QILIN_HOST)
     add_test(NAME fit_render_test_msaa COMMAND fit_render_test)
     set_tests_properties(fit_render_test_msaa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 ENVIRONMENT "FIT_MSAA=4")
     add_test(NAME fit_pack_test COMMAND fit_render_test --pack-test)  # (texture packs: names, PNG files, dumps, replacements; no GPU)
-    set_tests_properties(fit_pack_test PROPERTIES TIMEOUT 60)
+    set_tests_properties(fit_pack_test PROPERTIES TIMEOUT 300)  # (24 large PNG dumps and 200 1 MB textures: 80 s on a loaded machine)
 
     # More environment for the tests that open a Vulkan device (VAR=value;...): CI's LeakSanitizer
     # run preloads the driver, so the loader's dlclose at vkDestroyInstance doesn't unmap it before
