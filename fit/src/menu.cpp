@@ -1168,6 +1168,7 @@ void Menu::display_page() {
         ImGui::Checkbox("Smooth", &s_.smooth);
         ImGui::SameLine();
     }
+    [[maybe_unused]] const bool was_vsync = s_.vsync;  // (fullscreen modes: not on iPadOS and Android)
     ImGui::Checkbox("Vsync", &s_.vsync);
     {
         // Pictures between the game's frames (interp.hpp), as Mario Kart's menu has them.
@@ -1199,7 +1200,9 @@ void Menu::display_page() {
     const bool was_match = s_.match_refresh, was_vrr = s_.variable_refresh;
     ImGui::Checkbox("Fullscreen at a multiple of 60 Hz (120 Hz on a 144 Hz monitor)", &s_.match_refresh);
     ImGui::Checkbox("Variable refresh (G-Sync, FreeSync: on in the driver too)", &s_.variable_refresh);
-    if ((was_match != s_.match_refresh || was_vrr != s_.variable_refresh) && display_.fullscreen()) {
+    // (Vsync too: without it fullscreen keeps the desktop's mode, so turned on it stayed at 144 Hz with
+    // uneven frames until fullscreen was left and entered again.)
+    if ((was_match != s_.match_refresh || was_vrr != s_.variable_refresh || was_vsync != s_.vsync) && display_.fullscreen()) {
         display_.set_picture(picture_of(s_));
         display_.set_fullscreen(true);  // the mode for the new choice
     }

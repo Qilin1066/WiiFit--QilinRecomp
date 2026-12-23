@@ -144,9 +144,17 @@ struct VblankSteer {
     uint64_t last = 0, frames = 0, late = 0, slack_count = 0;
     double slack_sum = 0, target = 0;
 } g_vbl;
+// The compositor's vblank (priority.cpp), if it is the window's display's: DWM's clock is the main
+// monitor's, and with the window on another refreshing at another rate the steering chased a vblank
+// that wasn't its own (the nudge sat at its limit) and pictures were stamped by it.
+bool window_vblank(uint64_t& vblank, uint64_t& period) {
+    if (!fit::display_vblank(vblank, period) || period == 0) return false;
+    const double hz = fit::g_display_hz.load(std::memory_order_relaxed);
+    return !(hz > 0) || std::abs(double(period) - 1e9 / hz) <= 0.005 * double(period);
+}
 void steer_to_vblank() {
     uint64_t vblank = 0, period = 0;
-    if (!g_display_locked || !fit::display_vblank(vblank, period)) return;
+    if (!g_display_locked || !window_vblank(vblank, period)) return;
     const auto now = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     const double dt = g_vbl.last ? double(now - g_vbl.last) : 0;
@@ -159,7 +167,9 @@ void steer_to_vblank() {
     double since = std::fmod(double(int64_t(now - vblank)), p);
     if (since < 0) since += p;
     const double slack = p - since;  // to the next vblank
-    g_vbl.target = std::clamp(1e6 + 4.0 * std::sqrt(g_vbl.var), 3.0e6, p / 2);
+    // (At 240 Hz and up half a period is under 3 ms: std::clamp with its bounds the wrong way round
+    // is undefined, and a 3 ms target there was one the loop could never reach.)
+    g_vbl.target = std::clamp(1e6 + 4.0 * std::sqrt(g_vbl.var), std::min(3.0e6, p / 2), p / 2);
     double e = slack - g_vbl.target;
     if (e > p / 2) e -= p;
     if (e < -p / 2) e += p;
@@ -205,6 +215,13 @@ void match_retrace_to_display(qilin::host::Display& display) {
                 matched = true;
             }
         }
+    }
+    // Unlocked (vsync or variable refresh changed, another display, unlimited pictures), or locked to
+    // another rate: the steering's nudge is let go, else the game ran on up to 0.2% fast or slow.
+    if ((g_display_locked && !matched) || (uint64_t(num) << 32 | den) != chosen) {
+        fit::set_retrace_speed(1.0);
+        g_vbl.integral = g_vbl.delta = 0;
+        g_vbl.frames = 0;
     }
     g_display_locked = matched;
     fit::g_display_hz.store(display_hz > 0 ? display_hz : 0, std::memory_order_relaxed);
@@ -1111,7 +1128,7 @@ int main(int argc, char** argv) {
                 uint64_t vblank = 0, period = 0;
                 // The first vblank from now: DWM's may be one still ahead (priority.cpp), which is that one
                 // itself, not a refresh after it (that put every picture's phase a whole refresh late).
-                if (fit::display_vblank(vblank, period) && period)
+                if (window_vblank(vblank, period))
                     seen = now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period;
             } else {
                 // No vsync, or no window: a clock at the display's rate (60 if that isn't known).
