@@ -13,7 +13,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
-- Simulated Balance Board: the automatic exercise mapping follows more of the scenes the game starts (their language-folder and `Common` files as well as `Stage/`), so Ski Slalom, Ski Jump, Table Tilt and Wii Fit Plus's new games get their own (only the few scenes with files in `Stage/` did: yoga, strength, Jogging). Basic Step, which Wii Fit keeps loaded from start-up and opens nothing for, still needs F6. The held-still mapping (yoga, strength) reaches a one-foot stance with the stick all the way (Single-Leg Extension, Tree). Big Top Juggling leans sideways and Driving Range holds still.
+- Simulated Balance Board: the automatic exercise mapping follows the game's own scene, read from its scene manager and scene table in both games, instead of the files a scene opens: Basic Step (which opens none) steps from its start, and Wii Fit Plus's Segway Circuit rides forward and back rather than taking Island Cycling's march. The log names each scene.
+- Nunchuk: with `nunchuk = game`, the Nunchuk is plugged in at the game's controller check ("Connect the Nunchuk", before Rhythm Kung-Fu) and for Rhythm Kung-Fu and Rhythm Boxing, and taken out after; Rhythm Kung-Fu waited at "Connect the Nunchuk".
+- Pictures between frames: models whose matrices the game loads by index (NW4R G3D's) take the frame's camera when it has exactly one, so they are drawn between frames too instead of standing still (about 7 a frame in a stretch of the Plaza). Where the only view is a flat layout's (Wii Fit's busiest scenes), they still aren't.
+- Replays: `FIT_RAM_DUMP` writes the game's memory at given game times; a scene plays Rhythm Kung-Fu.
+
+- Simulated Balance Board: the automatic exercise mapping follows more of the scenes the game starts (their language-folder and `Common` files as well as `Stage/`), so Ski Slalom, Ski Jump, Table Tilt and Wii Fit Plus's new games get their own (only the few scenes with files in `Stage/` did: yoga, strength, Jogging). The held-still mapping (yoga, strength) reaches a one-foot stance with the stick all the way (Single-Leg Extension, Tree). Big Top Juggling leans sideways and Driving Range holds still.
 - Crash reports: a C++ exception nothing caught is named with its message ("std::bad_alloc, bad allocation") instead of only an address in KERNELBASE.
 - Replays: `FIT_STICK` scripts the left stick, so scenes play the board through the exercise mappings; `FIT_DISC_LOG=1` logs each file the game opens; new scenes play Ski Slalom, Ski Jump then Table Tilt, Basic Step then Basic Run, and Island Cycling.
 
