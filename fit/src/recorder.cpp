@@ -1768,6 +1768,43 @@ uint64_t now_ns() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+namespace {
+// The depths the renderer read at the latest drawn frame's peeks (peeks_drawn), for peek_depth.
+std::mutex g_peek_lock;
+std::vector<Peek> g_peeked;
+std::vector<uint32_t> g_peeked_z;
+uint64_t g_peeked_serial = 0;
+constexpr size_t kPeeksAFrame = 1024;    // kept for the renderer (a game reading more gets the rest unseen)
+constexpr int kPeekNear = 12;            // console pixels: the same read in a later frame, moved a little
+constexpr uint64_t kPeekFreshFrames = 8;  // answers older than this many frames are stale (another scene)
+}  // namespace
+
+uint32_t peek_depth(uint32_t x, uint32_t y) {
+    Frame& f = *g_frame;
+    const size_t k = f.peeks.size();
+    if (k < kPeeksAFrame) {
+        f.peeks.push_back({uint32_t(f.packets.size()), uint16_t(x), uint16_t(y)});
+        g_join.valid = false;  // a primitive after the read draws after it, never joined to the draw before
+    }
+    std::lock_guard l(g_peek_lock);
+    if (g_peeked.empty() || g_stats.frames.load(std::memory_order_relaxed) > g_peeked_serial + kPeekFreshFrames) return 0xFFFFFFu;
+    const auto distance = [&](const Peek& p) { return std::max(std::abs(int(p.x) - int(x)), std::abs(int(p.y) - int(y))); };
+    if (k < g_peeked.size() && distance(g_peeked[k]) <= kPeekNear) return g_peeked_z[k];
+    size_t best = SIZE_MAX;
+    int best_d = kPeekNear + 1;
+    for (size_t i = 0; i < g_peeked.size(); ++i)
+        if (const int d = distance(g_peeked[i]); d < best_d) best = i, best_d = d;
+    return best != SIZE_MAX ? g_peeked_z[best] : 0xFFFFFFu;
+}
+
+void peeks_drawn(uint64_t serial, const Peek* peeks, const uint32_t* depths, size_t count) {
+    std::lock_guard l(g_peek_lock);
+    if (serial < g_peeked_serial) return;  // (an older frame's, read late)
+    g_peeked.assign(peeks, peeks + count);
+    g_peeked_z.assign(depths, depths + count);
+    g_peeked_serial = serial;
+}
+
 uint32_t shape_id(const uint32_t* bp) {
     // The draw before's, mostly (a material's draws share one): compared before the table is searched.
     static ShapeWords last{};

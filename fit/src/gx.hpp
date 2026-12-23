@@ -244,6 +244,14 @@ struct Packet {
     uint32_t index;  // into draws or copies
 };
 
+// A CPU read of the EFB's depth (GXPeekZ) while the frame was recorded: before packet `at`
+// (packets.size() then), at console pixel (x, y). The renderer reads the depth there as it draws
+// the frame and hands it back (peeks_drawn), for the same peek of a later frame.
+struct Peek {
+    uint32_t at;
+    uint16_t x, y;
+};
+
 // A vector's allocator that leaves new elements as they are instead of
 // zeroing them: a fight's frame holds 85,000 vertices (6.5 MB), each wholly
 // written by the decoder straight after resize() made room for it.
@@ -346,6 +354,7 @@ struct Frame {
     std::vector<Packet> packets;
     std::vector<Texture> textures;  // new this frame
     std::vector<int32_t> released;  // texture ids no longer used
+    std::vector<Peek> peeks;        // the game's depth reads, in order
     bool alpha_target = true;       // the EFB has alpha (RGBA6_Z24)
     bool captured = false;          // the frame FIT_DFF captured (main.cpp saves our picture of it)
     // How many times wider than the console's own shape the frame is shown (hud.hpp's place: 1, or
@@ -358,7 +367,7 @@ struct Frame {
     void clear() {
         vertices.clear(), small.clear(), indices.clear(), states.clear(), draws.clear(), copies.clear(), packets.clear();
         state_info.clear(), loads.clear(), views.clear();
-        textures.clear(), released.clear();
+        textures.clear(), released.clear(), peeks.clear();
         alpha_target = true;
         captured = false;
         widening = 1.0f;

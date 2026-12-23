@@ -175,6 +175,11 @@ struct Slot {
     size_t more_used = 0;
     std::vector<Spare> garbage;  // images this frame stopped using: spare once its fence has passed
     uint32_t staging_quiet = 0;  // frames in a row whose uploads needed under a quarter of a large staging
+    // The game's EFB depth reads (gx::Peek) this slot's frame made, the depths copied into `peeks`
+    // as it drew, handed to the recorder once its fence has passed (peek_serial: its frame).
+    Buffer peeks;
+    std::vector<gx::Peek> peek_points;
+    uint64_t peek_serial = 0;
 };
 
 struct SamplerKey {
@@ -1879,6 +1884,26 @@ struct Renderer::Impl {
         spec_wake.notify_all();
     }
 
+    // A drawn slot's depth reads to the recorder (its fence has passed), as 24-bit depths the way an
+    // EFB depth copy makes them (copy.frag's efb_z).
+    void hand_peeks(Slot& s) {
+        if (s.peek_points.empty()) return;
+        const size_t n = s.peek_points.size();
+        std::vector<uint32_t> z(n);
+        const uint8_t* at = static_cast<const uint8_t*>(s.peeks.mapped);
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t raw;
+            std::memcpy(&raw, at + 4 * i, 4);
+            float d;
+            if (depth_format == VK_FORMAT_D32_SFLOAT) std::memcpy(&d, &raw, 4);
+            else d = float(raw & 0xFFFFFFu) / 16777215.0f;  // X8_D24: unorm in the low 24 bits
+            d = std::isnan(d) ? 1.0f : std::clamp(d, 0.0f, 1.0f);
+            z[i] = std::min(uint32_t(double(d) * 16777216.0), 0xFFFFFFu);
+        }
+        gx::peeks_drawn(s.peek_serial, s.peek_points.data(), z.data(), n);
+        s.peek_points.clear();
+    }
+
     // With multisampling, what each EFB pass of `f` resolves at its end: what reads the EFB next.
     // A pass ends at each copy (its colour, or its depth for a depth copy to a texture) and
     // conversion (colour), and at the frame's end (nothing). need[i]: the pass that ends at packet
@@ -1889,6 +1914,17 @@ struct Renderer::Impl {
         need.resize(n + 1);
         uint8_t next = 0;
         need[n] = next;
+        // A depth read (GXPeekZ; not between frames) before packet i ends the pass before it, which
+        // then resolves its depth for the read. need[i] has it too: the pass a copy at i - 1 (or the
+        // frame's start) begins may be the one the read ends, and the one the read begins shares the
+        // index (resolving it again costs a little, only in frames that read). (The reads are in order.)
+        size_t r = f.peeks.size();
+        const auto peeks_before = [&](size_t i) {
+            bool any = false;
+            while (r > 0 && f.peeks[r - 1].at >= i) any |= f.peeks[--r].at == i;
+            if (any && !between) next = uint8_t(next | kResolveDepth), need[i] = uint8_t(need[i] | kResolveDepth);
+        };
+        peeks_before(n);
         for (size_t i = n; i-- > 0;) {
             const gx::Packet& pk = f.packets[i];
             if (pk.kind == gx::Packet::kCopy) {
@@ -1898,6 +1934,7 @@ struct Renderer::Impl {
                 next = kResolveColor;
             }
             need[i] = next;
+            peeks_before(i);
         }
     }
 
@@ -1926,6 +1963,9 @@ struct Renderer::Impl {
             }
             timed[slot] = false;
         }
+        hand_peeks(s);
+        for (unsigned i = 0; i < slot_count(); ++i)  // (others done already: their reads sooner)
+            if (!slots[i].peek_points.empty() && vkGetFenceStatus(gpu.device, slots[i].fence) == VK_SUCCESS) hand_peeks(slots[i]);
         recycle(s);
         reset_descriptors(s);
         // One buffer: the full vertices, the compact ones, then zeros for the
@@ -2052,12 +2092,44 @@ struct Renderer::Impl {
             bound_textures = VK_NULL_HANDLE;
             need_bind = true;
         };
+        // The game's depth reads (GXPeekZ), each where it was made: the pass ends (resolving its
+        // depth), the pixel's depth is copied out, and the next pass begins. Inside FSR 3's scene the
+        // EFB holds it drawn smaller, at its top left.
+        size_t peek_i = 0;
+        s.peek_points.clear();
+        if (!f.peeks.empty()) {
+            ensure(s.peeks, f.peeks.size() * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            s.peek_points = f.peeks;
+            s.peek_serial = f.serial;
+        }
+        const auto peeks_at = [&](size_t at) {
+            if (peek_i >= f.peeks.size() || f.peeks[peek_i].at != at) return;
+            vkCmdEndRendering(cmd);
+            barrier(cmd);
+            const bool in_small = scene.on && at >= scene.begin && at < scene.end;
+            for (; peek_i < f.peeks.size() && f.peeks[peek_i].at == at; ++peek_i) {
+                const gx::Peek& pr = f.peeks[peek_i];
+                const float fx = (float(std::min<uint32_t>(pr.x, kEfbWidth - 1)) + 0.5f) * (in_small ? scene.sx : float(scale));
+                const float fy = (float(std::min<uint32_t>(pr.y, kEfbHeight - 1)) + 0.5f) * (in_small ? scene.sy : float(scale));
+                VkBufferImageCopy region{};
+                region.bufferOffset = VkDeviceSize(peek_i) * 4;
+                region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                region.imageOffset = {std::min(int32_t(fx), int32_t(efb.width) - 1), std::min(int32_t(fy), int32_t(efb.height) - 1), 0};
+                region.imageExtent = {1, 1, 1};
+                vkCmdCopyImageToBuffer(cmd, efb_depth.image, VK_IMAGE_LAYOUT_GENERAL, s.peeks.buffer, 1, &region);
+            }
+            barrier(cmd);
+            resolve_from(at);
+            begin_efb(cmd);
+            forget();
+        };
         for (size_t pi = 0; pi < f.packets.size(); ++pi) {
             const gx::Packet& pk = f.packets[pi];
             if (probing && probe_i > 0) probe(probe_i);
             if (probing) ++probe_i;
             if (scene.on && pi == scene.begin) start_scene(cmd, s);
             if (scene.on && pi == scene.end) finish_scene(cmd, s, f, states_set), forget();
+            peeks_at(pi);
             if (pk.kind != gx::Packet::kDraw) {
                 resolve_from(pi + 1);  // (for the pass the copy or conversion begins; this one's was set as it began)
                 if (pi == last_xfb && fsr3_did) make_between(cmd, s, f.copies[pk.index]);
@@ -2196,8 +2268,20 @@ struct Renderer::Impl {
             same_valid = true;
         }
         if (scene.on && scene.end == f.packets.size()) finish_scene(cmd, s, f, states_set);
+        peeks_at(f.packets.size());
         if (probing) probe(probe_i);
         vkCmdEndRendering(cmd);
+        if (!f.peeks.empty()) {  // the depths read, for the host once the fence passes
+            VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+            mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.memoryBarrierCount = 1;
+            dep.pMemoryBarriers = &mb;
+            vkCmdPipelineBarrier2(cmd, &dep);
+        }
         if (timestamps) {
             vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, timestamps, slot * 2 + 1);
             timed[slot] = true;
@@ -2986,6 +3070,7 @@ struct Renderer::Impl {
             s.states.destroy(gpu);
             s.staging.destroy(gpu);
             s.motion_states.destroy(gpu);
+            s.peeks.destroy(gpu);
             vkDestroyDescriptorPool(gpu.device, s.descriptors, nullptr);
             for (VkDescriptorPool more : s.more_descriptors) vkDestroyDescriptorPool(gpu.device, more, nullptr);
             vkDestroyFence(gpu.device, s.fence, nullptr);

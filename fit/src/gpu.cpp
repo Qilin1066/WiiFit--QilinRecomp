@@ -1085,13 +1085,17 @@ void dff_note_memory(uint32_t physical, uint32_t size) {
 namespace {
 // CPU reads of the EFB's depth (GXPeekZ: 0xC8400000 | y << 12 | x << 2, console pixels). Wii
 // Sports Resort reads it after a draw done (802A830C, as the skydive begins: the depth at a
-// light's projected point, for its flare). The EFB is the renderer's, a frame or two behind, so
-// the answer is "far": nothing in front (logged once).
+// light's projected point, for its flare), and Wii Fit for its lens flare (801BA38C). The EFB is
+// the renderer's, a frame or two behind: the decoder catches up, the read is kept in the frame
+// being recorded for the renderer to make, and the answer is the depth this read found in the
+// latest frame drawn (far until there is one: recorder.hpp's peek_depth).
 uint32_t peek_z_read(Cpu& c, uint32_t a, unsigned size) {
     if (size != 4) rt::fatal(&c, "a %u-byte read of the EFB's depth at %08X", size, a);
+    const uint32_t x = (a >> 2) & 0x3FFu, y = (a >> 12) & 0x3FFu;
     static bool said = false;
-    if (!said) said = true, rt::log("gpu: the game reads the EFB's depth (first at %u,%u): far", (a >> 2) & 0x3FFu, (a >> 12) & 0x3FFu);
-    return 0x00FFFFFFu;
+    if (!said) said = true, rt::log("gpu: the game reads the EFB's depth (first at %u,%u), from the frames drawn", x, y);
+    catch_up_gpu_now();
+    return gx::peek_depth(x, y);
 }
 void peek_z_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
     rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X: pokes aren't modelled", size, v, a);

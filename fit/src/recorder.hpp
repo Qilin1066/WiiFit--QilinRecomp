@@ -4,9 +4,12 @@
 
 #include <atomic>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace fit::gx {
+
+struct Peek;  // gx.hpp
 
 // The command processor's, XF's and BP's registers as gpu.cpp keeps them.
 struct Registers {
@@ -40,6 +43,14 @@ void record_copy(const Registers& r, uint32_t command);
 void record_pixel_format(uint32_t from, uint32_t to);
 // BP 0x65: a palette load.
 void record_tlut_load(const Registers& r, uint32_t command);
+
+// GXPeekZ at console pixel (x, y), on the guest's side once the decoder has caught up: the
+// renderer draws frames a frame or two behind, so the answer is what this same read gave in the
+// latest frame drawn that made it (the same peek in order, at about the same pixel), else far
+// (0xFFFFFF). The read is kept in the frame being recorded, for the renderer to make.
+uint32_t peek_depth(uint32_t x, uint32_t y);
+// The renderer's side: the depths (24-bit) at a drawn frame's peeks, by its serial.
+void peeks_drawn(uint64_t serial, const Peek* peeks, const uint32_t* depths, size_t count);
 
 // Counters for the five-second stats line, since boot. The main thread
 // writes rendered, render_ns, gpu_wait_ns, gpu_textures, gpu_spares and
