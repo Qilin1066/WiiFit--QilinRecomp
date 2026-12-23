@@ -11,7 +11,8 @@ constexpr uint8_t kLanguages[] = {1, 3, 4};  // English, French, Spanish
 
 // Pictures between frames (mtxtag.cpp): the 3D models' and the Miis' matrix loads, under NW4R g3d's
 // current camera (G3DState::GetCameraMtxPtr, 800448C4: 48-byte matrices from 805F65F4, numbered by
-// the u16 at 805F65C2). Layouts, the home menu, effects and the game's own 2D are left untagged.
+// the u16 at 805F65C2), and the 2D layouts' panes (NW4R lyt's and the HOME Menu's) as flat drawing.
+// Effects and the game's own 2D are left untagged.
 constexpr MatrixSite kMatrixSites[] = {
     // G3DState::LoadResShpPrimitive (80044038): a shape's one matrix; the shape (r24) points at its data.
     {.lr = 0x8004413Cu, .reg = 24, .field = 0, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x805F65F4u,
@@ -24,6 +25,11 @@ constexpr MatrixSite kMatrixSites[] = {
      .view_stride = 48},
     {.lr = 0x8017C73Cu, .reg = 30, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x805F65F4u, .view_index = 0x805F65C2u,
      .view_stride = 48},
+    // lyt::Pane::LoadMtx (800590A8) and the HOME Menu's (8016D654): a pane's global matrix, loaded
+    // from the pane (r3 = the pane + 132) or, multiplied by the DrawInfo's view, from the stack (all
+    // such panes one kind, paired in their drawing order).
+    {.lr = 0x8005918Cu, .reg = 3, .view = MatrixSite::View::kFlat},
+    {.lr = 0x8016D740u, .reg = 3, .view = MatrixSite::View::kFlat},
 };
 
 constexpr Program kPrograms[] = {

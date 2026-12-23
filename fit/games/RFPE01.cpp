@@ -23,6 +23,12 @@ constexpr MatrixSite kMatrixSites[] = {
      .view_stride = 48},
     {.lr = 0x8018EB6Cu, .reg = 30, .view = MatrixSite::View::kIndexed3x4At, .view_at = 0x80775628u, .view_index = 0x807755F6u,
      .view_stride = 48},
+    // The 2D layouts as flat drawing: lyt::Pane::LoadMtx (8005E840: r3 the pane + 132, or the
+    // stack), lyt::TextBox::LoadMtx (80061750: always the stack, so text boxes pair in drawing
+    // order) and the HOME Menu's Pane::LoadMtx (8017A750).
+    {.lr = 0x8005E880u, .reg = 3, .view = MatrixSite::View::kFlat},
+    {.lr = 0x800617BCu, .reg = 3, .view = MatrixSite::View::kFlat},
+    {.lr = 0x8017A83Cu, .reg = 3, .view = MatrixSite::View::kFlat},
 };
 
 constexpr Program kPrograms[] = {

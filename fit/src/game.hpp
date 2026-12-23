@@ -104,6 +104,7 @@ struct MatrixSite {
         k3x4At,         // GX's 3x4 at view_at
         kCallerStack,   // GX's 3x4 at the caller's r1 + view_at
         kIndexed3x4At,  // GX's 3x4 at view_at + view_stride * the u16 at view_index (one of an engine's cameras)
+        kFlat,          // none: the identity, the matrix already in the screen's units (a 2D layout's panes)
     };
     uint32_t lr;         // the return address
     uint8_t reg = 0;     // the register that tells which thing (0: none; loads pair by their order)

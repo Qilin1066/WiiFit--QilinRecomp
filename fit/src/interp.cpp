@@ -30,6 +30,19 @@ bool scene_projection(const float p[4][4], const gx::Frame& f, uint16_t view) {
     return std::memcmp(values, v.projection, sizeof values) == 0;
 }
 
+// A flat view (mtxtag.cpp's kFlat: a layout's panes, the HOME Menu's): the identity, no
+// perspective under it. Its loads are already in the screen's units.
+bool flat_view(const gx::View& v) {
+    static constexpr float kIdentity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    return !v.has_projection && std::memcmp(v.m, kIdentity, sizeof kIdentity) == 0;
+}
+// An orthographic projection (GX's: w is 1 whatever the point).
+bool flat_projection(const float p[4][4]) { return p[3][0] == 0 && p[3][1] == 0 && p[3][2] == 0 && p[3][3] == 1; }
+// The depth a flat view stands in with for the jump rule (kJump below): a pane moving more than 128
+// of a layout's units (a fifth of its 608-wide screen) in a tick has jumped, or is the n-th
+// pane of another kind than it was.
+constexpr float kFlatDepth = 16384.0f;
+
 // ---- small matrix maths
 
 void multiply(const float a[12], const float b[12], float out[12]) {  // a after b
@@ -167,6 +180,29 @@ void blend_matrix(const float a[12], const float b[12], float t, float out[12]) 
 // loads pair and why the rest don't, how far views and models move in a tick as a share of the
 // view's depth (the cut and jump rules are in those units), and the tags that pair worst.
 namespace {
+// Untagged loads by their caller (mtxtag.cpp's note_untagged, the guest's drawing thread), read at
+// each flush: which of the loader's call sites draw the most that is never blended. A small open
+// table of return addresses; one that finds it full is counted as "other".
+struct UntaggedCallers {
+    static constexpr unsigned kSlots = 128;
+    std::atomic<uint32_t> lr[kSlots] = {}, count[kSlots] = {};
+    std::atomic<uint32_t> other{0};
+    void note(uint32_t at) {
+        for (unsigned i = 0, h = (at >> 2) * 2654435761u; i < kSlots; ++i) {
+            const unsigned k = (h + i) % kSlots;
+            uint32_t seen = lr[k].load(std::memory_order_relaxed);
+            if (seen == 0 && lr[k].compare_exchange_strong(seen, at, std::memory_order_relaxed)) seen = at;
+            if (seen == at) {
+                count[k].fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+        }
+        other.fetch_add(1, std::memory_order_relaxed);
+    }
+};
+UntaggedCallers g_untagged_callers;
+bool g_probe_on = false;
+
 struct Probe {
     FILE* out = nullptr;
     uint64_t frames = 0, blendable = 0, loads = 0, paired = 0, jumped = 0, fresh = 0, miscounted = 0, other_view = 0, untagged = 0,
@@ -218,6 +254,17 @@ struct Probe {
                          (worst[i].first & 1) ? "indexed" : (worst[i].first & 2) ? "caller" : "packet", t.paired, t.miscounted, t.fresh, t.jumped);
         }
         std::fprintf(out, "  %llu tags in all\n", (unsigned long long)tags.size());
+        // The loader's untagged callers that load the most (their counts reset with each flush).
+        std::vector<std::pair<uint32_t, uint32_t>> callers;
+        for (unsigned i = 0; i < UntaggedCallers::kSlots; ++i)
+            if (const uint32_t n = g_untagged_callers.count[i].exchange(0, std::memory_order_relaxed))
+                callers.push_back({n, g_untagged_callers.lr[i].load(std::memory_order_relaxed)});
+        std::sort(callers.begin(), callers.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t i = 0; i < callers.size() && i < 12; ++i)
+            std::fprintf(out, "  untagged loader call returning to %08X: %.1f a frame\n", callers[i].second,
+                         double(callers[i].first) / double(frames));
+        if (const uint32_t n = g_untagged_callers.other.exchange(0, std::memory_order_relaxed))
+            std::fprintf(out, "  untagged loader calls from other places: %.1f a frame\n", double(n) / double(frames));
         std::fflush(out);
         const auto keep = out;
         *this = Probe{};
@@ -230,9 +277,14 @@ Probe* const g_probe = [] () -> Probe* {
     if (!f) return nullptr;
     auto* p = new Probe;
     p->out = f;
+    g_probe_on = true;
     return p;
 }();
 }  // namespace
+
+void note_untagged(uint32_t lr) {
+    if (g_probe_on) g_untagged_callers.note(lr);
+}
 
 // ---- pairing
 
@@ -297,7 +349,8 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         for (int i = 0; i < 3; ++i) vp.from.t[i] = eye_a[4 * i + 3], vp.to.t[i] = vp.inverse[4 * i + 3];  // the eyes, not the translations
         // A cut: a turn of more than 60 degrees in a tick, or the eye moving far beyond its last
         // step and beyond a hundredth of the view's depth. Then this view isn't blended.
-        const float far_z = b.has_projection && b.projection[4] != 0 ? std::fabs(b.projection[5] / b.projection[4]) : 0.0f;
+        vp.flat = flat_view(a) && flat_view(b);
+        const float far_z = vp.flat ? kFlatDepth : b.has_projection && b.projection[4] != 0 ? std::fabs(b.projection[5] / b.projection[4]) : 0.0f;
         float step = 0;
         for (int i = 0; i < 3; ++i) step += (vp.to.t[i] - vp.from.t[i]) * (vp.to.t[i] - vp.from.t[i]);
         step = std::sqrt(step);
@@ -366,7 +419,8 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
                 multiply(inverse0, l0->mv, m0);
                 // A jump (a rescue, a cannon, an item changing hands): more than a fiftieth of the
                 // view's depth in a tick. It keeps its new place.
-                const float far_z = vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f;
+                const float far_z = vp.flat ? kFlatDepth
+                                    : vp.has_projection && vp.projection[1][4] != 0 ? std::fabs(vp.projection[1][5] / vp.projection[1][4]) : 0.0f;
                 float moved = 0;
                 for (int k = 0; k < 3; ++k) moved += (m1[4 * k + 3] - m0[4 * k + 3]) * (m1[4 * k + 3] - m0[4 * k + 3]);
                 if (g_probe && far_z > 0) ++g_probe->model_move[Probe::bucket(std::sqrt(moved) / far_z)];
@@ -412,7 +466,9 @@ void Blender::pair_textures(const gx::Frame& prev, const gx::Frame& cur) {
     const auto perspective = [](const gx::Frame& f, size_t i) {
         float p[4][4];  // (the projection alone: the frame keeps its states as blocks)
         f.states.read(i, offsetof(gx::State, projection), p, sizeof p);
-        return scene_projection(p, f, f.state_info[i].view);
+        // (And a layout's materials under its flat view: a scrolling background's texture.)
+        const uint16_t view = f.state_info[i].view;
+        return scene_projection(p, f, view) || (view < f.views.size() && flat_view(f.views[view]) && flat_projection(p));
     };
     for (size_t i = 0; i < prev.state_info.size(); ++i) {
         if (!perspective(prev, i)) continue;
@@ -534,7 +590,10 @@ void Blender::states(const gx::Frame& cur, float phase, gx::State* out) {
         cur.states.resolve(i, was);
         gx::State& s = out[i];
         const gx::StateInfo& info = cur.state_info[i];
-        if (!scene_projection(was.projection, cur, info.view)) continue;  // flat drawing and separate perspective UI keep their own transforms
+        // Flat drawing and separate perspective UI keep their own transforms, but for a flat view's
+        // own (a layout's panes under their orthographic projection).
+        const bool flat = info.view < views && views_[info.view].flat && views_[info.view].blend && flat_projection(was.projection);
+        if (!flat && !scene_projection(was.projection, cur, info.view)) continue;
         for (unsigned slot = 0; slot < gx::kMatrixSlots; ++slot) {
             const uint32_t l = info.load[slot];
             if (l == gx::kNoLoad || prepared_[l].how == 0) continue;

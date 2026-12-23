@@ -356,9 +356,60 @@ void callback_handoff() {
     hud::set_widening_source(nullptr);
     hud::set_follows_world(nullptr);
 }
+// A 2D layout's panes (mtxtag.cpp's flat sites): the identity as their view, an orthographic
+// projection; a pane sliding in moves part of the way, one that leaps (another pane in its place)
+// keeps where the newer frame has it, and a flat state not under the flat view keeps its own.
+void add_pane(gx::Frame& f, uint16_t view, uint32_t id, float x) {
+    gx::Load l{};
+    l.tag = 0x80059188u | 2u;
+    l.id = id;
+    l.view = view;
+    identity(l.mv);
+    l.mv[3] = x;
+    gx::State s{};
+    std::memcpy(s.posmtx, l.mv, sizeof l.mv);
+    s.projection[0][0] = 2.0f / 608, s.projection[1][1] = 2.0f / 456, s.projection[2][2] = 1, s.projection[3][3] = 1;
+    gx::Draw d{};
+    d.state = uint32_t(f.states.size());
+    d.direct = 1;
+    d.index_count = 3;
+    d.first_index = uint32_t(f.vertices.size());
+    d.viewport[2] = 640, d.viewport[3] = 480;
+    d.scissor[2] = 640, d.scissor[3] = 480;
+    f.vertices.resize(f.vertices.size() + 3);
+    f.state_info.push_back(info(view, uint32_t(f.loads.size())));
+    f.loads.push_back(l);
+    f.states.push_back(s);
+    f.packets.push_back({gx::Packet::kDraw, uint32_t(f.draws.size())});
+    f.draws.push_back(d);
+}
+void flat_layouts() {
+    gx::Frame prev, cur;
+    for (gx::Frame* f : {&prev, &cur}) {
+        gx::View v{};
+        identity(v.m);
+        f->views.push_back(v);  // no perspective: flat
+    }
+    add_pane(prev, 0, 1, -100), add_pane(cur, 0, 1, -60);  // sliding in: 40 units a tick
+    add_pane(prev, 0, 2, 0), add_pane(cur, 0, 2, 300);     // 300 units: a leap
+    add_hud(prev), add_hud(cur);                           // untagged flat drawing
+    interp::Blender b;
+    check(b.pair(prev, cur), "a layout's panes pair under the flat view");
+    check(b.counts().paired == 1 && b.counts().jumped == 1, "a pane leaping across the screen isn't blended");
+    std::vector<gx::State> out(cur.states.size());
+    b.states(cur, 0.5f, out.data());
+    check(std::fabs(out[0].posmtx[0][3] + 80.0f) < 1e-3f, "a sliding pane is drawn halfway between its two places");
+    check(out[1].posmtx[0][3] == 300.0f, "the leaping pane is where the newer frame has it");
+    gx::State hud{};
+    cur.states.resolve(2, hud);
+    check(std::memcmp(&hud, &out[2], sizeof hud) == 0, "flat drawing outside the layout keeps its own matrices");
+    b.states(cur, 1.0f, out.data());
+    check(out[0].posmtx[0][3] == -60.0f, "phase one is the newer frame exactly");
+}
 }  // namespace
 
 int main() {
+    flat_layouts();
     widened_interpolation();
     independent_views();
     texture_materials();

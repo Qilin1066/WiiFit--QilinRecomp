@@ -111,6 +111,7 @@ private:
     std::vector<uint8_t> matched_loads_;
     struct ViewPair {
         bool blend;
+        bool flat;          // the identity with no perspective: a layout's (screen units)
         Pose from, to;      // the camera: rotation and eye position
         float inverse[12];  // of the newer view
         float projection[2][6];
@@ -124,6 +125,10 @@ private:
     std::vector<float> blended_;      // scratch: twelve floats a load, then a view
     Counts counts_;
 };
+
+// FIT_INTERP_LOG: a load by the matrix loader from a call site with no tag (mtxtag.cpp), by its
+// return address; the log names the callers that load the most. Nothing without the log.
+void note_untagged(uint32_t lr);
 
 // The maths, for the tests: `out` = `a` towards `b` by t, as rotation, scale
 // and translation apart (three rows of four).

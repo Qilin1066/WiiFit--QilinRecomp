@@ -64,11 +64,15 @@ void GXLoadPosMtxImm(Cpu& c) {
             view_of_3x4(s.view_at + uint32_t(s.view_stride) * n, view);
             break;
         }
+        case MatrixSite::View::kFlat:
+            for (unsigned i = 0; i < 12; ++i) view[i] = i % 5 == 0 ? 1.0f : 0.0f;
+            break;
         }
         const uint32_t id = s.reg == 0 ? 0u : s.field < 0 ? c.r[s.reg] : rt::peek32(c.r[s.reg] + uint32_t(int32_t(s.field)));
         // Who called, bit 1 set: one call site is one kind of thing drawn.
         return load_position_matrix(c, matrix, xf_address, (c.lr & ~3u) | 2u, view, id);
     }
+    interp::note_untagged(c.lr);
     load_position_matrix(c, matrix, xf_address, 0, nullptr);  // untagged: never blended
 }
 
