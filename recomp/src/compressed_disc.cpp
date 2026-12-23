@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <condition_variable>
 #include <mutex>
+#include <set>
 #include <utility>
 
 #include <LzmaDec.h>  // the LZMA SDK's decoder (libchdr's copy): LZMA, and LZMA2's chunks below
@@ -337,6 +339,8 @@ struct Image::Impl {
         uint64_t used = 0;
     };
     mutable std::mutex mutex;
+    mutable std::condition_variable loaded;  // a group being decompressed is done (or failed)
+    mutable std::set<uint32_t> loading;      // groups being decompressed now, by one thread each
     mutable std::vector<Cached> cache;
     mutable uint64_t tick = 0;
 
@@ -499,29 +503,37 @@ struct Image::Impl {
         return out;
     }
 
-    // A group (or GCZ block), from the cache or decompressed now. Two threads
-    // wanting the same one may both decompress it: the work is not shared.
+    // A group (or GCZ block), from the cache or decompressed now. A thread wanting one that another
+    // is decompressing waits for it: the extraction's workers copy neighbouring small files, which
+    // share a group, and each decompressed the same 2 MB group again (eight times over with eight).
     Result<Chunk> chunk(uint32_t index) const {
         {
-            const std::lock_guard lock(mutex);
-            for (Cached& c : cache)
-                if (c.key == index) {
-                    c.used = ++tick;
-                    return c.data;
-                }
+            std::unique_lock lock(mutex);
+            for (;;) {
+                for (Cached& c : cache)
+                    if (c.key == index) {
+                        c.used = ++tick;
+                        return c.data;
+                    }
+                if (!loading.contains(index)) break;
+                loaded.wait(lock);
+            }
+            loading.insert(index);
         }
-        auto loaded = format == Format::gcz ? load_block(index) : load_group(index);
-        if (!loaded) return loaded;
+        auto result = format == Format::gcz ? load_block(index) : load_group(index);
         const std::lock_guard lock(mutex);
-        uint64_t bytes = (*loaded)->size();
+        loading.erase(index);
+        loaded.notify_all();  // (a failure too: a waiting thread then tries it itself, and says why)
+        if (!result) return result;
+        uint64_t bytes = (*result)->size();
         for (const Cached& c : cache) bytes += c.data->size();
         while (!cache.empty() && (cache.size() >= kCacheEntries || bytes > kCacheBytes)) {
             const auto oldest = std::ranges::min_element(cache, {}, &Cached::used);
             bytes -= oldest->data->size();
             cache.erase(oldest);
         }
-        cache.push_back(Cached{index, *loaded, ++tick});
-        return loaded;
+        cache.push_back(Cached{index, *result, ++tick});
+        return result;
     }
 
     // From areas of groups: what lies outside them reads as zero.

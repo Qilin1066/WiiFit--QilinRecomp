@@ -360,9 +360,23 @@ void DVDInit(Cpu&) { load_fst(); }
 // information's 0x80000038). Its CNT library walks the table itself.
 void DVDGetFSTLocation(Cpu& c) { c.r[3] = rt::peek32(0x80000038u); }
 
+// A path the game names, read no further than the console's memory and a length no disc's paths
+// reach: an unterminated string (or a bad pointer) read on into the host's memory. None found: -1.
+int32_t guest_path_entry(uint32_t at) {
+    std::string path;
+    for (uint32_t i = 0; i < 1024; ++i) {
+        const uint32_t a = (at + i) & 0x3FFFFFFFu;
+        if (!(a < 0x01800000u || (a >= 0x10000000u && a < 0x14000000u))) return -1;
+        const char ch = static_cast<char>(*rt::guest_ptr(at + i));
+        if (!ch) return path_to_entry(path);
+        path += ch;
+    }
+    return -1;
+}
+
 void DVDConvertPathToEntrynum(Cpu& c) {
     load_fst();
-    c.r[3] = static_cast<uint32_t>(path_to_entry(reinterpret_cast<const char*>(rt::guest_ptr(c.r[3]))));
+    c.r[3] = static_cast<uint32_t>(guest_path_entry(c.r[3]));
 }
 
 void DVDFastOpen(Cpu& c) {  // (entrynum, fileInfo) -> TRUE, or FALSE for a directory or a bad number
@@ -383,7 +397,7 @@ void DVDFastOpen(Cpu& c) {  // (entrynum, fileInfo) -> TRUE, or FALSE for a dire
 
 void DVDOpen(Cpu& c) {  // (path, fileInfo) -> TRUE, or FALSE if there's no such file
     load_fst();
-    const int32_t n = path_to_entry(reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])));
+    const int32_t n = guest_path_entry(c.r[3]);
     c.r[3] = n < 0 ? 0 : static_cast<uint32_t>(n);
     DVDFastOpen(c);
 }

@@ -34,6 +34,12 @@ namespace fit {
 void post_interrupt(std::function<void(rt::Cpu&)> fn) { pending.push_back(std::move(fn)); }
 void guest_callback(rt::Cpu&, uint32_t, uint32_t result, uint32_t) { ++callbacks; last_callback_result = result; }
 void io_wait(rt::Cpu&, uint64_t ticks) { waited += ticks; }
+// The guest's clock, moved by the test, and the NAND's timer source (its replies still due).
+uint64_t now_ticks = 0;
+std::function<void()> nand_poll;
+uint64_t time_base() { return now_ticks; }
+void note_deadline(uint64_t) {}
+void add_timer_source(std::function<void()> poll, std::function<uint64_t()>, bool) { nand_poll = std::move(poll); }
 }
 int main() {
     // A data folder named outside the system's code page (Japanese, accents),
@@ -178,6 +184,29 @@ int main() {
     check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 32) == 8 &&
           std::memcmp(rt::guest_ptr(buffer), "new-save", 8) == 0, "short read at EOF returns bytes, not an error");
     call("NANDClose", info);
+    {
+        // An asynchronous write is told when the flash would have written it, and a close asked for
+        // after it is told after it, as IOS answers in order.
+        for (auto& fn : pending) fn(cpu);
+        pending.clear();
+        check(call("NANDOpen", path, info, 3) == 0, "open for an asynchronous write");
+        std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
+        check(call("NANDWriteAsync", info, buffer, 8, 0x80001234u, block) == 0 && pending.empty(), "an asynchronous write waits for the flash");
+        check(call("NANDCloseAsync", info, 0x80001234u, block) == 0 && pending.empty(), "and a close after it waits behind it");
+        if (fit::nand_poll) fit::nand_poll();
+        check(pending.empty(), "neither is told before the write's time");
+        fit::now_ticks += fit::kTimerHz;  // a second on
+        if (fit::nand_poll) fit::nand_poll();
+        check(pending.size() == 2, "both told, in order, once it's passed");
+        const unsigned before = callbacks;
+        for (auto& fn : pending) fn(cpu);
+        pending.clear();
+        check(callbacks == before + 2 && last_callback_result == 0, "the close's OK last");
+        constexpr uint32_t outside = 0x30000000u;  // no memory there
+        check(call("NANDGetHomeDir", outside) == -8 && call("NANDGetType", path, outside) == -8,
+              "answers into a buffer outside memory are refused");
+        check(call("NANDPrivateGetStatus", path, result) == 0, "the private status call is answered");
+    }
 #if !defined(_WIN32)
     // Simulate a full/limited filesystem after a safe copy has been opened.
     // A later successful close must not commit a partially written copy.

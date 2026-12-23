@@ -222,15 +222,24 @@ public final class LauncherActivity extends Activity {
             : imported == 0 ? "Choose your game's folder to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
         choose.setText(imported == 0 ? "Choose game folder" : DeviceBuild.installed(this) ? "Add or change a game folder" : "Change game folder");
     }
+    // The screen stays on while a game builds (tens of minutes on a phone): with it off, the system
+    // slows a screen-off app to a crawl or ends it, and the build stopped part-way. (Its compiled files
+    // are kept, so a build started again carries on: DeviceBuild.compileAll.)
+    private void keepScreenOn(boolean on) {
+        if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     private void buildGame(String game) {
         copying = true;
         update();
+        keepScreenOn(true);
         new Thread(() -> {
             try {
                 DeviceBuild.build(this, game, value -> runOnUiThread(() -> status.setText(value)));
-                runOnUiThread(() -> { copying = false; update(); });
+                runOnUiThread(() -> { keepScreenOn(false); copying = false; update(); });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    keepScreenOn(false);
                     copying = false;
                     update();
                     message("Could not build the game", reason(e));
@@ -304,12 +313,33 @@ public final class LauncherActivity extends Activity {
             runOnUiThread(() -> status.setText("Checking which game it is…"));
             DeviceBuild.identifyEarly(this, image);
             runOnUiThread(() -> status.setText("Unpacking the disc image…"));
-            int code = DeviceBuild.start(this, discs(this).toPath(), "Disc unpack",
-                java.util.List.of(DeviceBuild.tool(this, "qilin_lift").getPath(), "extract", image.getPath(), "--out", temporary.getPath()), null);
-            if (code == 4)
+            // The unpacker's own words kept apart from the log, so that the player is told why it stopped:
+            // every exit 4 was called an encrypted image, and a newer RVZ version or a Japanese disc's
+            // names (which it also can't unpack here) were explained wrongly.
+            File said = new File(discs(this), "disc-unpack.txt");
+            int code;
+            String message = "";
+            try {
+                code = DeviceBuild.start(this, discs(this).toPath(), "Disc unpack",
+                    java.util.List.of(DeviceBuild.tool(this, "qilin_lift").getPath(), "extract", image.getPath(), "--out", temporary.getPath()),
+                    null, said);
+                if (said.isFile()) {
+                    message = new String(java.nio.file.Files.readAllBytes(said.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+                    DeviceBuild.appendLog(this, "\nDisc unpack\n" + message + "\n");
+                }
+            } finally {
+                if (said.exists() && !said.delete()) Log.w("QilinImport", "Cannot remove the unpacker's message");
+            }
+            int lastLine = message.lastIndexOf('\n');
+            String reason = lastLine >= 0 ? message.substring(lastLine + 1) : message;
+            if (code == 4 && reason.contains("encrypted"))
                 throw new IOException("This disc image keeps the game encrypted (an .iso, .wbfs or .ciso of a retail disc), which this phone "
                     + "can't read. Convert it to .rvz in Dolphin on a PC (right-click the game, Convert File, RVZ) and choose that.");
-            if (code != 0) throw new IOException("The disc image couldn't be unpacked (" + code + "). See the build log.");
+            if (code == 4)
+                throw new IOException((reason.isEmpty() ? "This disc image can't be unpacked on the phone." : reason)
+                    + " On a PC, extract the disc with Dolphin (or convert it to .rvz) and choose that instead.");
+            if (code != 0)
+                throw new IOException(reason.isEmpty() ? "The disc image couldn't be unpacked (" + code + "). See the build log." : reason);
             return temporary;
         } finally {
             if (image.exists() && !image.delete()) Log.w("QilinImport", "Cannot remove the copied disc image");

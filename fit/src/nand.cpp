@@ -305,6 +305,8 @@ fs::path safe_copy(const fs::path& target, size_t fd) {
     return g_root / "tmp" / name;
 }
 
+void poll_replies();
+uint64_t replies_deadline();
 void init_root() {
     if (!g_root.empty()) return;
     g_root = qilin::host::user_folder() / "nand";
@@ -328,16 +330,60 @@ void init_root() {
         fs::remove_all(leftover, removed);
     }
     rt::log("saves: %s", qilin::utf8_path(g_root).c_str());
+    add_timer_source(poll_replies, replies_deadline);
     mii::prepare(g_root, qilin::host::user_folder(), mii::shared_folder(), [](const std::string& line) { rt::log("%s", line.c_str()); });
 }
 
 void reply(Cpu& c, int32_t result) { c.r[3] = static_cast<uint32_t>(result); }
-// An asynchronous call: the result goes to cb(result, block), as an interrupt.
-void reply_async(Cpu& c, int32_t result, uint32_t cb, uint32_t block) {
-    rt::poke32(block + 4, cb);
-    post_interrupt([result, cb, block](Cpu& cc) { guest_callback(cc, cb, static_cast<uint32_t>(result), block); });
-    c.r[3] = static_cast<uint32_t>(kOk);
+// Asynchronous replies still due: IOS answers a title's requests in the order they were made, each
+// when its work is done (a write takes the flash's time, write_ticks). A write's callback came at the
+// next safe point, as soon as a read's, and a close made after it was told before the write.
+struct DueReply {
+    uint64_t at;  // time_base() when it's told
+    int32_t result;
+    uint32_t cb, block;
+};
+std::mutex g_due_lock;
+std::vector<DueReply> g_due;  // in the order they were made, `at` never decreasing
+void post_reply(const DueReply& r) {
+    post_interrupt([r](Cpu& cc) { guest_callback(cc, r.cb, static_cast<uint32_t>(r.result), r.block); });
 }
+void poll_replies() {
+    std::vector<DueReply> ready;
+    {
+        const std::lock_guard lock(g_due_lock);
+        if (g_due.empty()) return;
+        const uint64_t now = time_base();
+        size_t n = 0;
+        while (n < g_due.size() && g_due[n].at <= now) ++n;
+        ready.assign(g_due.begin(), g_due.begin() + static_cast<std::ptrdiff_t>(n));
+        g_due.erase(g_due.begin(), g_due.begin() + static_cast<std::ptrdiff_t>(n));
+    }
+    for (const DueReply& r : ready) post_reply(r);
+}
+uint64_t replies_deadline() {
+    const std::lock_guard lock(g_due_lock);
+    return g_due.empty() ? UINT64_MAX : g_due.front().at;
+}
+// An asynchronous call: the result goes to cb(result, block), as an interrupt, `ticks` from now and
+// after every reply asked for before it.
+void reply_async(Cpu& c, int32_t result, uint32_t cb, uint32_t block, uint64_t ticks = 0) {
+    rt::poke32(block + 4, cb);
+    c.r[3] = static_cast<uint32_t>(kOk);
+    {
+        const std::lock_guard lock(g_due_lock);
+        if (ticks || !g_due.empty()) {
+            const uint64_t at = std::max(time_base() + ticks, g_due.empty() ? 0 : g_due.back().at);
+            g_due.push_back({at, result, cb, block});
+            note_deadline(at);
+            return;
+        }
+    }
+    post_reply({0, result, cb, block});
+}
+// A guest buffer for an answer (a length, a type, a status, a path): one outside the console's
+// memory was written through into the host's.
+bool answer_fits(uint32_t at, uint32_t size) { return at && in_guest_ram(at, size); }
 
 FILE* file_of(uint32_t info) {
     if (!info) return nullptr;
@@ -605,7 +651,7 @@ int32_t do_seek(uint32_t info, int32_t offset, uint32_t whence) {  // 0 start, 1
 }
 int32_t do_length(uint32_t info, uint32_t out) {
     FILE* f = file_of(info);
-    if (!f) return kInvalid;
+    if (!f || !answer_fits(out, 4)) return kInvalid;
     const int64_t at = rt::tell_file(f);
     if (at < 0 || !rt::seek_file(f, 0, SEEK_END)) return kAccess;
     const int64_t size = rt::tell_file(f);
@@ -613,6 +659,8 @@ int32_t do_length(uint32_t info, uint32_t out) {
     rt::poke32(out, static_cast<uint32_t>(size));
     return kOk;
 }
+// The permission and attribute each file or folder was made with this run (NANDGetStatus).
+std::map<std::string, std::pair<uint8_t, uint8_t>> g_made_with;  // absolute path -> (permission, attribute)
 int32_t do_move(const std::string& path, const std::string& dir) {
     if (odd_path(path) || odd_path(dir)) return kInvalid;
     {  // (the new path, the folder and the name, must fit NAND_MAX_PATH too: each was checked alone)
@@ -645,7 +693,21 @@ int32_t do_move(const std::string& path, const std::string& dir) {
     // synced elsewhere: swap_in, as the safe close's), so a power cut just after a save made in /tmp
     // and moved home can't leave it in /tmp, where the game doesn't look for it.
     swap_in(from, to, ec);
-    return ec ? kAccess : kOk;
+    if (ec) return kAccess;
+    // What it was made with goes along (NANDGetStatus of the moved file said the defaults), its
+    // contents' too for a folder.
+    const std::string old_name = absolute(path), new_name = absolute(dir) == "/" ? "/" + last_name(path) : absolute(dir) + "/" + last_name(path);
+    std::vector<std::pair<std::string, std::pair<uint8_t, uint8_t>>> moved;
+    for (auto it = g_made_with.begin(); it != g_made_with.end();) {
+        if (it->first == old_name || it->first.starts_with(old_name + "/")) {
+            moved.emplace_back(new_name + it->first.substr(old_name.size()), it->second);
+            it = g_made_with.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& [name, made] : moved) g_made_with[name] = made;
+    return kOk;
 }
 int32_t do_change_dir(const std::string& path) {
     if (odd_path(path)) return kInvalid;
@@ -687,7 +749,10 @@ void NANDWrite(Cpu& c) {
     io_wait(c, write_ticks(result));
     reply(c, result);
 }
-void NANDWriteAsync(Cpu& c) { reply_async(c, do_write(c.r[3], c.r[4], c.r[5]), c.r[6], c.r[7]); }
+void NANDWriteAsync(Cpu& c) {
+    const int32_t result = do_write(c.r[3], c.r[4], c.r[5]);
+    reply_async(c, result, c.r[6], c.r[7], write_ticks(result));
+}
 void NANDSeek(Cpu& c) { reply(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5])); }       // (info, offset, whence)
 void NANDSeekAsync(Cpu& c) { reply_async(c, do_seek(c.r[3], static_cast<int32_t>(c.r[4]), c.r[5]), c.r[6], c.r[7]); }
 void NANDMove(Cpu& c) { reply(c, do_move(guest_string(c.r[3]), guest_string(c.r[4]))); }           // (path, destDir)
@@ -702,18 +767,18 @@ void NANDCloseAsync(Cpu& c) { reply_async(c, do_close(c.r[3]), c.r[4], c.r[5]); 
 // (path, info, mode, buf, len, cb, block): see the note at the top on "safe".
 void NANDPrivateSafeOpenAsync(Cpu& c) { reply_async(c, do_open(guest_string(c.r[3]), c.r[4], c.r[5], true), c.r[8], c.r[9]); }
 void NANDSafeCloseAsync(Cpu& c) { reply_async(c, do_close(c.r[3]), c.r[4], c.r[5]); }
-void NANDGetHomeDir(Cpu& c) {
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(c.r[3])), home_dir().c_str());
+// (char path[NAND_MAX_PATH]): a buffer outside the console's memory is refused, not written through.
+void copy_path_out(Cpu& c, const std::string& path) {
+    if (!answer_fits(c.r[3], static_cast<uint32_t>(path.size() + 1))) return reply(c, kInvalid);
+    std::memcpy(rt::guest_ptr(c.r[3]), path.c_str(), path.size() + 1);
     reply(c, kOk);
 }
-void NANDGetCurrentDir(Cpu& c) {
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(c.r[3])), g_current.c_str());
-    reply(c, kOk);
-}
+void NANDGetHomeDir(Cpu& c) { copy_path_out(c, home_dir()); }
+void NANDGetCurrentDir(Cpu& c) { copy_path_out(c, g_current); }
 void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 int32_t do_get_type(const std::string& path, uint32_t out) {  // (u8* type): 1 file, 2 directory
-    if (odd_path(path)) return kInvalid;
+    if (odd_path(path) || !answer_fits(out, 1)) return kInvalid;
     const fs::path p = host_path(path);
     std::error_code ec;
     if (!fs::exists(p, ec)) return kNoExists;
@@ -727,9 +792,8 @@ void NANDPrivateGetTypeAsync(Cpu& c) { reply_async(c, do_get_type(guest_string(c
 // (its uid, the first a console gives a disc title), the group the disc's maker code (low memory's
 // 0x80000004); the permission and attribute as the file or folder was made with this run (owner,
 // group and others read and write, no attribute, for one made before).
-std::map<std::string, std::pair<uint8_t, uint8_t>> g_made_with;  // absolute path -> (permission, attribute)
 int32_t do_get_status(const std::string& path, uint32_t out) {
-    if (odd_path(path)) return kInvalid;
+    if (odd_path(path) || !answer_fits(out, 8)) return kInvalid;
     std::error_code ec;
     if (!fs::exists(host_path(path), ec)) return kNoExists;
     uint8_t perm = 0x3F, attr = 0;
@@ -741,6 +805,7 @@ int32_t do_get_status(const std::string& path, uint32_t out) {
     return kOk;
 }
 void NANDGetStatus(Cpu& c) { reply(c, do_get_status(guest_string(c.r[3]), c.r[4])); }  // (path, NANDStatus*)
+// NANDGetStatus by the private API (a path outside the home, the Miis' say): the same answer.
 void NANDPrivateGetStatusAsync(Cpu& c) { reply_async(c, do_get_status(guest_string(c.r[3]), c.r[4]), c.r[5], c.r[6]); }
 int32_t made_with(int32_t result, const std::string& path, uint32_t perm, uint32_t attr) {
     if (result == kOk) g_made_with[absolute(path)] = {uint8_t(perm & 0x3F), uint8_t(attr)};
@@ -750,6 +815,7 @@ int32_t made_with(int32_t result, const std::string& path, uint32_t perm, uint32
 // lines (UTF-16, 32 characters each; an empty one becomes a space).
 void NANDInitBanner(Cpu& c) {
     const uint32_t b = c.r[3];
+    if (!answer_fits(b, 0xF0A0)) return;  // (cleared through into the host's memory)
     std::memset(rt::guest_ptr(b), 0, 0xF0A0);  // sizeof(NANDBanner): 8 icon frames
     rt::poke32(b, 0x5749424Eu);  // 'WIBN'
     rt::poke32(b + 4, c.r[4]);
@@ -781,10 +847,12 @@ uint32_t check_answer(uint32_t blocks) {
     return !ec && room.available / kBlockBytes < blocks ? kSystemFull : 0;
 }
 void NANDCheck(Cpu& c) {
+    if (!answer_fits(c.r[5], 4)) return reply(c, kInvalid);
     rt::poke32(c.r[5], check_answer(c.r[3]));
     reply(c, kOk);
 }
 void NANDCheckAsync(Cpu& c) {
+    if (!answer_fits(c.r[5], 4)) return reply(c, kInvalid);
     rt::poke32(c.r[5], check_answer(c.r[3]));
     reply_async(c, kOk, c.r[6], c.r[7]);
 }
@@ -832,6 +900,7 @@ const Hle kReplacements[] = {
     {"NANDGetType", NANDGetType},
     {"NANDPrivateGetTypeAsync", NANDPrivateGetTypeAsync},
     {"NANDGetStatus", NANDGetStatus},
+    {"NANDPrivateGetStatus", NANDGetStatus},
     {"NANDPrivateGetStatusAsync", NANDPrivateGetStatusAsync},
     {"NANDInitBanner", NANDInitBanner},
     {"NANDCheck", NANDCheck},

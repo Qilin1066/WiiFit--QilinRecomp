@@ -42,6 +42,8 @@ int main(int argc, char** argv) {
     check(ink(' ') == 0 && h[kWidthTable] == 8, "a space: no ink, 8 wide");
     check(ink('A') > 0 && ink('W') > 0 && ink('g') > 0, "letters have ink");
     check(ink(0xE9) > ink('e'), "an e with an acute: the e and its accent");
+    check(ink(0x9A) > ink('s') && ink(0x9E) > ink('z'), "Windows-1252's s and z with a caron: the letter and its caron");
+    check(ink(0x80) == ink('E') && ink(0xA3) == ink('L') && ink(0xB2) == ink('2'), "signs past ASCII drawn as their nearest letter");
     check(cell(0x10) == cell('?') && cell(0x100) == cell('?'), "codes outside the font: the invalid character");
     check(h[kWidthTable + 'i' - 0x20] < h[kWidthTable + 'm' - 0x20], "proportional widths");
     if (argc > 1) {

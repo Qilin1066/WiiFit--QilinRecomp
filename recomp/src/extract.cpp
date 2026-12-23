@@ -17,6 +17,19 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #include "compressed_disc.hpp"
 #include "raw_disc.hpp"
 
@@ -69,7 +82,20 @@ int64_t tell_file(std::FILE* file) {
 }
 
 
-// The image file, read at any offset from any thread.
+// A file's written bytes on the disk itself (fflush, then fsync or _commit): an extraction said done
+// and then a power cut, or a phone's storage pulled, left files of the right size full of nothing.
+bool flush_to_disk(std::FILE* f) {
+    if (std::fflush(f) != 0) return false;
+#if defined(_WIN32)
+    return _commit(_fileno(f)) == 0;
+#else
+    return fsync(fileno(f)) == 0;
+#endif
+}
+
+// The image file, read at any offset from any thread: positional reads (pread, or ReadFile at an
+// offset), so the workers' reads go to the drive side by side. One lock around a seek and a read
+// had them wait on one another, the drive given one request at a time.
 class ImageFile {
 public:
     explicit ImageFile(const fs::path& path) : file_(open_file(path, "rb")) {
@@ -87,15 +113,35 @@ public:
     uint64_t size() const { return size_; }
     bool read(uint64_t offset, std::span<uint8_t> out) {
         if (offset > size_ || out.size() > size_ - offset) return false;
-        const std::lock_guard lock(mutex_);
-        return seek_file(file_, static_cast<int64_t>(offset), SEEK_SET) &&
-               std::fread(out.data(), 1, out.size(), file_) == out.size();
+#if defined(_WIN32)
+        const HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(file_)));
+        if (h == INVALID_HANDLE_VALUE) return false;
+        for (size_t done = 0; done < out.size();) {
+            const uint64_t at = offset + done;
+            OVERLAPPED where{};
+            where.Offset = static_cast<DWORD>(at);
+            where.OffsetHigh = static_cast<DWORD>(at >> 32);
+            const DWORD want = static_cast<DWORD>(std::min<size_t>(out.size() - done, 1u << 30));
+            DWORD got = 0;
+            if (!ReadFile(h, out.data() + done, want, &got, &where) || got == 0) return false;
+            done += got;
+        }
+        return true;
+#else
+        const int fd = fileno(file_);
+        for (size_t done = 0; done < out.size();) {
+            const ssize_t got = pread(fd, out.data() + done, out.size() - done, static_cast<off_t>(offset + done));
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0) return false;
+            done += static_cast<size_t>(got);
+        }
+        return true;
+#endif
     }
 
 private:
     std::FILE* file_ = nullptr;
     uint64_t size_ = 0;
-    std::mutex mutex_;
 };
 
 // Whether an FST name can be a file's name on every host: printable (ASCII, or Windows-1252's letters
@@ -197,7 +243,7 @@ Result<std::vector<Item>> parse_fst(std::span<const uint8_t> fst, unsigned shift
 Result<void> write_file(const fs::path& path, std::span<const uint8_t> bytes) {
     std::FILE* f = open_file(path, "wb");
     if (!f) return fail("can't create " + shown(path) + ": " + std::strerror(errno));
-    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() && flush_to_disk(f);
     if (std::fclose(f) != 0 || !ok) return fail("can't write " + shown(path) + " (is the drive full?)");
     return {};
 }
@@ -220,6 +266,10 @@ Result<void> copy_out(const Reader& read, uint64_t offset, uint64_t size, const 
             return fail("can't write " + shown(path) + " (is the drive full?)");
         }
         done += n;
+    }
+    if (!flush_to_disk(f)) {
+        std::fclose(f);
+        return fail("can't write " + shown(path) + " (is the drive full?)");
     }
     if (std::fclose(f) != 0) return fail("can't write " + shown(path) + " (is the drive full?)");
     return {};

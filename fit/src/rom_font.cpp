@@ -113,9 +113,9 @@ constexpr uint8_t kBasic[95][8] = {
 };
 
 // Accents, drawn in the two empty rows above a small letter.
-enum Accent : uint8_t { kNone, kGrave, kAcute, kCircumflex, kTilde, kDiaeresis, kRing };
+enum Accent : uint8_t { kNone, kGrave, kAcute, kCircumflex, kTilde, kDiaeresis, kRing, kCaron };
 constexpr uint8_t kAccentRows[][2] = {
-    {0x00, 0x00}, {0x06, 0x0C}, {0x18, 0x0C}, {0x0C, 0x12}, {0x26, 0x19}, {0x00, 0x33}, {0x0C, 0x0C},
+    {0x00, 0x00}, {0x06, 0x0C}, {0x18, 0x0C}, {0x0C, 0x12}, {0x26, 0x19}, {0x00, 0x33}, {0x0C, 0x0C}, {0x12, 0x0C},
 };
 
 struct Look {
@@ -128,6 +128,45 @@ struct Look {
 Look look(uint32_t code) {
     if (code >= 0x20 && code < 0x7F) return {char(code), kNone};
     switch (code) {
+        // Windows-1252's letters and signs past Latin-1 (a Mii's or a profile's name from a European
+        // console holds them), and Latin-1's signs: drawn as the nearest letter, as the accented ones
+        // are, not as the box for a character the font hasn't.
+        case 0x80: return {'E', kNone};                         // the euro sign
+        case 0x82: case 0xB8: return {',', kNone};
+        case 0x83: return {'f', kNone};
+        case 0x84: return {'"', kNone};
+        case 0x86: case 0x87: return {'+', kNone};
+        case 0x88: return {'^', kNone};
+        case 0x89: return {'%', kNone};
+        case 0x8A: return {'S', kNone};
+        case 0x8B: return {'<', kNone};
+        case 0x8C: return {'O', kNone};
+        case 0x8E: return {'Z', kNone};
+        case 0x95: return {'*', kNone};
+        case 0x98: return {'~', kNone};
+        case 0x99: return {'T', kNone};
+        case 0x9A: return {'s', kCaron};
+        case 0x9B: return {'>', kNone};
+        case 0x9C: return {'o', kNone};
+        case 0x9E: return {'z', kCaron};
+        case 0x9F: return {'Y', kNone};
+        case 0xA2: return {'c', kNone};
+        case 0xA3: return {'L', kNone};
+        case 0xA4: case 0xA7: return {'*', kNone};
+        case 0xA5: return {'Y', kNone};
+        case 0xA6: return {'|', kNone};
+        case 0xA8: return {'"', kNone};
+        case 0xAA: return {'a', kNone};
+        case 0xAC: case 0xAF: return {'-', kNone};
+        case 0xB1: return {'+', kNone};
+        case 0xB2: return {'2', kNone};
+        case 0xB3: return {'3', kNone};
+        case 0xB4: return {'\'', kNone};
+        case 0xB5: return {'u', kNone};
+        case 0xB6: return {'P', kNone};
+        case 0xB9: return {'1', kNone};
+        case 0xBA: return {'o', kNone};
+        case 0xBC: case 0xBD: case 0xBE: return {'/', kNone};
         case 0x85: case 0xB7: return {'.', kNone};
         case 0x91: case 0x92: return {'\'', kNone};
         case 0x93: case 0x94: return {'"', kNone};

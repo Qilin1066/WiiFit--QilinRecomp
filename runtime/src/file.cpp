@@ -199,8 +199,20 @@ size_t remove_write_leftovers(const std::filesystem::path& folder, std::chrono::
             it.disable_recursion_pending();
             continue;
         }
-        const std::string name = it->path().filename().string();
-        if (!name.starts_with(".qilin.tmp.write.") && !(name.starts_with(".qilin-capture-") && name.ends_with(".part"))) continue;
+        // The name as the system holds it, compared with ASCII: path::string() converts, and throws for a
+        // name it can't (on Windows one outside the ANSI code page before UTF-8 was the process's, or any
+        // with an unpaired UTF-16 half), and the start ended on an uncaught exception over a file in the
+        // data folder (a screenshot, a backup the player put there) that wasn't even a leftover.
+        const auto& name = it->path().filename().native();
+        const auto at = [&name](size_t from, std::string_view ascii) {
+            if (from > name.size() || name.size() - from < ascii.size()) return false;
+            for (size_t k = 0; k < ascii.size(); ++k)
+                if (name[from + k] != static_cast<fs::path::value_type>(ascii[k])) return false;
+            return true;
+        };
+        constexpr std::string_view kPart = ".part";
+        if (!at(0, ".qilin.tmp.write.") && !(at(0, ".qilin-capture-") && name.size() >= kPart.size() && at(name.size() - kPart.size(), kPart)))
+            continue;
         std::error_code e;
         if (!it->is_regular_file(e) || e) continue;
         const auto when = it->last_write_time(e);

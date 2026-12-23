@@ -651,12 +651,20 @@ unsigned import_drops_locked(const fs::path& data_folder, const fs::path& shared
             drops.push_back(drop);
     if (drops.size() == 2) {
         const auto time = [&](const fs::path& p) { std::error_code e; return fs::last_write_time(p, e); };
-        const size_t older = time(drops[0]) > time(drops[1]) ? 1 : 0;
+        // The newer of the two that are Mii databases: a damaged or cut-short newer drop set the good
+        // one aside, and then nothing was imported at all.
+        const auto usable = [](const fs::path& p) {
+            std::vector<uint8_t> d;
+            std::string why;
+            return read_all(p, d) && valid_database(d, why);
+        };
+        const bool usable0 = usable(drops[0]), usable1 = usable(drops[1]);
+        const size_t older = usable0 != usable1 ? (usable0 ? 1 : 0) : time(drops[0]) > time(drops[1]) ? 1 : 0;
         fs::path aside = drops[older];
         aside += ".not-imported";
         qilin::rt::rename_file(drops[older], aside, ec);
         log("Miis: two databases were dropped in (" + qilin::utf8_path(drops[0]) + " and " + qilin::utf8_path(drops[1]) +
-            "): only the newer, " + qilin::utf8_path(drops[1 - older]) + ", is imported" +
+            "): only " + qilin::utf8_path(drops[1 - older]) + (usable0 != usable1 ? ", the one that is a Mii database," : ", the newer,") + " is imported" +
             (ec ? std::string(" (the other can't be renamed, ") + ec.message() + ")" : " (the other is now " + qilin::utf8_path(aside.filename()) + ")"));
         ec.clear();
         drops.erase(drops.begin() + static_cast<std::ptrdiff_t>(older));
