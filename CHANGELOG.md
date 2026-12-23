@@ -13,6 +13,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Graphics: fog range adjustment follows the SDK's table: each entry is the factor on the fog's distance at 32, 64 ... 320 pixels from the centre column (256 = 1), read nearest the centre first. It was read the other way round, at a quarter of its value and against the viewport's width, which left the screen's edges almost unfogged. `fit_render_test` checks it.
 - Graphics: each display list is copied as the game sends the call to it, and the GPU thread draws the copy. The GPU thread can be a frame behind, and a list the game had freed by then (its memory cleared or used again) was read part way through being cleared: entering Step Class once stopped with "unknown command". `FIT_GPU_COPY_LISTS=0` reads them from memory as before.
 
 - Pictures between frames: NW4R G3D's models (most of what both games draw in 3D, hundreds of matrices a frame loaded by index) are drawn under the camera they were worked out under, which G3D's matrix-array setter now marks for the renderer, so they move smoothly at 120 Hz and above instead of standing still between frames.
