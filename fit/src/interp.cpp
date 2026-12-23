@@ -211,7 +211,7 @@ struct Probe {
     double far_sum = 0;
     float far_max = 0, step_max = 0;
     struct Tag {
-        uint32_t paired = 0, miscounted = 0, fresh = 0, jumped = 0;
+        uint32_t paired = 0, miscounted = 0, fresh = 0, jumped = 0, no_view = 0;
     };
     std::unordered_map<uint32_t, Tag> tags;
     static unsigned bucket(float ratio) {  // [2^(i-15), 2^(i-14)); 0 below, 13 above 1/4
@@ -254,6 +254,11 @@ struct Probe {
                          (worst[i].first & 1) ? "indexed" : (worst[i].first & 2) ? "caller" : "packet", t.paired, t.miscounted, t.fresh, t.jumped);
         }
         std::fprintf(out, "  %llu tags in all\n", (unsigned long long)tags.size());
+        // Tagged loads with no view: the frame's views were all taken (recorder.cpp keeps 64), so the
+        // tags that load under the most views of their own show where.
+        std::sort(worst.begin(), worst.end(), [](const auto& a, const auto& b) { return a.second.no_view > b.second.no_view; });
+        for (size_t i = 0; i < worst.size() && i < 8 && worst[i].second.no_view; ++i)
+            std::fprintf(out, "  tag %08X: %.1f loads a frame under no view\n", worst[i].first, double(worst[i].second.no_view) / double(frames));
         // The loader's untagged callers that load the most (their counts reset with each flush).
         std::vector<std::pair<uint32_t, uint32_t>> callers;
         for (unsigned i = 0; i < UntaggedCallers::kSlots; ++i)
@@ -315,6 +320,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         for (const gx::Load& l : cur.loads) {
             g_probe->untagged += l.tag == 0 || l.view == gx::kNoView;
             g_probe->no_view += l.tag != 0 && l.view == gx::kNoView;
+            if (l.tag != 0 && l.view == gx::kNoView) ++g_probe->tags[l.tag].no_view;
         }
         if (prev.views.size() != views) ++g_probe->view_changes;
     }
