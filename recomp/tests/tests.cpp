@@ -2416,6 +2416,14 @@ void test_poll_loops() {
     CHECK(!loop({0x2C1F0000, 0x4082000C, 0x38600001, 0x48000014, 0x80630000, 0x2C030000, 0x4082FFE8}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
+    // lbz r4,0(r5); rlwimi r3,r4,8,16,23; cmplwi r3,0x1234; bne back: r3 carries its other bits from
+    // the pass before (rlwimi reads rA), so a pass depends on the last: not a poll.
+    CHECK(!loop({0x88850000, 0x5083442E, 0x28031234, 0x4082FFF4}));
+    // bne cr1,+8; cmpwi cr1,r3,0 (after lwz r3); lwz r5,0(r6); cmpwi r5,0; beq back: cr1 is read
+    // before this pass sets it, a value from the pass before.
+    CHECK(!loop({0x4086000C, 0x80640000, 0x2C830000, 0x80A60000, 0x2C050000, 0x4182FFEC}));
+    // stw r3,8(r1) at the foot, lhz r4,10(r1) at the head: the halfword is the stored word's.
+    CHECK(!loop({0xA081000A, 0x800DC7B8, 0x7C030378, 0x90610008, 0x2C000000, 0x4082FFEC}));
 }
 
 // Single mode's psq_l and psq_st (rt::psq_load_s, psq_store_s) at a GQR other than GQR0, inline

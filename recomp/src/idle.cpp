@@ -55,6 +55,28 @@ bool simple_effects(const Insn& in, RegEffects& e) {
         }
         first = false;
     }
+    // rlwimi inserts into rA: its first operand is read as well as written (a loop carrying bits
+    // in it from one pass to the next was taken for a poll and idled on every pass).
+    if (n.starts_with("rlwimi")) e.reads |= bit(in.ra());
+    // The condition register's fields.
+    switch (in.op) {
+        case Op::cmp: case Op::cmpi: case Op::cmpl: case Op::cmpli: e.cr_writes |= uint8_t(1u << in.crfd()); break;
+        case Op::andi_rc: case Op::andis_rc: case Op::addic_rc: e.cr_writes |= 1u; break;
+        case Op::mcrf:
+            e.cr_writes |= uint8_t(1u << in.crfd());
+            e.cr_reads |= uint8_t(1u << in.crfs());
+            break;
+        case Op::crand: case Op::crandc: case Op::creqv: case Op::crnand: case Op::crnor: case Op::cror: case Op::crorc:
+        case Op::crxor:
+            e.cr_writes |= uint8_t(1u << (in.rd() >> 2));
+            // (Its own field is read too: one bit is set, the other three pass through.)
+            e.cr_reads |= uint8_t(1u << (in.ra() >> 2) | 1u << (in.rb() >> 2) | 1u << (in.rd() >> 2));
+            break;
+        case Op::mfcr: e.cr_reads = 0xFF; break;
+        default:
+            if ((s.flags & ppc::kRc) && (in.word & 1)) e.cr_writes |= 1u;
+            break;
+    }
     if ((s.flags & ppc::kLoad) && (n.ends_with("u") || n.ends_with("ux"))) {  // update forms write the base
         e.reads |= bit(in.ra());
         e.writes |= bit(in.ra());
@@ -102,6 +124,7 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
     };
     std::vector<Step> body;
     uint32_t expect = target, all_writes = 0;
+    uint8_t all_cr_writes = 0;
     std::set<int32_t> slots_stored;
     bool reads_memory = false;
     for (const auto& [a, in] : insns) {
@@ -122,14 +145,17 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
                 }
                 const uint32_t t = in.branch_target(a);
                 if (t <= a && t != target) return false;  // an inner loop
+                if (in.op == Op::bc && !(in.rd() & 0x10)) x.cr_reads |= uint8_t(1u << (in.ra() >> 2));  // tests BI
                 break;
             }
             default:
                 if (!simple_effects(in, x)) return false;
                 if (ppc::spec(in.op).flags & ppc::kLoad) reads_memory = true;
         }
+        if (in.op == Op::bclr && !(in.rd() & 0x10)) x.cr_reads |= uint8_t(1u << (in.ra() >> 2));
         body.push_back({a, &in, x});
         all_writes |= x.writes;
+        all_cr_writes |= x.cr_writes;
         if (x.stack_store != RegEffects::kNone) slots_stored.insert(x.stack_store);
     }
     if (expect != pc + 4 || !reads_memory) return false;
@@ -141,6 +167,7 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
     struct Defined {
         bool reached = false;
         uint32_t regs = 0;
+        uint8_t cr = 0;
         std::set<int32_t> slots;
     };
     std::vector<Defined> in_state(body.size());
@@ -154,6 +181,7 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
             return;
         }
         s.regs &= d.regs;
+        s.cr &= d.cr;
         std::set<int32_t> both;
         for (int32_t k : s.slots)
             if (d.slots.contains(k)) both.insert(k);
@@ -164,9 +192,16 @@ bool poll_loop(std::span<const std::pair<uint32_t, Insn>> insns, uint32_t target
         const Step& st = body[i];
         Defined d = in_state[i];
         if (st.fx.reads & all_writes & ~d.regs) return false;
+        if (st.fx.cr_reads & all_cr_writes & ~d.cr) return false;
         if (st.fx.stack_load != RegEffects::kNone && slots_stored.contains(st.fx.stack_load) && !d.slots.contains(st.fx.stack_load))
             return false;
+        // A load overlapping a slot stored at another displacement (a halfword of a stored word): the
+        // slots are known by displacement alone, so any such overlap is taken as carried.
+        if (st.fx.stack_load != RegEffects::kNone && !slots_stored.contains(st.fx.stack_load))
+            for (const int32_t stored : slots_stored)
+                if (st.fx.stack_load > stored - 4 && st.fx.stack_load < stored + 4) return false;
         d.regs |= st.fx.writes;
+        d.cr |= st.fx.cr_writes;
         if (st.fx.stack_store != RegEffects::kNone) d.slots.insert(st.fx.stack_store);
         const Insn& in = *st.in;
         bool falls_through = true;

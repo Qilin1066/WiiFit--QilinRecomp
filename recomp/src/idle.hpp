@@ -32,6 +32,9 @@ struct RegEffects {
     // carry values between passes just as registers do.
     static constexpr int32_t kNone = INT32_MIN;
     int32_t stack_load = kNone, stack_store = kNone;
+    // Condition register fields read and written (bit n: CR field n): a compare in one pass read by
+    // a branch at the head of the next carries a value between passes just as a register does.
+    uint8_t cr_reads = 0, cr_writes = 0;
 };
 
 // The GPR effects of a non-branch instruction, or false if it can do more
