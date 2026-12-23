@@ -77,7 +77,14 @@ struct FitSdkAddresses {
 // Objects of the game's engine the runtime reads, in one build: 0 where not
 // known, which leaves what needs it off.
 struct EngineAddresses {
-    uint32_t scene_manager = 0;  // where RPSysSceneMgr's instance pointer is kept (the log's scene lines)
+    uint32_t scene_manager = 0;  // where RPSysSceneMgr's instance pointer is kept (its current scene's ID at +0x18)
+    // The game's table of its scenes, one row a scene: its ID (a word at the row's start), its folder on the
+    // disc ("RPHealthStep/") and its internal title ("Step Class", "Segway"), each a string pointer at the
+    // offsets given. The board's exercise mapping and the Nunchuk follow the scene by it. 0: not known.
+    uint32_t scene_table = 0;
+    uint16_t scene_row = 0;    // the row's size
+    uint16_t scene_count = 0;  // the rows
+    uint8_t scene_folder = 0, scene_title = 0;
 };
 
 // KPAD's channels (inside_kpads), for the aiming height KPADSetSensorHeight

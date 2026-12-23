@@ -95,6 +95,7 @@ private:
     unsigned preset_setting_ = ~0u;
     int preset_cycled_ = -1;
     unsigned stage_changes_ = 0;  // input.hpp's g_stage_changes when last looked at
+    bool scene_nunchuk_ = false;  // the Nunchuk plugged in for the scene (taken out as it ends)
     // A real board's reports as last seen, and when they last moved on (a board whose link stalled).
     uint32_t board_reports_ = 0;
     double board_reports_at_ = -1;

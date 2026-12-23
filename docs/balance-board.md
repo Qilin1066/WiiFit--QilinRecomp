@@ -116,17 +116,25 @@ and kept in the settings). The lean keys, the mouse, a motion controller and the
 (step off, push down, feet, hips, march, jump) work the same in every mapping.
 
 With `board_preset_auto` (on by default; the Controls page's *Each exercise's own mapping*) the stick takes
-each exercise's mapping as the game loads it. Each scene has a name, the same in both games (`RPHealthSki` is
-Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on; `board::stage_preset`),
-and as a scene starts the game opens some of its files: those of its `Stage/<name>/` folder where it has any
-(most exercises' are empty), its language folder's `US/<name>/local.carc` (or `FU/`, `SU/`...), or its
-`Common/<name>/` folder. Wii Fit loads a dozen scenes' `Common` folders at start-up and keeps them; Basic
-Step opens nothing as it starts (Soccer Heading and Hula Hoop, also kept, weren't looked at), so such a scene
-keeps the mapping it finds: F6 or the setting picks its own. The game's own scene, which would cover them, isn't known in either build. A menu's scene gives back the mapping chosen in
-`board_preset`; a shared one changes nothing, and one with no mapping is said once in the log. F6 moves on
-from an exercise's mapping until the next exercise is loaded, without changing the setting. The log says
-each change ("board: RPHealthSki loaded: steer"). `FIT_DISC_LOG=1` logs every file the
-game opens, with the game's time.
+each exercise's mapping as the game starts it. Each scene has a folder name, the same in both games
+(`RPHealthSki` is Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on;
+`board::stage_preset`). The game's scene manager keeps the scene's number (at +0x18), and its scene table
+gives each number its folder and an internal title (game.hpp's `EngineAddresses`: Wii Fit's 31 scenes,
+0x1C to 0x3A, Wii Fit Plus's 52, 0 to 0x33); the mapping follows that (`board::scene_preset`), so it
+covers the scenes that open no file of their own as they start (Basic Step: Wii Fit loads a dozen
+scenes' `Common` folders at start-up and keeps them) and those that share a folder (Wii Fit Plus's Segway
+Circuit is in Island Cycling's, and rides `forward`). The log names each scene ("scene 0x32: RPHealthStep,
+Step Class") and each change of mapping. In a build whose description doesn't know the scene table, the
+files a scene opens as it starts choose it instead: its `Stage/<name>/` folder, its language folder's
+`US/<name>/local.carc` (or `FU/`, `SU/`...), or its `Common/<name>/` folder past start-up. A menu's scene
+gives back the mapping chosen in `board_preset`; a shared or unknown one changes nothing, and one with no
+mapping is said once in the log. F6 moves on from an exercise's mapping until the next exercise starts,
+without changing the setting. `FIT_DISC_LOG=1` logs every file the game opens, with the game's time.
+
+With `nunchuk = game`, the scenes played with the Nunchuk in the other hand (Rhythm Boxing, Rhythm Kung-Fu;
+`board::scene_wants_nunchuk`) get it plugged in as they start, and out again after (one the player plugged in
+stays). The game asks for it first in a scene of its own, the controller check (Wii Fit Plus's 0x11, before
+Rhythm Kung-Fu), which gets it too; Rhythm Kung-Fu had waited there at "Connect the Nunchuk".
 
 | Mapping | For | The left stick |
 |---|---|---|
@@ -141,8 +149,7 @@ game opens, with the game's time.
 | `steps` | Step Basics, Rhythm Kung-Fu, Free Step | towards a foot keeps that foot on, the other off; back steps off |
 | `run` | Jogging, Island Run | forward runs in place, the remote in a pocket |
 
-The mapping can't be chosen by the game's own scene: neither build's description knows where its
-scene is kept, so the player picks it. The Controls page draws the board as it stands: a real board's
+The Controls page draws the board as it stands: a real board's
 four sensors (by its calibration), or what the left stick makes through the mapping, each corner's share
 of the weight and the centre of balance. Where the host gives the stick as it lies, the board's lean
 takes one round dead zone (`pointer_deadzone`) in place of each axis's own, so a lean a little off a

@@ -396,6 +396,7 @@ void DVDConvertPathToEntrynum(Cpu& c) {
 // folders are empty on both discs. (Wii Fit loads a dozen scenes' Common folders at start-up and keeps
 // them: Basic Step opens nothing as it starts, and keeps the mapping it finds.)
 void note_stage(const std::string& path) {
+    if (g_scene_known.load(std::memory_order_relaxed)) return;  // (the scene itself chooses it: controls.cpp)
     const size_t first = path.find('/');
     if (first == std::string::npos) return;
     const size_t from = first + 1, end = path.find('/', from);

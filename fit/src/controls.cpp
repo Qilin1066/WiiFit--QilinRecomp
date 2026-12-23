@@ -7,11 +7,14 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "board.hpp"
 #include "game.hpp"
 #include "input.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/path.hpp"
+#include "qilin/rt/file.hpp"
 #include "qilin/rt/options.hpp"
 #include "qilin/rt/system.hpp"
 #if defined(QILIN_ANDROID)
@@ -45,6 +48,81 @@ int scene() {
     const uint32_t mgr = rt::peek32(at);
     return guest_pointer(mgr) ? static_cast<int>(rt::peek32(mgr + 0x18)) : -1;
 }
+
+// A string the game keeps (a scene's folder or title): printable ASCII only, at most 47 characters; empty
+// for anything else (Wii Fit's Japanese titles, a bad pointer).
+std::string guest_text(uint32_t at) {
+    std::string out;
+    if (!guest_pointer(at)) return out;
+    for (uint32_t i = 0; i < 47; ++i) {
+        const auto ch = static_cast<unsigned char>(*rt::guest_ptr(at + i));
+        if (ch == 0) return out;
+        if (ch < 0x20 || ch > 0x7E) return {};
+        out.push_back(static_cast<char>(ch));
+    }
+    return {};
+}
+
+// The scene's row in the game's scene table (game.hpp's EngineAddresses): its folder (the slash taken off)
+// and title. False where the table isn't known or has no such scene.
+bool scene_row(int id, std::string& folder, std::string& title) {
+    const EngineAddresses& e = game().main_program().engine;
+    if (!rt::guest_base() || !e.scene_table || !e.scene_row || id < 0) return false;
+    for (uint32_t i = 0; i < e.scene_count; ++i) {
+        const uint32_t row = e.scene_table + i * e.scene_row;
+        if (rt::peek32(row) != static_cast<uint32_t>(id)) continue;
+        folder = guest_text(rt::peek32(row + e.scene_folder));
+        title = guest_text(rt::peek32(row + e.scene_title));
+        if (!folder.empty() && folder.back() == '/') folder.pop_back();
+        return !folder.empty();
+    }
+    return false;
+}
+
+// FIT_RAM_DUMP="dir@30,150.5": MEM1 and MEM2 as they are once game time passes each of those seconds,
+// to <dir>/ram-<seconds>.mem1 and .mem2 (big-endian, as the guest has them), for finding where the
+// game keeps a state (the scene's ID) by comparing two moments. Each written once.
+struct RamDumps {
+    std::string dir;
+    std::vector<double> at;
+    size_t next = 0;
+    RamDumps() {
+        const char* v = std::getenv("FIT_RAM_DUMP");
+        if (!v || !*v) return;
+        const std::string all = v;
+        const size_t sep = all.rfind('@');
+        if (sep == std::string::npos || sep == 0) rt::fatal(nullptr, "FIT_RAM_DUMP: expected dir@seconds,seconds...");
+        dir = all.substr(0, sep);
+        for (size_t i = sep + 1; i < all.size();) {
+            const size_t end = std::min(all.find(',', i), all.size());
+            char* stop = nullptr;
+            const std::string item = all.substr(i, end - i);
+            const double t = std::strtod(item.c_str(), &stop);
+            if (item.empty() || !stop || *stop || !std::isfinite(t) || t < 0) rt::fatal(nullptr, "FIT_RAM_DUMP: bad time \"%s\"", item.c_str());
+            at.push_back(t);
+            i = end + 1;
+        }
+        std::sort(at.begin(), at.end());
+    }
+    void poll(double seconds) {
+        for (; next < at.size() && seconds >= at[next]; ++next) {
+            if (!rt::guest_base()) continue;
+            static constexpr struct {
+                const char* ext;
+                uint32_t base, size;
+            } kRegions[] = {{"mem1", 0x80000000u, 0x01800000u}, {"mem2", 0x90000000u, 0x04000000u}};
+            char name[64];
+            for (const auto& r : kRegions) {
+                std::snprintf(name, sizeof name, "ram-%.1f.%s", at[next], r.ext);
+                const std::string path = dir + "/" + name;
+                FILE* f = rt::open_file(qilin::native_path(path), "wb");
+                const bool ok = f && std::fwrite(rt::guest_ptr(r.base), 1, r.size, f) == r.size;
+                if (f && std::fclose(f) != 0) rt::log("FIT_RAM_DUMP: can't finish %s", path.c_str());
+                rt::log(ok ? "FIT_RAM_DUMP: %s at %.2f s" : "FIT_RAM_DUMP: can't write %s (at %.2f s)", path.c_str(), seconds);
+            }
+        }
+    }
+};
 
 }  // namespace
 
@@ -180,6 +258,8 @@ void Controls::release_all(host::Display* display) {
 }
 
 void Controls::update(const Settings& s, host::Display* display, double seconds) {
+    static RamDumps ram_dumps;
+    ram_dumps.poll(seconds);
     const unsigned mode = scripted_second_ ? 1 : s.second_player;
     // The window losing the focus reads as every control let go (display.cpp): a stroke drawn back then
     // is dropped, not struck, as when the menu opens (release_all).
@@ -203,9 +283,33 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     else place[1] = 0, place[2] = 1, place[3] = 2;
 
     // The scene, logged as it changes (where the build's description knows the scene manager).
+    // With the game's scene table known, the board's exercise mapping (board_preset_auto) and the Nunchuk
+    // follow the scene itself: the files a scene opens missed those that open none as they start (Basic
+    // Step, Wii Fit's scenes all loaded at start-up) and those sharing another's folder (Segway Circuit).
     if (const int now_scene = scene(); now_scene != scene_) {
-        if (now_scene >= 0) rt::log("scene %d (0x%X)", now_scene, static_cast<unsigned>(now_scene));
         scene_ = now_scene;
+        std::string folder, title;
+        if (now_scene >= 0 && scene_row(now_scene, folder, title)) {
+            rt::log("scene 0x%X: %s%s%s", static_cast<unsigned>(now_scene), folder.c_str(), title.empty() ? "" : ", ",
+                    title.c_str());
+            g_scene_known.store(true, std::memory_order_relaxed);
+            const int preset = board::scene_preset(folder, title);
+            if (preset != -2 && preset != g_stage_preset.load(std::memory_order_relaxed)) {
+                g_stage_preset.store(preset, std::memory_order_relaxed);
+                g_stage_changes.fetch_add(1, std::memory_order_relaxed);
+                rt::log("board: the %s mapping for this scene", preset >= 0 ? board::preset_info(board::Preset(preset)).name
+                                                                            : "player's own");
+            }
+            const bool wants = board::scene_wants_nunchuk(folder, title);
+            if (s.nunchuk == 0 && wants != scene_nunchuk_) {
+                // (Only what the scene plugged in is taken out again: one the player plugged in stays.)
+                if (wants && !players_[0].nunchuk_in) players_[0].nunchuk_in = true, scene_nunchuk_ = true;
+                else if (!wants && scene_nunchuk_) players_[0].nunchuk_in = false, scene_nunchuk_ = false;
+                rt::log("player 1: the Nunchuk %s for this scene", players_[0].nunchuk_in ? "plugged in" : "unplugged");
+            }
+        } else if (now_scene >= 0) {
+            rt::log("scene %d (0x%X)", now_scene, static_cast<unsigned>(now_scene));
+        }
     }
     // The Nunchuk: always, never, or as each player plugs it in (the game's usual: unplugged until the
     // Nunchuk control or a Nunchuk punch plugs it in, as Rhythm Boxing asks; the control unplugs it again).

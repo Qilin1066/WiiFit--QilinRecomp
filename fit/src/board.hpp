@@ -204,6 +204,25 @@ inline int stage_preset(std::string_view stage) {
     return -2;
 }
 
+// The mapping for the scene the game is in (its row in the game's scene table: its folder, without the
+// slash, and its title), as stage_preset; a few scenes share a folder with another exercise: Wii Fit
+// Plus's Segway Circuit is in Island Cycling's (RPHealthBicycle), and rides forward and back.
+inline int scene_preset(std::string_view folder, std::string_view title) {
+    if (folder == "RPHealthBicycle" && title == "Segway") return int(Preset::forward);
+    if (folder == "RPHealthCommon") return -1;  // the main menu, settings and the Body Test's screens
+    return stage_preset(folder);
+}
+
+// The scenes played with the Nunchuk in the other hand (Rhythm Boxing, Rhythm Kung-Fu): with nunchuk =
+// game, it's plugged in for them, as a player would before starting, and out again after. The game asks
+// for it first in scenes of its own, the controller check ("Connect the Nunchuk", before Rhythm Kung-Fu
+// starts) and the connection check after it: plugged in there too, and out again if what follows doesn't
+// want it.
+inline bool scene_wants_nunchuk(std::string_view folder, std::string_view title = {}) {
+    return folder == "RPHealthBoxercise" || folder == "RPHealthRhythmKungfu" ||
+           (folder == "RPHealthMainScene" && title == "Controller Check") || (folder == "RPHealthCommon" && title == "Connect Check");
+}
+
 // What a preset makes of a stick's lean (after square_lean, -1 to 1 each way), without its smoothing
 // or what it marches, steps or runs: the curve, then each axis's gain.
 inline void shape_lean(Preset p, float& x, float& y) {

@@ -50,6 +50,11 @@ constexpr Program kPrograms[] = {
         // (from 80286480 and 80286534).
         .fit_sdk = {.nand_content_open = 0x801302B4u, .title_launch = 0x80135E1Cu, .save_space_check = 0x8013E8ECu,
                     .channel_data = 0x8013F564u},
+        // The scene manager (its instance pointer in small data; seen in memory: 0x1C at the Mii's choice,
+        // 0x2C in the Training menu, 0x32 in Basic Step) and the scene table beside the scenes' folder names
+        // (31 rows of 32 bytes, scenes 0x1C to 0x3A).
+        .engine = {.scene_manager = 0x80695E18u, .scene_table = 0x8043E710u, .scene_row = 32, .scene_count = 31,
+                   .scene_folder = 0x18, .scene_title = 0x1C},
         // KPAD's channels, as KPADSetSensorHeight (80126D98) keeps the height in them.
         .kpad = {.base = 0x80682300u, .stride = 1336, .height = 188},
         // The board's calibration (three u16), for FIT_BOARD_LOG.

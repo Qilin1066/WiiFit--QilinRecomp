@@ -48,6 +48,10 @@ constexpr Program kPrograms[] = {
         // check before a save (from 802ECFB8) and the channel's data read.
         .fit_sdk = {.nand_content_open = 0x801418A0u, .title_launch = 0x80147750u, .save_space_check = 0x8014FF60u,
                     .channel_data = 0x80150C10u},
+        // The scene manager (its instance pointer in small data; seen in memory: 0x15 in the Training menu,
+        // 0x2B in Island Cycling) and the scene table (52 rows of 24 bytes, scenes 0 to 0x33).
+        .engine = {.scene_manager = 0x80816CC8u, .scene_table = 0x80698CC8u, .scene_row = 24, .scene_count = 52,
+                   .scene_folder = 0x10, .scene_title = 0x14},
         // KPAD's channels, as KPADSetSensorHeight (80136D90) keeps the height in them.
         .kpad = {.base = 0x80800840u, .stride = 1392, .height = 232},
         // WBC's zero points (WBCSetZEROPoint, 801883D0) and calibration, for FIT_BOARD_LOG.

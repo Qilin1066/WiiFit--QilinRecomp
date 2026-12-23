@@ -81,6 +81,8 @@ inline std::atomic<int> g_board_preset_request{-1};
 // the player's own), and a count of the changes, for board_preset_auto.
 inline std::atomic<int> g_stage_preset{-1};
 inline std::atomic<unsigned> g_stage_changes{0};
+// The scene table gave the scene's mapping (controls.cpp): the files opened no longer choose it.
+inline std::atomic<bool> g_scene_known{false};
 inline BoardInput g_board_input;
 inline std::array<RemoteInput, kRemotes> g_remote_input;
 inline std::array<std::deque<RealSample>, kRemotes> g_real_samples;  // (oldest first)
