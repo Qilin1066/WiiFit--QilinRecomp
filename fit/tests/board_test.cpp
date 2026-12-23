@@ -223,6 +223,13 @@ int main() {
         check(centre_of({0.1, 0.1, 0.0, 0.1}, cx, cy) < 0.5 && cx == 0 && cy == 0, "nobody on it: the middle");
     }
 
+    // Each exercise's mapping, by the stage folder the game loads (board_preset_auto).
+    check(stage_preset("RPHealthSki") == int(Preset::steer) && stage_preset("RPHealthHulaHoop") == int(Preset::hula) &&
+              stage_preset("RPHealthJogging") == int(Preset::run) && stage_preset("RPHealthTraining") == int(Preset::still),
+          "an exercise's stage picks its mapping");
+    check(stage_preset("RPHealthMenu") == -1 && stage_preset("RPHealthCommon") == -2 && stage_preset("rphealthski") == -2,
+          "a menu's stage gives the player's own back; a shared or unknown one changes nothing");
+
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

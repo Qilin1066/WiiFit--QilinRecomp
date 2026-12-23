@@ -200,6 +200,29 @@
       }
     },
     {
+      "id": "wiifit_board_preset_auto",
+      "label": "Simulated board: each exercise's own stick mapping",
+      "in": "wiifit",
+      "group": "Wii Fit",
+      "defaults": {
+        "controls/board_preset_auto": "true"
+      },
+      "choices": [
+        {
+          "label": "On (chosen as the game loads each exercise)",
+          "set": {
+            "controls/board_preset_auto": "true"
+          }
+        },
+        {
+          "label": "Off (the one chosen below everywhere)",
+          "set": {
+            "controls/board_preset_auto": "false"
+          }
+        }
+      ]
+    },
+    {
       "id": "wiifit_board_preset",
       "label": "Simulated board: the stick for the exercise",
       "in": "wiifit",

@@ -172,6 +172,36 @@ inline bool preset_named(const char* name, Preset& out) {
     return false;
 }
 
+// The mapping for the exercise whose stage the game loads (the disc's Stage/<name>/ folder, the same
+// in both games): -1 for a stage that is no exercise (a menu: the player's own mapping again), -2 for
+// one this doesn't know (nothing changes).
+inline int stage_preset(std::string_view stage) {
+    struct Stage {
+        const char* name;
+        int preset;
+    };
+    static constexpr Stage kStages[] = {
+        {"RPHealthSki", int(Preset::steer)},          {"RPHealthHeading", int(Preset::sideways)},
+        {"RPHealthPenguin", int(Preset::sideways)},   {"RPHealthShooting", int(Preset::sideways)},  // Snowball Fight
+        {"RPHealthKoro", int(Preset::tilt)},          {"RPHealthIraIra", int(Preset::tilt)},        // Table Tilt, Balance Bubble
+        {"RPHealthColor", int(Preset::tilt)},                                                       // Tilt City
+        {"RPHealthZazen", int(Preset::still)},        {"RPHealthTraining", int(Preset::still)},     // Lotus Focus; yoga, strength
+        {"RPHealthBalance", int(Preset::still)},                                                    // the Body Test's balance
+        {"RPHealthSkiJump", int(Preset::forward)},    {"RPHealthSkateBoard", int(Preset::forward)},
+        {"RPHealthHulaHoop", int(Preset::hula)},      {"RPHealthCalculation", int(Preset::hula)},   // Perfect 10
+        {"RPHealthRope", int(Preset::walk)},          {"RPHealthDungeonJogging", int(Preset::walk)},  // Obstacle Course
+        {"RPHealthParade", int(Preset::walk)},        {"RPHealthBicycle", int(Preset::walk)},
+        {"RPHealthStep", int(Preset::steps)},         {"RPHealthRhythmKungfu", int(Preset::steps)},
+        {"RPHealthBoxercise", int(Preset::steps)},    {"RPHealthJogging", int(Preset::run)},
+        {"RPHealthMenu", -1},                         {"RPHealthMainScene", -1},
+        {"RPHealthTitle", -1},                        {"RPHealthPlayerSelect", -1},
+        {"RPHealthMyMenu", -1},
+    };
+    for (const Stage& s : kStages)
+        if (stage == s.name) return s.preset;
+    return -2;
+}
+
 // What a preset makes of a stick's lean (after square_lean, -1 to 1 each way), without its smoothing
 // or what it marches, steps or runs: the curve, then each axis's gain.
 inline void shape_lean(Preset p, float& x, float& y) {

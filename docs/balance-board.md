@@ -115,6 +115,13 @@ exercise*, the launcher's *Simulated board: the stick for the exercise*, or the 
 and kept in the settings). The lean keys, the mouse, a motion controller and the other board controls
 (step off, push down, feet, hips, march, jump) work the same in every mapping.
 
+With `board_preset_auto` (on by default; the Controls page's *Each exercise's own mapping*) the stick takes
+each exercise's mapping as the game loads it: the disc's `Stage/<name>/` folders are the same in both games
+(`RPHealthSki` is Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on;
+`board::stage_preset`). A menu's stage gives back the mapping chosen in `board_preset`; a shared or unknown one
+changes nothing. F6 moves on from an exercise's mapping until the next exercise is loaded, without changing
+the setting. The log says each change ("board: RPHealthSki loaded: steer").
+
 | Mapping | For | The left stick |
 |---|---|---|
 | `standard` | any exercise | the centre of balance, as far as it's pushed |

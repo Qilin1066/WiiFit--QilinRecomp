@@ -77,6 +77,10 @@ inline std::atomic<int> g_nunchuk_request{-1};
 // The board's exercise mapping (board.hpp's Preset) its control moved on to, for the settings to keep
 // (the menu takes it at its next tick and saves it; -1: nothing new).
 inline std::atomic<int> g_board_preset_request{-1};
+// The mapping for the exercise the game has loaded (board::stage_preset, from dvd.cpp's opens: -1 none,
+// the player's own), and a count of the changes, for board_preset_auto.
+inline std::atomic<int> g_stage_preset{-1};
+inline std::atomic<unsigned> g_stage_changes{0};
 inline BoardInput g_board_input;
 inline std::array<RemoteInput, kRemotes> g_remote_input;
 inline std::array<std::deque<RealSample>, kRemotes> g_real_samples;  // (oldest first)

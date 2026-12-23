@@ -31,7 +31,9 @@
 #include <windows.h>
 #endif
 
+#include "board.hpp"
 #include "boot.hpp"
+#include "input.hpp"
 #include "qilin/disc_assets.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file.hpp"
@@ -381,6 +383,20 @@ void DVDConvertPathToEntrynum(Cpu& c) {
     c.r[3] = static_cast<uint32_t>(guest_path_entry(c.r[3]));
 }
 
+// A file of an exercise's stage (Stage/<name>/...) opened: the simulated board's mapping for it
+// (board::stage_preset; controls.cpp takes it with board_preset_auto). Said in the log when it changes.
+void note_stage(const std::string& path) {
+    if (!path.starts_with("Stage/")) return;
+    const size_t end = path.find('/', 6);
+    if (end == std::string::npos) return;
+    const int preset = board::stage_preset(std::string_view(path).substr(6, end - 6));
+    if (preset == -2 || preset == g_stage_preset.load(std::memory_order_relaxed)) return;
+    g_stage_preset.store(preset, std::memory_order_relaxed);
+    g_stage_changes.fetch_add(1, std::memory_order_relaxed);
+    rt::log("board: %s loaded: %s", path.substr(6, end - 6).c_str(),
+            preset >= 0 ? board::preset_info(board::Preset(preset)).name : "the mapping set");
+}
+
 void DVDFastOpen(Cpu& c) {  // (entrynum, fileInfo) -> TRUE, or FALSE for a directory or a bad number
     load_fst();
     const uint32_t n = c.r[3], fi = c.r[4];
@@ -389,6 +405,7 @@ void DVDFastOpen(Cpu& c) {  // (entrynum, fileInfo) -> TRUE, or FALSE for a dire
         return;
     }
     g_pending_reads.erase(fi);
+    note_stage(g_fst[n].path);
     rt::poke32(fi + 0x20, 0);
     rt::poke32(fi + 0x30, g_fst[n].start);
     rt::poke32(fi + 0x34, g_fst[n].size);

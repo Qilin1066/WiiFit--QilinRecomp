@@ -165,6 +165,7 @@ struct Settings {
     // How the left stick stands on the simulated board, for the exercise played (board.hpp's Preset, by
     // its number; the file has its name).
     unsigned board_preset = 0;
+    bool board_preset_auto = true;  // the exercise's mapping, from the stage the game loads
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Wii's own settings
     unsigned language = 1;   // 1 English, 2 German, 3 French, 4 Spanish, 5 Italian (SC's codes; a USA disc has 1, 3 and 4)

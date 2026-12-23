@@ -965,6 +965,11 @@ void Menu::controls_page() {
                 ImGui::SetTooltip("%s\n\nThe lean keys, the mouse, a motion controller and the other board controls work the same in "
                                   "every one. \"Board: the next exercise mapping\" (F6) moves on to the next while you play.",
                                   board::preset_info(board::Preset(now)).help);
+            ImGui::Checkbox("Each exercise's own mapping", &s_.board_preset_auto);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("As the game loads an exercise (Ski Slalom, Hula Hoop, yoga...), the stick takes that exercise's "
+                                  "mapping; in the menus it is the one chosen above again. F6 still moves on to the next until "
+                                  "the next exercise.");
         }
         board_view();
     }

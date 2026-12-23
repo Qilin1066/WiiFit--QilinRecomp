@@ -231,8 +231,14 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
     BoardInput board_out;
     // The board's exercise mapping (board.hpp's Preset): the settings', or the one its control moved on to
     // since they were last changed (the menu keeps that one in the settings at its next tick).
+    // With board_preset_auto, the mapping of the exercise the game loads, in its place (F6 moves on
+    // from it until the next exercise is loaded).
     if (s.board_preset != preset_setting_) preset_setting_ = s.board_preset, preset_cycled_ = -1;
+    if (const unsigned changes = g_stage_changes.load(std::memory_order_relaxed); changes != stage_changes_)
+        stage_changes_ = changes, preset_cycled_ = -1;
+    const int stage = s.board_preset_auto ? g_stage_preset.load(std::memory_order_relaxed) : -1;
     board::Preset preset = board::Preset(preset_cycled_ >= 0 ? unsigned(preset_cycled_)
+                                         : stage >= 0        ? unsigned(stage)
                                                              : std::min(s.board_preset, unsigned(board::Preset::count) - 1));
     // The merged read discards every controller's queue, including
     // samples generated while the menu held the game paused.
@@ -495,7 +501,9 @@ void Controls::update(const Settings& s, host::Display* display, double seconds)
         if (i == 0 && (pressed & bit(kCtlBoardPreset))) {
             preset = board::Preset((unsigned(preset) + 1) % unsigned(board::Preset::count));
             preset_cycled_ = int(preset);
-            g_board_preset_request.store(int(preset));
+            // (Kept in the settings only where it stands for them: over an exercise's own mapping it holds
+            // until the next exercise, and saved it would have been taken back at once.)
+            if (stage < 0) g_board_preset_request.store(int(preset));
             pl.lean_filter.reset();
             rt::log("board: the %s mapping (%s)", board::preset_info(preset).name, board::preset_info(preset).label);
         }

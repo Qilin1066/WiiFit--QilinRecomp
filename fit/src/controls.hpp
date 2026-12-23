@@ -93,6 +93,7 @@ private:
     // The board's exercise mapping: the settings' (as last seen), or the one its control moved on to since.
     unsigned preset_setting_ = ~0u;
     int preset_cycled_ = -1;
+    unsigned stage_changes_ = 0;  // input.hpp's g_stage_changes when last looked at
     // A real board's reports as last seen, and when they last moved on (a board whose link stalled).
     uint32_t board_reports_ = 0;
     double board_reports_at_ = -1;

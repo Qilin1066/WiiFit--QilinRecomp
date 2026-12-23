@@ -37,7 +37,8 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.volume != b.volume || a.mute_unfocused != b.mute_unfocused || a.language != b.language || a.widescreen != b.widescreen || a.sound != b.sound ||
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
-        a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace || a.board_preset != b.board_preset)
+        a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace || a.board_preset != b.board_preset ||
+        a.board_preset_auto != b.board_preset_auto)
         return false;
     for (unsigned c = 0; c < fit::kControlCount; ++c) {
         if (a.controls[c].size() != b.controls[c].size()) return false;
@@ -326,7 +327,7 @@ int main() {
         s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
         s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
-        s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190, s.board_preset = 6;
+        s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190, s.board_preset = 6, s.board_preset_auto = false;
         for (unsigned c = 0; c < fit::kControlCount; ++c) s.controls[c] = {{Binding::kKey, 0, "Keypad " + std::to_string(c)}};
         s.controls[fit::kCtlOne] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
         fit::Settings back;

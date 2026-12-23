@@ -638,6 +638,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         }
         if (name == "board_weight") { if (!number(s.board_weight, 20, 150)) return false; return true; }
         if (name == "board_motion") { if (!boolean(s.board_motion)) return false; return true; }
+        if (name == "board_preset_auto") { if (!boolean(s.board_preset_auto)) return false; return true; }
         if (name == "jog_pace") { if (!number(s.jog_pace, 100, 220)) return false; return true; }
         if (name == "board_preset") {
             board::Preset p{};
@@ -920,6 +921,9 @@ std::string settings_text(const Settings& s) {
         "# Course: forward marches), steps (Step Basics: towards a foot keeps it on, back steps off) or run\n"
         "# (Jogging: forward runs in place).\n"
         "board_preset = " + std::string(board::preset_info(board::Preset(s.board_preset)).name) + "\n"
+        "# board_preset_auto: each exercise's mapping as the game loads it (board_preset in the menus and anywhere\n"
+        "# else; F6 still moves on until the next exercise).\n"
+        "board_preset_auto = " + b(s.board_preset_auto) + "\n"
         "# The Wii Remote. Each of its controls takes a list of inputs, separated by commas; an empty list leaves\n"
         "# it unused. The settings menu's Controls page sets them by pressing them.\n"
         "#   pad:<button>  a gamepad's button by an Xbox pad's names: Up Down Left Right A B X Y Start Back Guide\n"
