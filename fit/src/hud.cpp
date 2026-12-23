@@ -261,6 +261,8 @@ void widen(gx::Frame& f, float w) {
 }
 
 void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
+    float frame_w, frame_h;
+    frame_size(f, frame_w, frame_h);
     // The frame's views: what any draw's scissor bounds when it covers most of its viewport.
     thread_local std::vector<Box> ports;
     ports.clear();
@@ -282,8 +284,44 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
     for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
         if (f.packets[pi].kind != gx::Packet::kDraw) continue;
         const gx::Draw& d = f.draws[f.packets[pi].index];
-        if (d.index_count == 0 || !flat(f, d.state)) continue;  // perspective: the cameras' business
+        if (d.index_count == 0) continue;
+        // Perspective through a camera's view of the scene: the cameras' business (widened). One through a
+        // small viewport, a 3D icon or a Mii in a box among the HUD, is a part of the HUD: its viewport is
+        // its extent, squeezed and moved as the flat parts are (it was neither, so it stretched).
+        const bool perspective = !flat(f, d.state);
+        if (perspective && (scene_view(d, frame_w, frame_h) || screen_effect(f, d))) continue;
         if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
+        if (perspective) {
+            const Box box = cut(viewport_of(d), d);
+            if (!(box.x1 > box.x0) || !(box.y1 > box.y0)) continue;
+            Flat fl{};
+            fl.draw = f.packets[pi].index;
+            fl.sign = s.pixel_center[0] < 0 ? -1.0f : 1.0f;
+            fl.x0 = box.x0, fl.x1 = box.x1, fl.y0 = box.y0, fl.y1 = box.y1;
+            fl.clip = float(d.scissor[2]) < kFills * frame_w;  // (a scissor around it goes with it; the screen's stays)
+            // Its view: the smallest port holding its centre and larger than it, else the frame.
+            Box view{0, 0, frame_w, frame_h};
+            const float cx = 0.5f * (box.x0 + box.x1), cy = 0.5f * (box.y0 + box.y1);
+            float area = 1e30f;
+            for (const Box& q : ports)
+                if (q.x0 <= cx && cx <= q.x1 && q.y0 <= cy && cy <= q.y1 && q.x1 - q.x0 > 1.5f * (box.x1 - box.x0) &&
+                    (q.x1 - q.x0) * (q.y1 - q.y0) < area)
+                    view = q, area = (q.x1 - q.x0) * (q.y1 - q.y0);
+            fl.left = view.x0, fl.right = view.x1, fl.top = view.y0, fl.bottom = view.y1;
+            if (!(fl.right > fl.left) || fl.x1 - fl.x0 >= kFills * (fl.right - fl.left)) continue;
+            // (A model drawn for a texture copy, one read back later in the frame, is a work area: left.)
+            bool copied = false;
+            for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
+                if (f.packets[pj].kind != gx::Packet::kCopy) continue;
+                const gx::Copy& c = f.copies[f.packets[pj].index];
+                copied = !c.to_xfb && !c.from_depth && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
+                         float(c.src[1]) < fl.y1 && float(c.src[1] + c.src[3]) > fl.y0;
+            }
+            if (copied) continue;
+            fl.follows = follows && follows(f, d);
+            flats.push_back(fl);
+            continue;
+        }
         float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
         if (d.pipeline.small_vertices) extent(f, d, s, f.small.data(), lo, hi);
         else extent(f, d, s, f.vertices.data(), lo, hi);

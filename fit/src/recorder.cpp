@@ -1567,7 +1567,8 @@ static void record_primitive_timed(const Registers& r, uint8_t opcode, const uin
     d.depth_test = z & 1;
     d.depth_func = uint8_t((z >> 1) & 7);  // GX's and Vulkan's compare ops number alike
     d.depth_write = (z >> 4) & 1;
-    if ((r.bp[0x43] & 7) >= 3) d.depth_test = 0, d.depth_write = 0;  // no Z in this pixel format
+    // No Z in the YUV formats (4-7); Z24 (3), the format around depth copies, has it (its draws lost the test).
+    if ((r.bp[0x43] & 7) > 3) d.depth_test = 0, d.depth_write = 0;
     // Z textures change the depth written only when Z is compared after texturing
     // (BP 0x43 bit 6 clear); then the shader writes depth.
     if (((r.bp[0xF5] >> 2) & 3) != 0 && d.depth_test && !((r.bp[0x43] >> 6) & 1)) d.pipeline.depth_out = 1;

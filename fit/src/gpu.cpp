@@ -284,7 +284,12 @@ void on_bp(Cpu& c, uint32_t reg, uint32_t value) {
         gx::record_copy(regs(), value);
         break;
     case 0x63:                                                      // TMEM preload
-        if (value & 0x7FFF) rt::fatal(reported(c), "GX preloads TMEM (BP 63 = %06X): not handled", value);
+        // (GXPreLoadEntireTexture: legal, and it stopped the game. Textures are decoded from memory when
+        // drawn, so the preloaded copy isn't needed: said once.)
+        if (static bool said = false; (value & 0x7FFF) && !said) {
+            said = true;
+            rt::log("GX preloads TMEM (BP 63 = %06X): textures are read from memory as they're drawn instead", value);
+        }
         break;
     case 0x65: gx::record_tlut_load(regs(), value); break;          // palette load
     default: break;

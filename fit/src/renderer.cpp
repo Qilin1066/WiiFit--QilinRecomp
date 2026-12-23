@@ -79,8 +79,9 @@ struct Push {
 // GX's logic ops as blending, for GPUs without logic ops (Dolphin's
 // ApproximateLogicOpWithBlending): blend on or off, reverse-subtract, the
 // Vulkan factors (alpha as colour), and what the shader must do to its output
-// (1 output 0, 2 output 1, 3 invert). Exact for clear, copy, no-op, invert,
-// copy-inverted and set; close for the rest.
+// (1 output 0, 2 output 1, 3 invert). Exact on whole values (0 or 1 a channel) for all but
+// or-reverse and nand, which are close. (And-reverse, nor, equivalent and or-inverted had other
+// ops' formulas: nor drew as xor, or-inverted as or.)
 struct LogicBlend {
     bool blend, subtract;
     VkBlendFactor src, dst;
@@ -89,18 +90,18 @@ struct LogicBlend {
 constexpr LogicBlend kLogicBlend[16] = {
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 1},                                    // clear
     {true, false, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                               // and
-    {true, true, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},                       // and reverse
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                     // and reverse: s(1-d)
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0},                                    // copy
     {true, true, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                                 // and inverted
     {true, false, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, 0},                                     // no-op
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // xor
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                      // or
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // nor
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                     // equivalent
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 3},                     // nor: (1-s)(1-d)
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 3},      // equivalent: (1-s)(1-d) + sd
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 2},                     // invert
     {true, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA, 0},                      // or reverse
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 3},                                    // copy inverted
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                      // or inverted
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 3},                      // or inverted: (1-s) | d
     {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // nand
     {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 2},                                    // set
 };
@@ -1360,8 +1361,12 @@ struct Renderer::Impl {
         // The LOD as the hardware's (and Dolphin's) rules: with mipmaps, the
         // game's bias (1/32 steps) and range, a minimum above the maximum
         // taking the maximum; without, level 0 only.
-        sci.maxLod = s.mip ? float(s.max_lod) / 16.0f : 0.0f;
+        // (Without mipmaps a maximum of 0.25, not 0: the GPU picks the min filter only for an LOD above 0,
+        // and a maximum of 0 clamped every LOD to it, so a texture drawn smaller always took its mag
+        // filter. Level 0 is still the only one read: NEAREST rounds 0.25 down.)
+        sci.maxLod = s.mip ? float(s.max_lod) / 16.0f : (s.min_linear != s.mag_linear ? 0.25f : 0.0f);
         sci.minLod = s.mip ? float(std::min(s.min_lod, s.max_lod)) / 16.0f : 0.0f;
+        if (!s.mip) sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
         // The player's bias (set_lod_bias) on top of the game's, within what the device takes (GX's
         // own reaches -4, past the 2 a device may stop at).
         const float most = gpu.properties.limits.maxSamplerLodBias;

@@ -400,7 +400,20 @@ Buffer Buffer::host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlag
     vkGetBufferMemoryRequirements(gpu.device, b.buffer, &req);
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize = req.size;
-    mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    constexpr VkMemoryPropertyFlags kCoherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    mai.memoryTypeIndex = UINT32_MAX;
+    // A buffer the GPU writes and the CPU reads (a read-back: screenshots, frame dumps, the menu's
+    // picture): cached memory where there is some. The first coherent type is usually write-combined
+    // (or the GPU's own, over the bus), which the CPU reads many times slower.
+    if ((usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) && !(usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
+        for (uint32_t i = 0; i < gpu.memory.memoryTypeCount; ++i)
+            if ((req.memoryTypeBits & (1u << i)) &&
+                (gpu.memory.memoryTypes[i].propertyFlags & (kCoherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
+                    (kCoherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+                mai.memoryTypeIndex = i;
+                break;
+            }
+    if (mai.memoryTypeIndex == UINT32_MAX) mai.memoryTypeIndex = gpu.memory_type(req.memoryTypeBits, kCoherent);
     check(vkAllocateMemory(gpu.device, &mai, nullptr, &b.memory), "vkAllocateMemory");
     check(vkBindBufferMemory(gpu.device, b.buffer, b.memory, 0), "vkBindBufferMemory");
     check(vkMapMemory(gpu.device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "vkMapMemory");
@@ -500,6 +513,17 @@ std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image) {
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {image.width, image.height, 1};
     vkCmdCopyImageToBuffer(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out.buffer, 1, &region);
+    // The copy made visible to the host before it's read (a fence alone orders the device's work, not
+    // its writes reaching the host: the picture could be read part-written on some GPUs).
+    VkMemoryBarrier2 host{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo hd{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    hd.memoryBarrierCount = 1;
+    hd.pMemoryBarriers = &host;
+    vkCmdPipelineBarrier2(cmd, &hd);
     check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
     VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkFence fence = VK_NULL_HANDLE;
