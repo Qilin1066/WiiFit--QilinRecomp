@@ -13,6 +13,16 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Graphics: indirect textures in the 5-, 4- and 3-bit formats offset by their own bits and give their bump alpha, dithering comes after fog, a dual-texture matrix no longer moves an emboss or colour texture coordinate, four logic ops (and-reverse, nor, equivalent, or-inverted) draw right on GPUs without logic ops, a Z24 frame keeps its depth test, a texture without mip maps filters as the console's when magnified and minified differently, and a TMEM preload is logged rather than stopping the game.
+- Widescreen: small perspective drawings in the HUD (a 3D icon or character in a menu) are squeezed with the panel that holds them instead of left stretched.
+- Simulated Balance Board: `T` marches in place, Right Ctrl jumps, Left Alt leans gently; the hip circle starts from the current lean; a real board that stops sending falls back to the simulated one after half a second; a calibration with a bad checksum is read again. Touch: buttons for each foot, the hula hoop both ways, jogging and the Nunchuk. The Nunchuk checkbox in the menu plugs it in for the game.
+- Closing the window gives the game three seconds to save and power off as from the console's power button; a second close quits at once.
+- Wii Remote: a disconnected remote forgets its report format; a real board's battery is shown; four remotes' speakers are fed.
+- Logs: a log line no longer prints a backtrace (only a fatal error does); the game's printf output keeps 64-bit, floating-point and stack arguments, widths and bad string pointers.
+- Saves: NAND type and status queries answer as the console's; a read or write to a buffer outside memory is refused; a read-only file in a save's place is replaced; half-written files a crash left are removed at start; a relative `FIT_SAVE_DIR` is kept absolute.
+- Discs: GameCube images and unencrypted Wii images in ISO, CISO or WBFS are unpacked natively, without Dolphin; GCZ blocks are checked against their checksums; `.gcm` and `.cso` names are recognised.
+- Crash reports cover abort(), pure virtual calls, bad C library arguments and traps, and name the module and offset of the crash.
+- Android: a disc image (.rvz or .wia) can be chosen on the phone and is unpacked there; a cut-short copy is refused; an exported log no longer keeps an older log's tail; the app survives font, language and dark-mode changes without restarting; the PC setup takes a disc image and says why a phone refused the install.
 - Simulated Balance Board: the feet step down onto the floor one at a time (LB and RB, or Z and C: the board keeps the other foot's share, centred on it), for Step Basics and the other step exercises; the hips circle while `.` or `,` is held (Hula Hoop).
 - Jogging: `P` runs in place with the Wii Remote in a pocket (a jolt each footfall, a sway each stride) at the *Running pace* set on the Controls page (`jog_pace`, steps a minute).
 - Nunchuk: with `nunchuk = game` it is plugged in by `N` or by a Nunchuk punch (Rhythm Boxing asks for it) and unplugged by `N` again (Jogging asks for no extension); it was never plugged in, so Rhythm Boxing couldn't start without changing the setting. The Nunchuk's C and Z moved to `[` and `]` (the shoulder buttons and Z, C are the feet).
