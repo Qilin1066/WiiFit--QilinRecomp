@@ -555,6 +555,37 @@ int main(int argc, char** argv) {
     check(colors.draws - after.draws == 2 && colors.vertices - after.vertices == 6,
           "vertex colours in the undefined formats 6 and 7 take four bytes (two primitives of 3 vertices)");
 
+    // CP register aliases: the command processor takes 0x58 as the vertex descriptor's 0x50 and
+    // 0x7B as VAT 3's 0x73. A list sets both through the aliases (a position of three floats, 12
+    // bytes) and draws one vertex; the FIFO draws one more in that format, then calls a second
+    // list. The vertex's bytes read in the old format (a 16-bit position index, 2 bytes) hold a
+    // draw that runs a byte past it: kept at the byte written, the decoder drew 4 vertices more in
+    // each and stopped at the command after the FIFO's, and the guest side's scan lost its place
+    // there and copied no list after it.
+    {
+        constexpr uint32_t kAliasList = 0x80300200u;
+        const uint8_t vertex[12] = {0, 0, 0x93, 0x00, 0x04};
+        uint8_t list[32] = {0x08, 0x58, 0x00, 0x00, 0x02, 0x00, 0x08, 0x7B, 0x00, 0x00, 0x00, 0x09, 0x93, 0x00, 0x01};
+        std::memcpy(list + 15, vertex, sizeof vertex);
+        std::memcpy(rt::guest_ptr(kAliasList), list, sizeof list);
+        write_list(kList, 3);
+        cp(c, 0x50, 0x600);  // a position by a 16-bit index
+        cp(c, 0x73, 0);
+        byte(c, 0x40), word(c, kAliasList & 0x1FFFFFFFu), word(c, 32);
+        byte(c, 0x93), byte(c, 0), byte(c, 1);
+        for (const uint8_t b : vertex) byte(c, b);
+        cp(c, 0x50, 0x1400);
+        byte(c, 0x40), word(c, kList & 0x1FFFFFFFu), word(c, 32);
+        flush(c);
+        fit::catch_up_gpu();
+        const fit::Stats aliased = fit::gpu_stats();
+        check(aliased.display_lists - colors.display_lists == 2 && aliased.display_lists_copied - colors.display_lists_copied == 2,
+              "CP aliases: both lists called and copied (the scan takes 0x58 and 0x7B as the decoder does)");
+        check(aliased.draws - colors.draws == 3 && aliased.vertices - colors.vertices == 1 + 1 + 3,
+              "CP aliases: a write to 0x58 sets the vertex descriptor and one to 0x7B VAT 3 (1 + 1 + 3 vertices)");
+        cp(c, 0x50, (1u << 9) | (1u << 13));  // the colours' format again, for the test after this one
+    }
+
     // The matrix indices of vertices without their own: XF's registers 0x1018 and 0x1019 set them
     // as the CP's 0x30 and 0x40 do, the last written of either counting. Wii Sports' golf sets its
     // ground's shadow texgens' matrix in XF's alone; taken from the CP's, the shadows were lost.

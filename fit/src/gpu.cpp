@@ -72,6 +72,20 @@ constexpr uint32_t kFifoAddress = 0x1FFFFFE0u & ~0x04000000u;
 
 // ---- the decoder's state
 std::array<uint32_t, 256> g_cpmem{};  // CP registers set by LOAD_CP_REG (VCD at 0x50/0x60, VAT at 0x70/0x80/0x90 + n)
+
+// The register a LOAD_CP_REG's address reaches. The command processor decodes the matrix indices
+// and the vertex descriptor (0x30, 0x40, 0x50, 0x60) by the high four bits alone and the vertex
+// attribute tables (0x70, 0x80, 0x90) by those and the format's low three: 0x58 is the descriptor's
+// 0x50, 0x7B the table 0x73. The arrays (0xA0, 0xB0) take all eight bits. Kept at the byte written,
+// such a write was lost, and every vertex after it was sized by the old format. The decoder and
+// the guest side's list scan both go through here.
+uint8_t cp_register(uint8_t reg) {
+    switch (reg & 0xF0u) {
+    case 0x30: case 0x40: case 0x50: case 0x60: return static_cast<uint8_t>(reg & 0xF0u);
+    case 0x70: case 0x80: case 0x90: return static_cast<uint8_t>(reg & 0xF7u);
+    default: return reg;
+    }
+}
 std::array<uint32_t, 256> g_bp{};     // BP registers (24-bit)
 std::vector<uint32_t> g_xf(0x1058);   // XF memory and registers
 Stats g_stats;
@@ -377,7 +391,7 @@ size_t walk_display_list(const uint8_t* d, size_t size, size_t stop) {
         if (op == 0x00 || op == 0x44 || op == 0x48) {
             at += 1;
         } else if (op == 0x08) {
-            if (at + 6 <= size) g_cpmem[d[at + 1]] = uint32_t{d[at + 2]} << 24 | uint32_t{d[at + 3]} << 16 | uint32_t{d[at + 4]} << 8 | d[at + 5];
+            if (at + 6 <= size) g_cpmem[cp_register(d[at + 1])] = uint32_t{d[at + 2]} << 24 | uint32_t{d[at + 3]} << 16 | uint32_t{d[at + 4]} << 8 | d[at + 5];
             at += 6;
         } else if (op == 0x10) {
             at += at + 3 <= size ? 5 + 4 * ((d[at + 2] & 0xFu) + 1) : 5;
@@ -728,7 +742,12 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
         } else if (op == 0x08) {  // LOAD_CP_REG: register, value
             if (left < 6) return;
             const uint32_t v = be32(p + 2);
-            g_cpmem[p[1]] = v;  // vertex formats and arrays: read by each primitive, not part of a draw's state
+            const uint8_t reg = cp_register(p[1]);
+            if (reg != p[1]) {  // (said once for each such address)
+                static std::array<bool, 256> said{};
+                if (!std::exchange(said[p[1]], true)) rt::log("GX: CP register %02X written, which the command processor takes as %02X", p[1], reg);
+            }
+            g_cpmem[reg] = v;  // vertex formats and arrays: read by each primitive, not part of a draw's state
             g_cp_writes[g_cp_write_count++ % 8] = {p[1], v, in_display_list};
             n = 6;
         } else if (op == 0x10) {  // LOAD_XF_REG: (count - 1) << 16 | address, then the values
@@ -930,7 +949,7 @@ void ListScan::feed(const uint8_t* p, size_t n) {
         if (have < need) continue;
         have = 0;
         const uint8_t op = head[0];
-        if (op == 0x08) cp[head[1]] = be32(head + 2);
+        if (op == 0x08) cp[cp_register(head[1])] = be32(head + 2);  // (as the decoder's LOAD_CP_REG)
         else if (op == 0x10) skip = 4u * ((head[2] & 0xFu) + 1);
         else if (op == 0x40) called(command_at, be32(head + 1), be32(head + 5));
         else if (op >= 0x80) skip = uint64_t{static_cast<uint32_t>(head[1] << 8 | head[2])} * vertex(op & 7);
@@ -953,7 +972,7 @@ void ListScan::walk_list(const uint8_t* d, size_t size) {
         if (op == 0x10) n += 4u * ((d[used + 2] & 0xFu) + 1);
         else if (op >= 0x80) n += size_t{static_cast<uint32_t>(d[used + 1] << 8 | d[used + 2])} * vertex(op & 7);
         if (left < n) return;
-        if (op == 0x08) cp[d[used + 1]] = be32(d + used + 2);
+        if (op == 0x08) cp[cp_register(d[used + 1])] = be32(d + used + 2);
         used += n;
     }
 }
