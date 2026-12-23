@@ -236,7 +236,13 @@ std::filesystem::path user_folder() {
         if (!env || !*env) env = std::getenv("QILIN_SAVE_DIR");
 #endif
         if (env && *env) {
+            // (Made absolute once: a relative one meant another folder after anything changed the
+            // working directory, and its parent was empty for a one-part name.)
             p = env;
+            if (p.is_relative()) {
+                std::error_code abs_ec;
+                if (const std::filesystem::path a = std::filesystem::absolute(p, abs_ec); !abs_ec) p = a.lexically_normal();
+            }
         } else {
             const std::filesystem::path base = user_data_base();
             if (base.empty()) die("can't find a folder for saves: no LOCALAPPDATA, HOME or XDG_DATA_HOME");

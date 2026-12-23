@@ -36,6 +36,12 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
         if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
         const DWORD error = GetLastError();
         const DWORD attributes = GetFileAttributesW(to.c_str());
+        // A read-only file in its place (copied off a disc, or marked so by a backup tool): its mark taken
+        // off once and the rename tried again, as the NAND's swap does (every atomic write over it failed:
+        // the shared Mii database, the settings).
+        if (error == ERROR_ACCESS_DENIED && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+            !(attributes & FILE_ATTRIBUTE_DIRECTORY) && SetFileAttributesW(to.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY}))
+            continue;
         if (tries == 100 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) ||
             (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))) {
             ec.assign(static_cast<int>(error), std::system_category());
@@ -180,6 +186,28 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
         std::filesystem::remove(tmp, ignored);
     }
     return finish(ec);
+}
+
+size_t remove_write_leftovers(const std::filesystem::path& folder, std::chrono::seconds older_than) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    size_t removed = 0;
+    const auto now = fs::file_time_type::clock::now();
+    fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (it.depth() > 8) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        const std::string name = it->path().filename().string();
+        if (!name.starts_with(".qilin.tmp.write.") && !(name.starts_with(".qilin-capture-") && name.ends_with(".part"))) continue;
+        std::error_code e;
+        if (!it->is_regular_file(e) || e) continue;
+        const auto when = it->last_write_time(e);
+        if (e || now - when < older_than) continue;  // (another run's, still writing)
+        if (fs::remove(it->path(), e)) ++removed;
+    }
+    return removed;
 }
 
 }  // namespace qilin::rt

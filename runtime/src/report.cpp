@@ -4,6 +4,7 @@
 // means a second fault inside the handler just ends it.
 #include "qilin/rt/report.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -17,9 +18,15 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <csignal>
+#include <cstring>
 #else
 #include <csignal>
 #include <cstring>
+#if __has_include(<dlfcn.h>)
+#include <dlfcn.h>
+#define QILIN_HAVE_DLADDR 1
+#endif
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -28,6 +35,32 @@
 namespace qilin::rt {
 
 namespace {
+// Where an address is, as a module and an offset in it ("fit.exe+0x1A2B3C"): a raw address means
+// nothing in a report, as each run loads the program at another (ASLR).
+void describe_address(const void* at, char* out, size_t size) {
+#if defined(_WIN32)
+    HMODULE module = nullptr;
+    char path[MAX_PATH] = {};
+    if (at && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 static_cast<LPCSTR>(at), &module) &&
+        GetModuleFileNameA(module, path, sizeof path)) {
+        const char* name = std::strrchr(path, '\\');
+        std::snprintf(out, size, "%p (%s+0x%llX)", at, name ? name + 1 : path,
+                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(at) - reinterpret_cast<uintptr_t>(module)));
+        return;
+    }
+#elif defined(QILIN_HAVE_DLADDR)
+    Dl_info info{};
+    if (at && dladdr(at, &info) && info.dli_fname && info.dli_fbase) {
+        const char* name = std::strrchr(info.dli_fname, '/');
+        std::snprintf(out, size, "%p (%s+0x%llX)", at, name ? name + 1 : info.dli_fname,
+                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(at) - reinterpret_cast<uintptr_t>(info.dli_fbase)));
+        return;
+    }
+#endif
+    std::snprintf(out, size, "%p", at);
+}
+
 [[noreturn]] void on_terminate() {
     const char* what = "an error nothing caught (std::terminate)";
     std::string text;
@@ -54,15 +87,30 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                        : r.ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO    ? "an integer division by zero"
                        : r.ExceptionCode == EXCEPTION_IN_PAGE_ERROR         ? "a page that couldn't be read in"
                                                                             : "an exception";
-    char what[160];
+    char what[400], where[MAX_PATH + 64];
+    describe_address(r.ExceptionAddress, where, sizeof where);
     if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2)
-        std::snprintf(what, sizeof what, "%s (%s address %p) at %p", kind, r.ExceptionInformation[0] == 1   ? "writing"
+        std::snprintf(what, sizeof what, "%s (%s address %p) at %s", kind, r.ExceptionInformation[0] == 1   ? "writing"
                                                                        : r.ExceptionInformation[0] == 8 ? "executing"
                                                                                                         : "reading",
-                      reinterpret_cast<void*>(r.ExceptionInformation[1]), r.ExceptionAddress);
+                      reinterpret_cast<void*>(r.ExceptionInformation[1]), where);
     else
-        std::snprintf(what, sizeof what, "%s (code %08lX) at %p", kind, static_cast<unsigned long>(r.ExceptionCode), r.ExceptionAddress);
+        std::snprintf(what, sizeof what, "%s (code %08lX) at %s", kind, static_cast<unsigned long>(r.ExceptionCode), where);
     report_crash(what);
+    std::_Exit(70);
+}
+// The C runtime's own failures, which end the program past the exception filter (a fast fail):
+// abort(), a pure virtual call, a bad argument to a C library function. They left no report.
+void on_abort(int) {
+    report_crash("an abort (abort())");
+    std::_Exit(70);
+}
+void on_purecall() {
+    report_crash("a pure virtual function called");
+    std::_Exit(70);
+}
+void on_invalid_parameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t) {
+    report_crash("an invalid argument to a C library function");
     std::_Exit(70);
 }
 #else
@@ -71,9 +119,11 @@ void on_signal(int sig, siginfo_t* info, void*) {
                        : sig == SIGBUS ? "a bus error"
                        : sig == SIGILL ? "an illegal instruction"
                        : sig == SIGFPE ? "an arithmetic fault"
+                       : sig == SIGTRAP ? "a trap (a check that failed, or an unreachable point reached)"
                                        : "an abort";
-    char what[128];
-    std::snprintf(what, sizeof what, "%s (address %p)", kind, info ? info->si_addr : nullptr);
+    char what[400], where[320];
+    describe_address(info ? info->si_addr : nullptr, where, sizeof where);
+    std::snprintf(what, sizeof what, "%s (address %s)", kind, where);
     report_crash(what);
     std::_Exit(70);
 }
@@ -84,13 +134,18 @@ void install_crash_handler() {
     std::set_terminate(on_terminate);
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_exception);
+    std::signal(SIGABRT, on_abort);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_purecall_handler(on_purecall);
+    _set_invalid_parameter_handler(on_invalid_parameter);
 #else
     struct sigaction sa;
     std::memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_signal;
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;  // (on prepare_crash_stack's stack where the thread has one)
     sigemptyset(&sa.sa_mask);
-    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
+    // (SIGTRAP: a failed hardening check or __builtin_trap on ARM64, which left no report.)
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) sigaction(sig, &sa, nullptr);
 #endif
     prepare_crash_stack();
 }

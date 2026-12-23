@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
 #include <filesystem>
 #include <span>
 #include <memory>
@@ -94,6 +95,10 @@ bool write_ppm(const std::filesystem::path& path, std::span<const uint8_t> rgba,
                uint32_t source_width, uint32_t source_height, uint32_t width, uint32_t height);
 // Store a complete file through an exclusive sibling temporary, preserving an old copy on failure.
 bool write_file_atomically(const std::filesystem::path& path, std::string_view bytes, std::error_code* error = nullptr);
+// The temporary files an atomic write (and a capture) leaves when the program is ended between its
+// write and its rename (a crash, a power cut), under `folder`: removed once they're older than
+// `older_than` (another run's may still be in use). They piled up for good. Returns how many.
+size_t remove_write_leftovers(const std::filesystem::path& folder, std::chrono::seconds older_than = std::chrono::minutes(10));
 #if !defined(_WIN32)
 // fsync, but on macOS and iOS F_FULLFSYNC first: their fsync only hands the data to the drive, whose
 // own cache can still lose it at a power cut (Apple's fsync(2)); F_FULLFSYNC has the drive write it
