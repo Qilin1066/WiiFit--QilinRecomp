@@ -29,6 +29,7 @@ bool enabled = true, called_enabled = true;  // the interrupts, and as the last 
 bool interrupts_enabled() { return enabled; }
 void set_interrupts_enabled(bool on) { enabled = on; }
 void guest_callback(rt::Cpu&, uint32_t fn, uint32_t a0, uint32_t) { called.emplace_back(fn, static_cast<int32_t>(a0)); called_enabled = enabled; }
+uint32_t frame_count() { return 0; }  // (FIT_DISC_LOG's time)
 }
 int main(int argc, char** argv) {
     if (argc != 2) return 2;

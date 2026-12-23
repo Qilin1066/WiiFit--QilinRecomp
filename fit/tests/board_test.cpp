@@ -174,7 +174,8 @@ int main() {
         check(y == 0 && x > 0.4f && x < 0.5f, "sideways: no forward lean, and finer near the middle");
         x = 1, y = -1;
         shape_lean(Preset::still, x, y);
-        check(std::fabs(x - 0.35f) < 1e-6f && std::fabs(y + 0.35f) < 1e-6f, "still: all the way is a third of the board's reach");
+        check(std::fabs(x - 0.55f) < 1e-6f && std::fabs(y + 0.55f) < 1e-6f, "still: all the way is past one foot (kFootX)");
+        check(x > float(kFootX), "still: the stick reaches a one-foot stance (Single-Leg Extension, Tree)");
         x = 1, y = 0;
         shape_lean(Preset::hula, x, y);
         check(std::fabs(x - float(kHipRadius)) < 1e-6f, "hula: the stick's edge is the hips' circle");
@@ -227,6 +228,8 @@ int main() {
     check(stage_preset("RPHealthSki") == int(Preset::steer) && stage_preset("RPHealthHulaHoop") == int(Preset::hula) &&
               stage_preset("RPHealthJogging") == int(Preset::run) && stage_preset("RPHealthTraining") == int(Preset::still),
           "an exercise's stage picks its mapping");
+    check(stage_preset("RPHealthJuggling") == int(Preset::sideways) && stage_preset("RPHealthGolf") == int(Preset::still),
+          "Wii Fit Plus's Big Top Juggling and Driving Range have mappings");
     check(stage_preset("RPHealthMenu") == -1 && stage_preset("RPHealthCommon") == -2 && stage_preset("rphealthski") == -2,
           "a menu's stage gives the player's own back; a shared or unknown one changes nothing");
 

@@ -116,19 +116,23 @@ and kept in the settings). The lean keys, the mouse, a motion controller and the
 (step off, push down, feet, hips, march, jump) work the same in every mapping.
 
 With `board_preset_auto` (on by default; the Controls page's *Each exercise's own mapping*) the stick takes
-each exercise's mapping as the game loads it: the disc's `Stage/<name>/` folders are the same in both games
-(`RPHealthSki` is Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on;
-`board::stage_preset`). A menu's stage gives back the mapping chosen in `board_preset`; a shared or unknown one
-changes nothing. F6 moves on from an exercise's mapping until the next exercise is loaded, without changing
-the setting. The log says each change ("board: RPHealthSki loaded: steer").
+each exercise's mapping as the game loads it. Each scene has a name, the same in both games (`RPHealthSki` is
+Ski Slalom, `RPHealthHulaHoop` Hula Hoop, `RPHealthTraining` yoga and strength, and so on; `board::stage_preset`),
+and the game opens its language folder's `US/<name>/local.carc` (or `FU/`, `SU/`...) as the scene starts, and
+the files of its `Stage/<name>/` folder where it has any (most exercises' are empty; `Common/<name>/` is no
+sign: Wii Fit loads a dozen of those at start-up). A menu's scene gives back the mapping chosen in
+`board_preset`; a shared one changes nothing, and one with no mapping is said once in the log. F6 moves on
+from an exercise's mapping until the next exercise is loaded, without changing the setting. The log says
+each change ("board: RPHealthSki loaded: steer"). `FIT_DISC_LOG=1` logs every file the
+game opens, with the game's time.
 
 | Mapping | For | The left stick |
 |---|---|---|
 | `standard` | any exercise | the centre of balance, as far as it's pushed |
 | `steer` | Ski Slalom, Snowboard Slalom | left and right, finer near the middle; forward and back at half |
-| `sideways` | Soccer Heading, Penguin Slide, Snowball Fight | left and right only |
+| `sideways` | Soccer Heading, Penguin Slide, Snowball Fight, Big Top Juggling | left and right only |
 | `tilt` | Table Tilt, Balance Bubble, Tilt City | both ways, finer near the middle, smoothed (0.12 s) |
-| `still` | yoga, strength, balance checks | a third of the reach, smoothed (0.3 s), a small wobble left out |
+| `still` | yoga, strength, balance checks | finer near the middle, all the way onto one foot (0.55 of the reach, past `kFootX`), smoothed (0.3 s), a small wobble left out |
 | `forward` | Ski Jump, Segway Circuit, Skateboard Arena | forward and back; left and right at half |
 | `hula` | Hula Hoop, Super Hula Hoop, Perfect 10 | circled at its edge: the hips' circle, as wide as the hula keys' |
 | `walk` | Tightrope Walk, Obstacle Course, Cycling | forward marches in place (faster further out); left and right lean |

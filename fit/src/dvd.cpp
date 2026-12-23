@@ -39,6 +39,7 @@
 #include "qilin/rt/file.hpp"
 #include "os.hpp"
 #include "sdk.hpp"
+#include "video.hpp"
 
 namespace fit {
 namespace rt = qilin::rt;
@@ -386,17 +387,33 @@ void DVDConvertPathToEntrynum(Cpu& c) {
     c.r[3] = static_cast<uint32_t>(guest_path_entry(c.r[3]));
 }
 
-// A file of an exercise's stage (Stage/<name>/...) opened: the simulated board's mapping for it
-// (board::stage_preset; controls.cpp takes it with board_preset_auto). Said in the log when it changes.
+// A scene's own files opened: the simulated board's mapping for the exercise (board::stage_preset;
+// controls.cpp takes it with board_preset_auto). Said in the log when it changes. Two signs, the same in
+// both games: a file of its Stage/<name>/ folder, and its language folder's <lang>/<name>/local.carc
+// (US/, FU/, SU/...), which the game opens as the scene starts. (Stage/ alone missed most exercises:
+// their Stage folders are empty on both discs, so Soccer Heading, the skiing, Table Tilt, Hula Hoop,
+// Step and Wii Fit Plus's new games never changed the mapping. Common/<name>/ is no sign: Wii Fit
+// loads a dozen scenes' at start-up.)
 void note_stage(const std::string& path) {
-    if (!path.starts_with("Stage/")) return;
-    const size_t end = path.find('/', 6);
+    const size_t first = path.find('/');
+    if (first == std::string::npos) return;
+    const size_t from = first + 1, end = path.find('/', from);
     if (end == std::string::npos) return;
-    const int preset = board::stage_preset(std::string_view(path).substr(6, end - 6));
-    if (preset == -2 || preset == g_stage_preset.load(std::memory_order_relaxed)) return;
+    const std::string_view top = std::string_view(path).substr(0, first), rest = std::string_view(path).substr(end + 1);
+    if (top != "Stage" && !(rest == "local.carc" && !top.starts_with("Layout"))) return;
+    const std::string_view name = std::string_view(path).substr(from, end - from);
+    const int preset = board::stage_preset(name);
+    if (preset == -2) {
+        // (Said once a scene: one no mapping names was silent, so a missing one never showed.)
+        static std::set<std::string, std::less<>> told;
+        if (!name.starts_with("Health") && name != "RPHealthCommon" && told.emplace(name).second)
+            rt::log("board: %.*s loaded: no mapping for it, the stick's kept", int(name.size()), name.data());
+        return;
+    }
+    if (preset == g_stage_preset.load(std::memory_order_relaxed)) return;
     g_stage_preset.store(preset, std::memory_order_relaxed);
     g_stage_changes.fetch_add(1, std::memory_order_relaxed);
-    rt::log("board: %s loaded: %s", path.substr(6, end - 6).c_str(),
+    rt::log("board: %.*s loaded: %s", int(name.size()), name.data(),
             preset >= 0 ? board::preset_info(board::Preset(preset)).name : "the mapping set");
 }
 
@@ -408,6 +425,9 @@ void DVDFastOpen(Cpu& c) {  // (entrynum, fileInfo) -> TRUE, or FALSE for a dire
         return;
     }
     g_pending_reads.erase(fi);
+    // FIT_DISC_LOG=1: each file the game opens, with the game's time (which scene loads what, when).
+    static const bool disc_log = [] { const char* e = std::getenv("FIT_DISC_LOG"); return e && *e && *e != '0'; }();
+    if (disc_log) rt::log("disc: %.1f s: %s", double(frame_count()) / 60.0, g_fst[n].path.c_str());
     note_stage(g_fst[n].path);
     rt::poke32(fi + 0x20, 0);
     rt::poke32(fi + 0x30, g_fst[n].start);

@@ -99,7 +99,7 @@ enum class Preset : uint8_t {
     steer,     // Ski Slalom, Snowboard Slalom, Lotus Focus's sway: left and right as given, forward and back gentler
     sideways,  // Soccer Heading, Penguin Slide, Snowball Fight: left and right only
     tilt,      // Table Tilt, Balance Bubble, Tilt City: both ways, finer near the middle and smoothed
-    still,     // yoga and strength poses, the Body Test's balance check: small, smoothed and held still
+    still,     // yoga and strength poses, the Body Test's balance check: fine, smoothed and held still, one foot at the edge
     forward,   // Ski Jump, Segway Circuit, Skateboard Arena: forward and back as given, left and right gentler
     hula,      // Hula Hoop, Super Hula Hoop, Perfect 10: the stick's circle is the hips' circle
     walk,      // Tightrope Walk, Obstacle Course, Cycling: the stick forward marches, left and right lean
@@ -142,7 +142,8 @@ inline constexpr PresetInfo kPresets[] = {
     {"tilt", "Table Tilt, Balance Bubble, Tilt City",
      "Both ways, finer near the middle and smoothed, for slow careful tilts.", 0.8f, 0.8f, 1.6f, 0.12, 0, false, false, false},
     {"still", "Yoga, Strength Training, balance checks",
-     "Small leans held still: a third of the stick's reach, smoothed, and a thumb's small wobble left out.", 0.35f, 0.35f, 1.8f, 0.3,
+     "Small leans held still, finer near the middle; all the way stands on one foot. Smoothed, and a thumb's small wobble left out.",
+     0.55f, 0.55f, 1.8f, 0.3,
      0.04f, false, false, false},
     {"forward", "Ski Jump, Segway Circuit, Skateboard Arena",
      "Forward and back as far as pushed; left and right at half.", 0.5f, 1, 1.2f, 0.05, 0, false, false, false},
@@ -184,7 +185,8 @@ inline int stage_preset(std::string_view stage) {
         {"RPHealthSki", int(Preset::steer)},          {"RPHealthHeading", int(Preset::sideways)},
         {"RPHealthPenguin", int(Preset::sideways)},   {"RPHealthShooting", int(Preset::sideways)},  // Snowball Fight
         {"RPHealthKoro", int(Preset::tilt)},          {"RPHealthIraIra", int(Preset::tilt)},        // Table Tilt, Balance Bubble
-        {"RPHealthColor", int(Preset::tilt)},                                                       // Tilt City
+        {"RPHealthColor", int(Preset::tilt)},         {"RPHealthJuggling", int(Preset::sideways)},  // Tilt City; Big Top Juggling
+        {"RPHealthGolf", int(Preset::still)},                                                       // Driving Range
         {"RPHealthZazen", int(Preset::still)},        {"RPHealthTraining", int(Preset::still)},     // Lotus Focus; yoga, strength
         {"RPHealthBalance", int(Preset::still)},                                                    // the Body Test's balance
         {"RPHealthSkiJump", int(Preset::forward)},    {"RPHealthSkateBoard", int(Preset::forward)},
