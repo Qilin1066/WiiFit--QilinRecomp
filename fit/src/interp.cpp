@@ -205,7 +205,7 @@ bool g_probe_on = false;
 
 struct Probe {
     FILE* out = nullptr;
-    uint64_t frames = 0, blendable = 0, loads = 0, paired = 0, jumped = 0, fresh = 0, miscounted = 0, other_view = 0, untagged = 0,
+    uint64_t frames = 0, blendable = 0, loads = 0, paired = 0, jumped = 0, fresh = 0, miscounted = 0, other_view = 0, untagged = 0, no_view = 0,
              views = 0, cuts = 0, view_changes = 0, textures = 0, texture_snaps = 0;
     uint32_t view_step[14] = {}, view_turn[8] = {}, model_move[14] = {};
     double far_sum = 0;
@@ -228,11 +228,11 @@ struct Probe {
     }
     void flush() {
         std::fprintf(out, "frames %llu (blendable %llu, view-count changes %llu): a frame %.1f loads: paired %.1f, jumped %.2f, new %.1f, "
-                          "count differs %.1f, view cut or other %.1f, untagged %.1f; views %.2f, cuts %llu\n",
+                          "count differs %.1f, view cut or other %.1f, untagged %.1f (tagged, but loaded under no view %.1f); views %.2f, cuts %llu\n",
                      (unsigned long long)frames, (unsigned long long)blendable, (unsigned long long)view_changes, double(loads) / double(frames),
                      double(paired) / double(frames), double(jumped) / double(frames), double(fresh) / double(frames),
                      double(miscounted) / double(frames), double(other_view) / double(frames), double(untagged) / double(frames),
-                     double(views) / double(frames), (unsigned long long)cuts);
+                     double(no_view) / double(frames), double(views) / double(frames), (unsigned long long)cuts);
         std::fprintf(out, "  texture matrices a frame: blended %.1f, wrapped or jumped %.2f\n", double(textures) / double(frames), double(texture_snaps) / double(frames));
         const auto row = [&](const char* name, const uint32_t* h, unsigned n) {
             std::fprintf(out, "  %s:", name);
@@ -312,7 +312,10 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     if (g_probe) {
         if (g_probe->frames >= 600) g_probe->flush();
         ++g_probe->frames, g_probe->loads += loads, g_probe->views += views;
-        for (const gx::Load& l : cur.loads) g_probe->untagged += l.tag == 0 || l.view == gx::kNoView;
+        for (const gx::Load& l : cur.loads) {
+            g_probe->untagged += l.tag == 0 || l.view == gx::kNoView;
+            g_probe->no_view += l.tag != 0 && l.view == gx::kNoView;
+        }
         if (prev.views.size() != views) ++g_probe->view_changes;
     }
     if (cur.state_info.size() != cur.states.size() || views == 0 || prev.widening != cur.widening) {
