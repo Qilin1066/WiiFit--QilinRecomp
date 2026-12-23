@@ -92,6 +92,34 @@ void guest_note(const void* at, char* out, size_t size) {
 }
 
 #if defined(_WIN32)
+#if defined(_MSC_VER) && defined(_M_X64)
+// A C++ exception nothing caught (code E06D7363, raised in KERNELBASE): which type it was, and what() of a
+// std::exception, from the throw's record (Microsoft's x64 layout: the object, its ThrowInfo and the image
+// base its offsets count from). The report said only "an exception at KERNELBASE.dll+0xC56CA".
+void describe_cpp_exception(const EXCEPTION_RECORD& r, char* out, size_t size) {
+    out[0] = 0;
+    if (r.NumberParameters < 4 || r.ExceptionInformation[0] != 0x19930520u || !r.ExceptionInformation[2]) return;
+    const auto object = reinterpret_cast<const char*>(r.ExceptionInformation[1]);
+    const auto image = reinterpret_cast<const char*>(r.ExceptionInformation[3]);
+    const auto throw_info = reinterpret_cast<const int32_t*>(r.ExceptionInformation[2]);  // attributes, unwind, forward, types
+    __try {
+        const auto types = reinterpret_cast<const int32_t*>(image + throw_info[3]);  // count, then each CatchableType
+        const char* first = nullptr;
+        const std::exception* standard = nullptr;
+        for (int32_t k = 0; k < types[0] && k < 64; ++k) {
+            const auto type = reinterpret_cast<const int32_t*>(image + types[1 + k]);  // properties, TypeDescriptor, mdisp...
+            const char* name = image + type[1] + 2 * sizeof(void*);                     // (after its vftable and spare)
+            if (!first) first = name;
+            if (object && std::strcmp(name, ".?AVexception@std@@") == 0)
+                standard = reinterpret_cast<const std::exception*>(object + type[2]);
+        }
+        if (standard) std::snprintf(out, size, ": %s, \"%s\"", first ? first : "?", standard->what());
+        else if (first) std::snprintf(out, size, ": %s", first);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out[0] = 0;
+    }
+}
+#endif
 LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
     const char* kind = r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION        ? "an access violation"
@@ -110,8 +138,14 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* e) {
                                                                                                         : "reading",
                       reinterpret_cast<void*>(r.ExceptionInformation[1]), guest, where);
     }
-    else
-        std::snprintf(what, sizeof what, "%s (code %08lX) at %s", kind, static_cast<unsigned long>(r.ExceptionCode), where);
+    else {
+        char thrown[300] = "";
+#if defined(_MSC_VER) && defined(_M_X64)
+        if (r.ExceptionCode == 0xE06D7363u) describe_cpp_exception(r, thrown, sizeof thrown);
+#endif
+        std::snprintf(what, sizeof what, "%s (code %08lX%s) at %s", r.ExceptionCode == 0xE06D7363u ? "a C++ exception nothing caught" : kind,
+                      static_cast<unsigned long>(r.ExceptionCode), thrown, where);
+    }
     report_crash(what);
     std::_Exit(70);
 }
