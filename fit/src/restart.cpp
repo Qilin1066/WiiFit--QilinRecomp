@@ -86,6 +86,9 @@ void restart_program() {
     // The data folder's lock goes first: the new process starts before this one ends, and
     // waits for the lock (main.cpp).
     if (g_before_restart) g_before_restart();
+    // The log is buffered and _Exit doesn't flush it: the old run's last lines, the reset's reason
+    // among them, were lost (and the new copy renames that log to .old.log as it starts).
+    std::fflush(nullptr);
     if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
         qilin::rt::fatal(nullptr, "reset: cannot start the program again (error %lu)", GetLastError());
     CloseHandle(pi.hThread);
@@ -96,6 +99,7 @@ void restart_program() {
     std::vector<char*> argv;
     for (std::string& a : g_args) argv.push_back(a.data());
     argv.push_back(nullptr);
+    std::fflush(nullptr);  // a new program image drops this one's buffered output: the log's last lines
     execvp(argv[0], argv.data());  // returns only on failure
     int error = errno;
 #if defined(__linux__)

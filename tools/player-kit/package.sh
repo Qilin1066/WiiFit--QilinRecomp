@@ -23,6 +23,13 @@
 #   CMAKE_EXTRA         more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
 unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -eq 2 ] || { echo "usage: package.sh <version> <out.zip>" >&2; exit 2; }
+# Both toolchains checked before the build: the Windows-hosted one is first read after it (by
+# trim-toolchain.sh), where a missing one ended a finished build with "parameter not set".
+for v in LLVM_MINGW_CROSS LLVM_MINGW_WINDOWS; do
+    eval "dir=\${$v:-}"
+    [ -n "$dir" ] && [ -d "$dir" ] || { echo "package.sh: set $v to the unpacked llvm-mingw release folder" >&2; exit 2; }
+done
 version=$1
 # (Apart: in one line set -e saw basename's status only, and a missing folder gave /<name>.)
 outdir=$(cd "$(dirname "$2")" && pwd)

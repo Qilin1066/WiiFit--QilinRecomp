@@ -1024,6 +1024,9 @@ VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& 
         }
     };
     VkSurfaceFormatKHR chosen{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    // A surface listing VK_FORMAT_UNDEFINED alone takes any format (older drivers say so): the
+    // 8-bit one wanted, where it was picked as it stood and then refused as no format at all.
+    if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) return {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
     int best = -1;
     for (const VkSurfaceFormatKHR& f : formats)
         if (const int r = rank(f); r > best || (r == best && r == 4)) chosen = f, best = r;  // (8-bit: the last listed, as before)
@@ -1638,6 +1641,9 @@ bool Display::poll() {
         held |= analog;
         pad.state.left_x = pointer_axis(x, d.pointer_deadzone);
         pad.state.left_y = -pointer_axis(y, d.pointer_deadzone);
+        pad.state.left_raw_x = std::clamp(x / 32767.0f, -1.0f, 1.0f);
+        pad.state.left_raw_y = -std::clamp(y / 32767.0f, -1.0f, 1.0f);
+        pad.state.left_raw = true;
         pad.state.left_trigger = std::clamp(trigger_l / 32767.0f, 0.0f, 1.0f);
         pad.state.right_trigger = std::clamp(trigger_r / 32767.0f, 0.0f, 1.0f);
         pad.stick_x = pointer_axis(SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_RIGHTX), d.pointer_deadzone);
@@ -1789,6 +1795,12 @@ PadState Display::pad_state(int place) const {
         // (A real Wii Remote's buttons come as its own, wii_remote; pressed, it's the one played.)
         if (!pad.wii.present) all.buttons |= s.buttons, all.stick_buttons |= s.stick_buttons, dpad |= s.buttons & ~s.stick_buttons;
         if (s.left_x * s.left_x + s.left_y * s.left_y > all.left_x * all.left_x + all.left_y * all.left_y) all.left_x = s.left_x, all.left_y = s.left_y;
+        if (s.left_raw) {
+            if (!all.left_raw || s.left_raw_x * s.left_raw_x + s.left_raw_y * s.left_raw_y >
+                                     all.left_raw_x * all.left_raw_x + all.left_raw_y * all.left_raw_y)
+                all.left_raw_x = s.left_raw_x, all.left_raw_y = s.left_raw_y;
+            all.left_raw = true;
+        }
         if (s.right_x * s.right_x + s.right_y * s.right_y > all.right_x * all.right_x + all.right_y * all.right_y)
             all.right_x = s.right_x, all.right_y = s.right_y;
         all.left_trigger = std::max(all.left_trigger, s.left_trigger), all.right_trigger = std::max(all.right_trigger, s.right_trigger);
@@ -2185,7 +2197,9 @@ static const SDL_DisplayMode* even_mode(SDL_DisplayID id, const Picture& p, std:
     SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(id, &n);
     const SDL_DisplayMode* best = nullptr;
     for (int i = 0; modes && i < n; ++i)
-        if (modes[i]->w == desk->w && modes[i]->h == desk->h && even(*modes[i]) &&
+        // The desktop's density too: a Mac lists each size in points at 1x and 2x, and the first
+        // listed could be the 1x one, a quarter of the pixels, the picture blurred.
+        if (modes[i]->w == desk->w && modes[i]->h == desk->h && modes[i]->pixel_density == desk->pixel_density && even(*modes[i]) &&
             (!best || modes[i]->refresh_rate > best->refresh_rate))
             best = modes[i];
     char line[320];

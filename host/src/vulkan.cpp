@@ -228,7 +228,10 @@ Gpu Gpu::create(std::span<const char* const> instance_extensions, bool want_swap
         const int score = !g_preferred.empty() && g_preferred == p.deviceName           ? 10
                           : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU   ? 3
                           : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
-                                                                                   : 1;
+                          : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? 1
+                                                                                   : 0;  // (the processor's: llvmpipe, SwiftShader)
+        // (A virtual machine's GPU and a software renderer ranked alike: the one listed first won,
+        // often the software one, many times slower.)
         if (score > best_score) {
             best_score = score;
             g.physical = pd;
@@ -492,6 +495,14 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageL
 
 std::vector<uint8_t> read_image(const Gpu& gpu, const Image& image) {
     if (!image.image || image.width == 0 || image.height == 0) return {};
+    // Four bytes a pixel, which the buffer below is sized for: another format's copy ran past its end
+    // (a 16-bit one: twice the buffer), and a depth image needs the depth aspect, not the colour's.
+    switch (image.format) {
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A8B8G8R8_UNORM_PACK32: case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32: break;
+        default: return {};
+    }
     Buffer out = Buffer::host_visible(gpu, VkDeviceSize{image.width} * image.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;

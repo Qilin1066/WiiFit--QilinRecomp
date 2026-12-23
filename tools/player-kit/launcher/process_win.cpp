@@ -83,7 +83,25 @@ std::string describe_exit(unsigned long code) {
     if (code <= 0xFFFF) return "exit code " + std::to_string(code);
     char text[32];
     std::snprintf(text, sizeof text, "exit code 0x%08lX", code);
-    return text;
+    // The status codes a crashed or refused program ends with, said in words: a bare
+    // 0xC0000135 doesn't tell a player that a DLL is missing.
+    const char* why = nullptr;
+    switch (code) {
+        case 0xC0000005ul: why = "it crashed: access violation"; break;
+        case 0xC000001Dul: why = "it crashed: an instruction this processor doesn't have"; break;
+        case 0xC0000017ul: case 0xC000012Dul: why = "out of memory"; break;
+        case 0xC00000FDul: why = "it crashed: stack overflow"; break;
+        case 0xC0000094ul: why = "it crashed: division by zero"; break;
+        case 0xC0000135ul: why = "a DLL it needs is missing"; break;
+        case 0xC0000139ul: why = "a DLL it needs is the wrong version"; break;
+        case 0xC0000142ul: why = "a DLL it needs failed to start"; break;
+        case 0xC000007Bul: why = "a DLL it needs is for another processor"; break;
+        case 0xC000013Aul: why = "stopped with Ctrl+C"; break;
+        case 0xC0000409ul: why = "it stopped itself after detecting an error"; break;
+        case 0xC0000374ul: why = "it crashed: heap corruption"; break;
+        default: break;
+    }
+    return why ? std::string(text) + ", " + why : std::string(text);
 }
 
 namespace {

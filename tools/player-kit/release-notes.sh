@@ -3,7 +3,8 @@
 # the release first (one download per system, the two games in each):
 #   tools/player-kit/release-notes.sh <version>
 set -eu
-version=$1
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: release-notes.sh <version, as 1.2.3>" >&2; exit 2; }
+version=${1#v}  # (a tag given as it is, v1.2.3, named the downloads WiiFit--QilinRecomp-v1.2.3-..., which don't exist)
 cat <<TEXT
 Wii Fit and Wii Fit Plus in one download for each system. You need your own copy of each game you want to play, the USA release: Wii Fit RFNE01 revision 1, Wii Fit Plus RFPE01 revision 0. Another region or revision (Europe, Japan, Korea) is recognised but can't be built yet: each needs a library plan of its own (see the README). The disc can be an image (.rvz, .wia, .wbfs, .iso, .gcz or .ciso) or the folder you extracted it into with Dolphin (the one holding sys and files). The download reads .rvz and .wia itself; for the encrypted .wbfs, .iso, .gcz and .ciso, the launcher downloads Dolphin's disc tool once and runs it in the background: nothing to install, and nothing is uploaded. On Linux, those four need an installed Dolphin (Flatpak or your distribution's package), or convert the image to .rvz once (Dolphin: right-click the game, Convert File). The launcher lists the two games: choose a game's disc, or drag either onto the window, and it builds that game from it in a few minutes. No game data is in the downloads.
 

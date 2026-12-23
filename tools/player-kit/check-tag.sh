@@ -6,7 +6,8 @@
 #   tools/player-kit/check-tag.sh <version>
 set -eu
 unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
-version=$1
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: check-tag.sh <version, as 1.2.3>" >&2; exit 2; }  # (set -u said only "parameter not set")
+version=${1#v}  # (the tag itself, v1.2.3, given by hand: the same version)
 here=$(cd "$(dirname "$0")" && pwd)
 cmake_lists="$here/../../CMakeLists.txt"
 cmake_version=$(tr -d '\r' < "$cmake_lists" | sed -nE 's/^project\([A-Za-z0-9_]+ VERSION ([0-9]+\.[0-9]+\.[0-9]+)[ )].*/\1/p')

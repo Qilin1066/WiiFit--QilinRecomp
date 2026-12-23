@@ -30,6 +30,7 @@
 #   CMAKE_EXTRA             more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
 unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: package-ios-kit.sh <version> <out folder> [device|simulator]" >&2; exit 2; }  # (set -u said only "parameter not set")
 version=$1
 destination_arg=$2
 destination_parent=$(dirname "$destination_arg")

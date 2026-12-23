@@ -37,6 +37,7 @@
 #   CMAKE_EXTRA       more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
 unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -eq 2 ] || { echo "usage: package-macos.sh <version> <out.dmg>" >&2; exit 2; }  # (set -u said only "parameter not set")
 version=$1
 # (Apart: in one line set -e saw basename's status only, and a missing folder gave /<name>.)
 outdir=$(cd "$(dirname "$2")" && pwd)
