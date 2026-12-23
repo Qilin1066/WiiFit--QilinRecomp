@@ -89,17 +89,32 @@ bool pure_function(uint32_t start, const FunctionInsns& insns, RegEffects& e, in
     const auto code = insns(start);
     if (code.empty()) return false;
     const uint32_t lo = code.front().first, hi = code.back().first;
+    // What is written on every path: only what comes before the first branch inside the callee (a
+    // register set on one side of a forward branch, then read, was taken as always set, and the
+    // caller's value it reads otherwise went unseen by poll_loop). The same for CR fields.
     uint32_t written = 0;
+    uint8_t cr_written = 0;
+    bool branched = false;
+    // A branch's condition: the CR field it tests (BO bit 4 clear), read here.
+    const auto tests_cr = [&](const Insn& in) {
+        if (!(in.rd() & 0x10)) e.cr_reads |= uint8_t(1u << (in.ra() >> 2) & ~cr_written);
+    };
     for (const auto& [a, in] : code) {
         RegEffects x;
         switch (in.op) {
             case Op::bclr:
                 if (in.lk()) return false;
+                tests_cr(in);
+                branched = true;
                 continue;
             case Op::b: case Op::bc: {
                 if (in.lk() || (in.op == Op::bc && decrements_ctr(in))) return false;
                 const uint32_t t = in.branch_target(a);
-                if (t >= lo && t <= hi) continue;
+                if (in.op == Op::bc) tests_cr(in);
+                if (t >= lo && t <= hi) {
+                    branched = true;
+                    continue;
+                }
                 if (in.op == Op::bc) return false;
                 if (!pure_function(t, insns, x, depth + 1)) return false;  // a tail call
                 break;
@@ -107,10 +122,15 @@ bool pure_function(uint32_t start, const FunctionInsns& insns, RegEffects& e, in
             default:
                 if (!simple_effects(in, x)) return false;
         }
+        // (A slot off r1 is the caller's frame in a leaf without one of its own: poll_loop's carried
+        // slots can't see it, so such a callee isn't pure.)
+        if (x.stack_load != RegEffects::kNone || x.stack_store != RegEffects::kNone) return false;
         e.reads |= x.reads & ~written;
-        written |= x.writes;
+        e.cr_reads |= uint8_t(x.cr_reads & ~cr_written);
+        e.writes |= x.writes;
+        e.cr_writes |= x.cr_writes;
+        if (!branched) written |= x.writes, cr_written |= x.cr_writes;
     }
-    e.writes |= written;
     return true;
 }
 

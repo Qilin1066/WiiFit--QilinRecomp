@@ -2416,6 +2416,24 @@ void test_poll_loops() {
     CHECK(!loop({0x2C1F0000, 0x4082000C, 0x38600001, 0x48000014, 0x80630000, 0x2C030000, 0x4082FFE8}));
     // bdnz counts down CTR: a delay loop, not a poll.
     CHECK(!loop({0x800DC7B8, 0x4200FFF8}));
+    // A callee that sets r6 on one side of a branch only reads the caller's r6 on the other:
+    // cmpwi r3,0; beq +8; li r6,1; mr r3,r6; blr. Its reads must have r6 (they lost it, taking the
+    // write as made on every path), and a frameless callee's stack slot makes it impure.
+    {
+        const auto callee = [](std::initializer_list<uint32_t> words) {
+            return [words](uint32_t) {
+                std::vector<std::pair<uint32_t, ppc::Insn>> v;
+                uint32_t a = 0x80002000;
+                for (uint32_t w : words) v.emplace_back(a, ppc::decode(w)), a += 4;
+                return v;
+            };
+        };
+        RegEffects e;
+        CHECK(pure_function(0x80002000, callee({0x2C030000, 0x41820008, 0x38C00001, 0x7CC33378, 0x4E800020}), e));
+        CHECK((e.reads & (1u << 6)) != 0 && (e.reads & (1u << 3)) != 0 && (e.writes & (1u << 6)) != 0);
+        RegEffects f;
+        CHECK(!pure_function(0x80002000, callee({0x80610008, 0x4E800020}), f));  // lwz r3,8(r1); blr
+    }
     // lbz r4,0(r5); rlwimi r3,r4,8,16,23; cmplwi r3,0x1234; bne back: r3 carries its other bits from
     // the pass before (rlwimi reads rA), so a pass depends on the last: not a poll.
     CHECK(!loop({0x88850000, 0x5083442E, 0x28031234, 0x4082FFF4}));
