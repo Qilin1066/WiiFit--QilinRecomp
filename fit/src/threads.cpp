@@ -59,6 +59,7 @@ constexpr uint32_t kState = 0x2C8, kAttr = 0x2CA, kSuspend = 0x2CC, kPriority = 
 enum : uint16_t { kReady = 1, kRunning = 2, kWaiting = 4, kMoribund = 8 };
 constexpr uint32_t kCurrentThread = 0x800000E4u, kDefaultThreadPtr = 0x800000D8u;
 constexpr uint32_t kActiveHead = 0x800000DCu, kActiveTail = 0x800000E0u;
+constexpr uint32_t kLinkActive = 0x2FC;  // OSThread's link in the active queue: next, then prev
 // The game's own (sdk.hpp): __OSThreadInit's DefaultThread, the main stack's
 // top and end, and OSExitThread (a new thread's return address).
 uint32_t default_thread() { return sdk_required("DefaultThread"); }
@@ -103,6 +104,31 @@ std::deque<Thread*> g_ready[32];
 std::map<uint32_t, std::deque<Thread*>> g_waiters;
 std::set<uint32_t> g_owned;  // the mutexes that have an owner
 uint32_t g_switch_callback = 0;  // OSSetSwitchThreadCallback's: (from, to) at each switch
+
+// The OS's active thread queue (__OSActiveThreadQueue at 0x800000DC, linked through each
+// OSThread's linkActive): every thread from OSCreateThread until it is let go (ended detached, or
+// joined), for code that walks it (OSCheckActiveThreads, a heap's per-thread bookkeeping, a
+// debug overlay listing threads). Only the main thread was ever on it: the game saw one thread.
+std::set<uint32_t> g_active;
+void link_active(uint32_t t) {
+    if (!g_active.insert(t).second) return;
+    const uint32_t tail = rt::peek32(kActiveTail);
+    rt::poke32(t + kLinkActive, 0);
+    rt::poke32(t + kLinkActive + 4, tail);
+    if (tail) rt::poke32(tail + kLinkActive, t);
+    else rt::poke32(kActiveHead, t);
+    rt::poke32(kActiveTail, t);
+}
+void unlink_active(uint32_t t) {
+    if (!g_active.erase(t)) return;
+    const uint32_t next = rt::peek32(t + kLinkActive), prev = rt::peek32(t + kLinkActive + 4);
+    if (next) rt::poke32(next + kLinkActive + 4, prev);
+    else rt::poke32(kActiveTail, prev);
+    if (prev) rt::poke32(prev + kLinkActive, next);
+    else rt::poke32(kActiveHead, next);
+    rt::poke32(t + kLinkActive, 0);
+    rt::poke32(t + kLinkActive + 4, 0);
+}
 
 void store(Thread* t) {
     // A finished thread reads as moribund until it's detached (or joined), then as 0, as the OS
@@ -412,6 +438,7 @@ void OSCreateThread(Cpu& c) {  // (thread, func, param, stack, stackSize, priori
     if (auto it = g_threads.find(t); it != g_threads.end()) {
         if (it->second->state != kMoribund && it->second->state != 0)
             rt::fatal(&c, "OSCreateThread on %08X, a thread that is still alive", t);
+        unlink_active(t);  // (a moribund one never joined: off the queue before its block is cleared)
         g_threads.erase(it);
     }
     auto th = std::make_shared<Thread>();
@@ -445,6 +472,7 @@ void OSCreateThread(Cpu& c) {  // (thread, func, param, stack, stackSize, priori
     Thread* p = th.get();
     g_threads[t] = std::move(th);
     store(p);
+    link_active(t);
     c.r[3] = 1;
 }
 
@@ -529,6 +557,7 @@ void OSCancelThread(Cpu& c) {
     t->state = kMoribund;
     t->waiting_on = 0;
     t->sleep_generation = 0;
+    if (t->detached) unlink_active(t->guest);  // (one still to be joined stays on the queue till then)
     std::erase_if(g_sleepers, [t](const Wake& wake) { return wake.thread == t->guest; });
     store(t);
     {
@@ -563,6 +592,7 @@ void OSJoinThread(Cpu& c) {
     if (out) rt::poke32(out, rt::peek32(t->guest + kVal));
     t->state = 0;
     store(t);
+    unlink_active(t->guest);
     c.r[3] = 1;
 }
 
@@ -580,6 +610,7 @@ void OSDetachThread(Cpu& c) {
     t->detached = true;
     rt::poke16(t->guest + kAttr, static_cast<uint16_t>(rt::peek16(t->guest + kAttr) | 1));
     store(t);  // one that has ended now reads as 0
+    if (t->state == kMoribund) unlink_active(t->guest);
     wake_all(c, t->guest + kQueueJoin);
 }
 
@@ -900,8 +931,10 @@ void init_threads(Cpu& main_cpu) {
     rt::poke32(main_stack_end(), 0xDEADBABEu);
     rt::poke32(kDefaultThreadPtr, t);
     rt::poke32(kCurrentThread, t);
-    rt::poke32(kActiveHead, t);
-    rt::poke32(kActiveTail, t);
+    rt::poke32(kActiveHead, 0);
+    rt::poke32(kActiveTail, 0);
+    g_active.clear();
+    link_active(t);
     store(th.get());
     g_threads[t] = std::move(th);
     add_timer_source(poll_alarms, [] { return alarm_deadline(false); }, true);  // (a thread sleeping until then)
@@ -988,6 +1021,7 @@ void finish_thread(Cpu& c, uint32_t value) {
     me->waiting_on = 0;
     me->state = kMoribund;
     store(me);
+    if (me->detached) unlink_active(me->guest);  // as OSExitThread: a joinable one stays until joined
     wake_waiters(me->guest + kQueueJoin);
     block(c, true);  // the guest CPU belongs to another thread now; this host thread ends
 }

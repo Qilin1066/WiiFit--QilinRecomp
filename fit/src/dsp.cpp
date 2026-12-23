@@ -475,8 +475,10 @@ namespace dsp {
 void push_mail(uint32_t mail, bool interrupt) {
     ++g_stats.mails_out;
     if (interrupt) {
+        // Raised once the mail before this one has been read: the newest waiting, not the oldest
+        // (with two or more waiting, the interrupt came with the first's read, before this was next).
         if (g_mail.empty()) raise_flag(kDspFlag);
-        else g_mail.front().second = true;
+        else g_mail.back().second = true;
     }
     g_mail.emplace_back(mail, false);
 }

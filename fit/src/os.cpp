@@ -67,13 +67,63 @@ void OSInit(Cpu&) {  // once: the game's constructors call it again
 void returns_zero(Cpu& c) { c.r[3] = 0; }
 void OSGetConsoleType(Cpu& c) { c.r[3] = rt::peek32(0x8000002Cu); }  // retail Wii
 
+// Guest RAM a pointer argument may name: MEM1 and MEM2, cached or not. Text read from elsewhere
+// (a bad pointer, common in a panic's arguments) is reported as such rather than read.
+bool guest_ram(uint32_t at) {
+    const uint32_t a = at & 0x3FFFFFFFu;  // (cached, uncached or physical)
+    return at != 0 && (a < 0x01800000u || (a >= 0x10000000u && a < 0x14000000u));
+}
+// The cached address of guest RAM named any of the three ways (cached, uncached, physical), as the
+// host's view of guest memory has only the cached one: an uncached pointer read through guest_ptr
+// reached past the guest's memory and crashed the program.
+uint32_t cached(uint32_t at) { return (at & 0x3FFFFFFFu) | 0x80000000u; }
+// A C string from guest memory, at most `limit` bytes, stopping where RAM ends.
+std::string guest_text(uint32_t at, size_t limit) {
+    std::string s;
+    for (uint32_t i = 0; i < limit; ++i) {
+        if (!guest_ram(at + i)) break;
+        const char ch = static_cast<char>(*rt::guest_ptr(cached(at + i)));
+        if (!ch) break;
+        s += ch;
+    }
+    return s;
+}
+// A wide string (%ls: UTF-16, big-endian) as UTF-8, at most `limit` characters. (Read as bytes, an
+// ASCII one stopped at its first character's zero high byte and printed nothing.)
+std::string wide_text(uint32_t at, size_t limit) {
+    std::string s;
+    for (uint32_t i = 0; i < limit && guest_ram(at + 2 * i) && guest_ram(at + 2 * i + 1); ++i) {
+        uint32_t cp = rt::peek16(cached(at + 2 * i));
+        if (!cp) break;
+        if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < limit && guest_ram(at + 2 * i + 3)) {
+            const uint32_t low = rt::peek16(cached(at + 2 * i + 2));
+            if (low >= 0xDC00 && low < 0xE000) cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00), ++i;
+        }
+        if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;  // (a lone surrogate)
+        if (cp < 0x80) {
+            s += static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            s += static_cast<char>(0xC0 | cp >> 6), s += static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            s += static_cast<char>(0xE0 | cp >> 12), s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F)), s += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            s += static_cast<char>(0xF0 | cp >> 18), s += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+            s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F)), s += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    }
+    return s;
+}
+// The same for a string the call can't do without: a bad pointer gets a placeholder, not a crash.
+std::string guest_text_or(uint32_t at, size_t limit, const char* missing) { return guest_ram(at) ? guest_text(at, limit) : std::string(missing); }
+
 // The debug serial port (EXI's UART), where the C library's console output
 // (OSReport, printf) goes. A retail console has none and the output is lost;
 // here it's the game's own log, kept as lines with a prefix.
 std::string g_console;
 void InitializeUART(Cpu& c) { c.r[3] = 0; }  // (baud) -> 0: ready
 void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
-    g_console.append(reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4]);
+    // Bounded by RAM: a count past the buffer's end (or a stale pointer) read past the guest's memory.
+    for (uint32_t i = 0; i < c.r[4] && guest_ram(c.r[3] + i); ++i) g_console += static_cast<char>(*rt::guest_ptr(cached(c.r[3] + i)));
     for (size_t nl; (nl = g_console.find('\n')) != std::string::npos; g_console.erase(0, nl + 1))
         rt::log("game: %s", g_console.substr(0, nl).c_str());
     // Output that never ends its line is logged in pieces, rather than kept for the whole run.
@@ -84,14 +134,8 @@ void WriteUARTN(Cpu& c) {                    // (buffer, count) -> 0
     c.r[3] = 0;
 }
 
-void OSRegisterVersion(Cpu& c) { rt::log("%s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3]))); }
-
-// Guest RAM a pointer argument may name: MEM1 and MEM2, cached or not. Text read from elsewhere
-// (a bad pointer, common in a panic's arguments) is reported as such rather than read.
-bool guest_ram(uint32_t at) {
-    const uint32_t a = at & 0x3FFFFFFFu;  // (cached, uncached or physical)
-    return at != 0 && (a < 0x01800000u || (a >= 0x10000000u && a < 0x14000000u));
-}
+// (A library's version string: read as far as 256 bytes, and only from RAM.)
+void OSRegisterVersion(Cpu& c) { rt::log("%s", guest_text_or(c.r[3], 256, "(a library version at a bad pointer)").c_str()); }
 
 // A guest's printf format with its arguments, as the SDK's variadic calls pass them (the PowerPC
 // EABI): integers and pointers from r<first_arg> to r10, then the caller's parameter save area
@@ -99,22 +143,13 @@ bool guest_ram(uint32_t at) {
 // stack slot; doubles in f1-f8.
 std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
     std::string out;
-    const auto text = [](uint32_t at, size_t limit) {
-        std::string s;
-        for (uint32_t i = 0; i < limit; ++i) {
-            if (!guest_ram(at + i)) break;
-            const char ch = static_cast<char>(*rt::guest_ptr(at + i));
-            if (!ch) break;
-            s += ch;
-        }
-        return s;
-    };
+    const auto text = guest_text;
     const std::string f = guest_ram(format) ? text(format, 512) : std::string("(a bad format pointer)");
     unsigned arg = first_arg, stack = 0, fp = 1;
     const auto next = [&]() -> uint32_t {
         if (arg <= 10) return c.r[arg++];
         const uint32_t at = c.r[1] + 8 + 4 * stack++;
-        return guest_ram(at) ? rt::peek32(at) : 0;
+        return guest_ram(at) ? rt::peek32(cached(at)) : 0;
     };
     const auto next64 = [&]() -> uint64_t {
         if (arg <= 9) {
@@ -157,6 +192,7 @@ std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
             std::string s;
             if (!at) s = "(null)";
             else if (!guest_ram(at)) std::snprintf(piece, sizeof piece, "(bad pointer %08X)", at), s = piece;
+            else if (longs) s = wide_text(at, 4096);  // %ls: the compiler's wchar_t, 16-bit big-endian
             else s = text(at, 4096);
             spec += 's';
             std::vector<char> big(s.size() + 512);
@@ -199,7 +235,9 @@ std::string guest_format(Cpu& c, uint32_t format, unsigned first_arg) {
 
 void OSPanic(Cpu& c) {  // OSPanic(file, line, format, ...): the format filled in from its arguments (r6 on)
     const std::string message = guest_format(c, c.r[5], 6);
-    rt::fatal(&c, "OSPanic in %s:%u: %s", reinterpret_cast<const char*>(rt::guest_ptr(c.r[3])), c.r[4], message.c_str());
+    // (The file's name from RAM too: a panic with a bad one crashed here instead of being reported.)
+    const std::string file = guest_text_or(c.r[3], 256, "(a bad file name pointer)");
+    rt::fatal(&c, "OSPanic in %s:%u: %s", file.c_str(), c.r[4], message.c_str());
 }
 
 // ---- the reset and power buttons: the window's close button will be POWER.
@@ -322,11 +360,33 @@ void DCZeroRange(Cpu& c) {
 // ---- the locked cache: 16 KB at 0xE0000000 (the runtime backs it). Its DMA
 // is a copy, done at once, so there's never a queue to wait for.
 uint32_t blocks(uint32_t n) { return n == 0 ? 128 : n; }  // 0 means 128 blocks of 32 bytes
-void LCLoadBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3]), rt::guest_ptr(c.r[4] | 0x80000000u), 32 * blocks(c.r[5])); }
-void LCStoreBlocks(Cpu& c) { std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * blocks(c.r[5])); }
+// The DMA takes main memory's physical address, as the SDK hands it over (masked to 0x1FFFFFFF): a
+// pointer in the uncached mirror (0xC0000000, how the GPU's buffers are often named) works on the
+// console, and was used here as it came, past the guest's memory. A range off the end of RAM or
+// of the locked cache stops with the call's name rather than overrunning host memory.
+uint32_t dma_memory(Cpu& c, const char* call, uint32_t address, uint32_t bytes) {
+    const uint32_t a = (address & 0x1FFFFFFFu) | 0x80000000u, physical = a & 0x1FFFFFFFu;
+    const bool mem1 = physical + uint64_t{bytes} <= 0x01800000u;
+    const bool mem2 = physical >= 0x10000000u && physical + uint64_t{bytes} <= 0x14000000u;
+    if (!mem1 && !mem2) rt::fatal(&c, "%s: %u bytes at %08X are outside MEM1 and MEM2", call, bytes, address);
+    return a;
+}
+uint32_t locked_cache(Cpu& c, const char* call, uint32_t address, uint32_t bytes) {
+    if (address < 0xE0000000u || address - 0xE0000000u + uint64_t{bytes} > 0x4000u)
+        rt::fatal(&c, "%s: %u bytes at %08X are outside the locked cache (16 KB at E0000000)", call, bytes, address);
+    return address;
+}
+void LCLoadBlocks(Cpu& c) {  // (destLC, srcAddr, blocks)
+    const uint32_t n = 32 * blocks(c.r[5]);
+    std::memmove(rt::guest_ptr(locked_cache(c, "LCLoadBlocks", c.r[3], n)), rt::guest_ptr(dma_memory(c, "LCLoadBlocks", c.r[4], n)), n);
+}
+void LCStoreBlocks(Cpu& c) {  // (destAddr, srcLC, blocks)
+    const uint32_t n = 32 * blocks(c.r[5]);
+    std::memmove(rt::guest_ptr(dma_memory(c, "LCStoreBlocks", c.r[3], n)), rt::guest_ptr(locked_cache(c, "LCStoreBlocks", c.r[4], n)), n);
+}
 void LCStoreData(Cpu& c) {  // (dest, srcLC, bytes) -> DMA transactions issued
     const uint32_t n = (c.r[5] + 31) / 32;
-    std::memmove(rt::guest_ptr(c.r[3] | 0x80000000u), rt::guest_ptr(c.r[4]), 32 * n);
+    std::memmove(rt::guest_ptr(dma_memory(c, "LCStoreData", c.r[3], 32 * n)), rt::guest_ptr(locked_cache(c, "LCStoreData", c.r[4], 32 * n)), 32 * n);
     c.r[3] = (n + 127) / 128;
 }
 
@@ -441,12 +501,40 @@ void OSGetFontWidth(Cpu& c) {
 }
 void OSReturnToMenu(Cpu&) { leave("the Wii Menu"); }
 // The reset code the program was started with: 0, a cold start from the disc. (Wii Fit tells a
-// start from its channel by 0xA0020000 with a launch code in low memory.)
-void OSGetResetCode(Cpu& c) { c.r[3] = 0; }
+// start from its channel by 0xA0020000 with a launch code in low memory.) After the game's own
+// reset (OSRestart, below) the console's OS answers 0x80000000 | the code it was given, the
+// restart flag the game tells a reset from a power-on by: that one, handed to the program started
+// again in its environment (FIT_RESET_CODE), and taken from it so a later start is cold again.
+constexpr const char* kResetCodeVariable = "FIT_RESET_CODE";
+void set_environment(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+uint32_t reset_code_at_start() {
+    static const uint32_t code = [] {
+        const char* v = std::getenv(kResetCodeVariable);
+        if (!v || !*v) return uint32_t{0};
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(v, &end, 16);
+        const uint32_t restart = end && *end == 0 ? 0x80000000u | (static_cast<uint32_t>(n) & 0x7FFFFFFFu) : 0;
+        set_environment(kResetCodeVariable, nullptr);  // (not for a program this one starts later)
+        return restart;
+    }();
+    return code;
+}
+[[maybe_unused]] const uint32_t g_reset_code_read = reset_code_at_start();  // at start-up, before any thread
+void OSGetResetCode(Cpu& c) { c.r[3] = reset_code_at_start(); }
 void OSReturnToDataManager(Cpu&) { leave("Data Management"); }
 void OSShutdownSystem(Cpu&) { leave("to power off"); }
-void OSRestart(Cpu&) {  // (reset code): the game starts again
-    rt::log("the game chose to reset: starting again");
+void OSRestart(Cpu& c) {  // (reset code): the game starts again
+    rt::log("the game chose to reset (code %08X): starting again", c.r[3]);
+    char code[16];
+    std::snprintf(code, sizeof code, "%X", c.r[3] & 0x7FFFFFFFu);
+    set_environment(kResetCodeVariable, code);
     std::fflush(nullptr);
     restart_program();
 }

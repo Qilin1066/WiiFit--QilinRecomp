@@ -53,6 +53,8 @@ constexpr uint32_t kDetachThread = 0x80208D00u, kIsThreadTerminated = 0x80208D10
 // Thread queues, and the scheduler switch Wii Sports Resort's OS has replaced.
 constexpr uint32_t kSleepThread = 0x80208D40u, kWakeupThread = 0x80208D50u, kDisableScheduler = 0x80208D60u,
                    kEnableScheduler = 0x80208D70u;
+// The reset code after the game's own reset, and the locked cache's DMA.
+constexpr uint32_t kGetResetCode = 0x80208D90u, kLCLoadBlocks = 0x80208DA0u, kLCStoreBlocks = 0x80208DB0u;
 
 uint32_t symbol(std::string_view name) {
     static const struct {
@@ -76,7 +78,8 @@ uint32_t symbol(std::string_view name) {
         {"OSCancelAlarm", kCancelAlarm}, {"__OSSetInterruptHandler", kSetInterruptHandler},
         {"__OSMaskInterrupts", kMaskInterrupts}, {"__OSUnmaskInterrupts", kUnmaskInterrupts},
         {"OSSleepThread", kSleepThread}, {"OSWakeupThread", kWakeupThread}, {"OSDisableScheduler", kDisableScheduler},
-        {"OSEnableScheduler", kEnableScheduler},
+        {"OSEnableScheduler", kEnableScheduler}, {"OSGetResetCode", kGetResetCode}, {"LCLoadBlocks", kLCLoadBlocks},
+        {"LCStoreBlocks", kLCStoreBlocks},
     };
     for (const auto& s : kTable)
         if (name == s.name) return s.address;
@@ -342,6 +345,9 @@ const rt::FunctionEntry kFunctions[] = {  // sorted by address
     STUB(kWakeupThread),
     STUB(kDisableScheduler),
     STUB(kEnableScheduler),
+    STUB(kGetResetCode),
+    STUB(kLCLoadBlocks),
+    STUB(kLCStoreBlocks),
     STUB(kSuspendThread),
     STUB(kSleepTicks),
     STUB(kGetTime),
@@ -938,6 +944,48 @@ void test_calendar(Cpu& c) {
     expect("NETGetUniversalCalendar returns false with the local date and time offline", {"local fallback"});
 }
 
+// The OS's active thread queue (0x800000DC, linked through each OSThread's linkActive at 0x2FC):
+// a thread is on it from OSCreateThread until it is let go (ended detached, or joined).
+std::string active_queue(uint32_t thread) {
+    bool found = false, consistent = true;
+    uint32_t prev = 0, t = rt::peek32(0x800000DCu);
+    for (int n = 0; t && n < 64; ++n) {
+        if (rt::peek32(t + 0x300) != prev) consistent = false;
+        found = found || t == thread;
+        prev = t;
+        t = rt::peek32(t + 0x2FC);
+    }
+    if (rt::peek32(0x800000E0u) != prev) consistent = false;
+    return std::string(found ? "on" : "off") + (consistent ? "" : " (links broken)");
+}
+void test_active_queue(Cpu& c) {
+    create(c, kThreadA, kFnMiddle, 0, kStackA, 20);        // joinable
+    create(c, kThreadB, kFnMiddle, 0, kStackB, 20, true);  // detached
+    note("main " + active_queue(kDefaultThread) + ", A " + active_queue(kThreadA) + ", B " + active_queue(kThreadB));
+    os(c, kResumeThread, kThreadA);
+    os(c, kResumeThread, kThreadB);
+    os(c, kJoinThread, kThreadA, kOut);  // main waits: A runs and ends, and is let go by the join
+    note("joined A " + active_queue(kThreadA) + ", B " + active_queue(kThreadB));
+    os(c, kSetThreadPriority, kDefaultThread, 24);  // B, above main now, runs and ends detached
+    os(c, kSetThreadPriority, kDefaultThread, 16);
+    note("B ended " + active_queue(kThreadB) + ", main " + active_queue(kDefaultThread));
+    expect("the active thread queue: created threads on it, ended detached or joined ones off it",
+           {"main on, A on, B on", "middle", "joined A off, B on", "middle", "B ended off, main on"});
+}
+
+// Locked-cache DMA takes main memory by its physical address (the SDK masks it): an uncached
+// pointer (0xC0000000) names MEM1 as well as a cached one.
+void test_locked_cache_dma(Cpu& c) {
+    rt::poke32(0x80140000u, 0x13572468u);
+    os(c, kLCLoadBlocks, 0xE0000100u, 0xC0140000u, 1);  // from MEM1's uncached mirror
+    rt::poke32(0xE0000104u, 0x0BADF00Du);
+    os(c, kLCStoreBlocks, 0x00140020u, 0xE0000100u, 1);  // to MEM1 by its physical address
+    char line[64];
+    std::snprintf(line, sizeof line, "%08X %08X %08X", rt::peek32(0xE0000100u), rt::peek32(0x80140020u), rt::peek32(0x80140024u));
+    note(line);
+    expect("locked-cache DMA through the uncached mirror and physical addresses", {"13572468 13572468 0BADF00D"});
+}
+
 // The memory map as lifted code reaches it (cpu.hpp's loads and stores): the
 // locked cache is plain memory of its own, the uncached mirrors are MEM1 and
 // MEM2 again, and all three take any access size.
@@ -996,9 +1044,21 @@ int main(int argc, char** argv) {
 #else
             setenv("THREADS_TEST_LEAVE", "restarted", 1);
 #endif
-            rt::call(c, kRestart);
+            os(c, kRestart, 0x12);  // (its reset code: the program started again reads it back)
         }
-        if (std::strcmp(mode, "restarted") == 0) std::printf("ok   OSRestart started the program again\n");
+        if (std::strcmp(mode, "restarted") == 0) {
+            std::printf("ok   OSRestart started the program again\n");
+            const uint32_t code = os(c, kGetResetCode);
+            if (code == 0x80000012u) {
+                std::printf("ok   OSGetResetCode after OSRestart(0x12) is 80000012\n");
+            } else {
+                std::printf("FAIL OSGetResetCode after OSRestart(0x12) is %08X, not 80000012\n", code);
+                ++g_failures;
+            }
+        } else if (const uint32_t code = os(c, kGetResetCode); code != 0) {
+            std::printf("FAIL OSGetResetCode on a cold start is %08X, not 0\n", code);
+            ++g_failures;
+        }
     }
     test_preemption(c);
     test_message_queue(c);
@@ -1023,6 +1083,8 @@ int main(int argc, char** argv) {
     test_safe_points(c);
     test_calendar(c);
     test_memory_map(c);
+    test_active_queue(c);
+    test_locked_cache_dma(c);
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
     std::fflush(nullptr);
     std::_Exit(g_failures ? 1 : 0);  // other guest threads are parked on host threads

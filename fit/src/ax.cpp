@@ -288,6 +288,22 @@ struct Accelerator {
 std::array<s16, 0x800> g_coefs;
 bool g_have_coefs = false;
 
+// Without the ROM's tables: a 4-tap cubic (Catmull-Rom) interpolator of the same shape, 128
+// phases of 4 Q15 taps between the second and third of the four samples, for each of the four
+// tables. Polyphase voices were resampled linearly instead, which dulls their highs and adds
+// aliasing images that a 4-tap curve keeps far lower.
+void make_cubic_coefs() {
+    for (unsigned table = 0; table < 4; ++table)
+        for (unsigned phase = 0; phase < 128; ++phase) {
+            const double u = phase / 128.0, u2 = u * u, u3 = u2 * u;
+            const double w[4] = {(-u3 + 2 * u2 - u) / 2, (3 * u3 - 5 * u2 + 2) / 2, (-3 * u3 + 4 * u2 + u) / 2, (u3 - u2) / 2};
+            for (unsigned k = 0; k < 4; ++k) {
+                const double q = w[k] * 32767.0;
+                g_coefs[table * 0x200 + phase * 4 + k] = static_cast<s16>(std::clamp(q < 0 ? q - 0.5 : q + 0.5, -32768.0, 32767.0));
+            }
+        }
+}
+
 template <class Input>
 uint32_t resample(Input&& input, s16* out, unsigned count, s16* last, uint32_t pos, uint32_t ratio, u16 type, const s16* coefs) {
     if (type == 0 && coefs) {  // polyphase, 4 taps
@@ -761,11 +777,14 @@ void start(uint32_t crc) {
         for (size_t i = 0; i < g_coefs.size(); ++i) g_coefs[i] = s16((uint8_t(raw[2 * i]) << 8) | uint8_t(raw[2 * i + 1]));
         g_have_coefs = true;
         rt::log("dsp: polyphase resampling with dsp_coef.bin");
-    } else if (f.is_open()) {
-        rt::log("dsp: dsp_coef.bin in the user folder isn't the DSP's 4096-byte coefficient ROM (it is %s): "
-                "polyphase voices are resampled linearly", whole ? "larger" : "smaller");
     } else {
-        rt::log("dsp: no dsp_coef.bin in the user folder: polyphase voices are resampled linearly");
+        make_cubic_coefs();
+        g_have_coefs = true;
+        if (f.is_open())
+            rt::log("dsp: dsp_coef.bin in the user folder isn't the DSP's 4096-byte coefficient ROM (it is %s): "
+                    "polyphase voices use a 4-tap cubic interpolator instead", whole ? "larger" : "smaller");
+        else
+            rt::log("dsp: no dsp_coef.bin in the user folder: polyphase voices use a 4-tap cubic interpolator");
     }
     g_state = State::ListSize;
     dsp::push_mail(0xDCD10000, true);  // DSP_INIT
@@ -776,7 +795,8 @@ void mail(Cpu& c, uint32_t m) {
         case State::ListSize:
             if ((m & 0xFFFF0000u) != 0xBABE0000u) rt::fatal(&c, "AX expected a command list and got mail %08X", m);
             g_list_size = static_cast<uint16_t>(m);
-            if (g_list_size >= std::size(g_list)) rt::fatal(&c, "an AX command list of %u halfwords: 512 or more, past its buffer", g_list_size);
+            // (A list that fills the buffer exactly is whole: only a longer one is past it.)
+            if (g_list_size > std::size(g_list)) rt::fatal(&c, "an AX command list of %u halfwords: more than 512, past its buffer", g_list_size);
             g_state = State::ListAddress;
             return;
         case State::ListAddress: {
