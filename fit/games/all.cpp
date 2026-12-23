@@ -136,6 +136,7 @@ GameChoice choose_game(const Game& supported, const LiftedBuildView& lifted) {
         p.hooks = {};
         p.gx_load_pos_mtx_imm = 0;
         p.matrix_sites = {};
+        p.g3d_arrays = {};
         p.wenc_get_encode_data = 0;
         p.fit_sdk = {};
         p.engine = {};

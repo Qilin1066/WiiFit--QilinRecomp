@@ -83,6 +83,7 @@ std::atomic<uint32_t> g_gp_fifo_base{0}, g_gp_fifo_end{0};  // the CPU's FIFO wh
 uint32_t g_primitive_serial = 0;  // every primitive decoded
 uint32_t g_dl_address = 0;        // the display list being decoded (physical), or 0
 uint32_t g_dl_size = 0;           // and its size
+uint64_t g_dl_stream_at = ~uint64_t{0};  // the stream offset of the command that called it (~0: not known)
 size_t g_dl_call_at = 0;          // FIT_DFF: where in the commands the call to it is
 
 std::vector<uint8_t> g_fifo;  // bytes written to the pipe, not yet a whole command
@@ -94,10 +95,13 @@ size_t g_fifo_at = 0;
 // load at that place, hands them to the recorder with it. A ring between the two
 // threads (one writer, one reader); when it is full a load goes untagged, which
 // only means its draws aren't blended between frames.
+// The same ring carries the camera g3d's models are drawn under from a place in the stream on
+// (mark_camera): the indexed loads after it take it as their view.
 struct MatrixTag {
     uint64_t at;  // the load command's offset in the stream
     uint32_t tag, id;
     uint8_t context;
+    bool camera;  // a camera from here on, not a load's tag
     float view[12];
 };
 constexpr size_t kTagRing = 1u << 14;
@@ -111,23 +115,28 @@ uint64_t g_stream_base = 0;           // the stream offset of g_fifo's first byt
 // What the guest is drawing under (gx.hpp's kContext...): set by a wrapper on the game's drawing
 // thread, the only one that loads matrices.
 uint8_t g_matrix_context = 0;
-void push_tag(uint64_t at, uint32_t tag, const float* view, uint32_t id = 0, uint8_t context = 0) {
+void push_tag(uint64_t at, uint32_t tag, const float* view, uint32_t id = 0, uint8_t context = 0, bool camera = false) {
     const uint64_t w = g_tags_written.load(std::memory_order_relaxed);
     if (w - g_tags_read.load(std::memory_order_acquire) >= kTagRing) return;
     MatrixTag& t = g_tag_ring[w % kTagRing];
-    t.at = at, t.tag = tag, t.id = id, t.context = context;
+    t.at = at, t.tag = tag, t.id = id, t.context = context, t.camera = camera;
     std::memcpy(t.view, view, sizeof t.view);
     g_tags_written.store(w + 1, std::memory_order_release);
 }
-// The tag for the load at stream offset `at`, if there is one (tags for places already passed are dropped).
-// Copied out before the entries are handed back: with the ring full, the writer's next push_tag
-// reuses the found entry at once.
+// The camera g3d's indexed loads are under (the decoder's side): the last one passed in the stream.
+float g_camera[12];
+bool g_have_camera = false;
+// The tag for the load at stream offset `at`, if there is one (tags for places already passed are dropped;
+// cameras passed become the current one). Copied out before the entries are handed back: with the ring
+// full, the writer's next push_tag reuses the found entry at once.
 bool take_tag(uint64_t at, MatrixTag& out) {
     uint64_t r = g_tags_read.load(std::memory_order_relaxed);
     const uint64_t w = g_tags_written.load(std::memory_order_acquire);
     bool found = false;
     while (r != w && g_tag_ring[r % kTagRing].at <= at) {
-        if (g_tag_ring[r % kTagRing].at == at) out = g_tag_ring[r % kTagRing], found = true;
+        const MatrixTag& t = g_tag_ring[r % kTagRing];
+        if (t.camera) std::memcpy(g_camera, t.view, sizeof g_camera), g_have_camera = true;
+        else if (t.at == at) out = t, found = true;
         ++r;
     }
     g_tags_read.store(r, std::memory_order_release);
@@ -740,7 +749,14 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                     g_xf[addr + i] = word;
                 }
             if (changed || addr < 120) gx::xf_changed(addr, words);
-            if (addr < 120 && words == 12) gx::matrix_loaded(addr, &g_xf[addr], src | 1u, nullptr);  // tagged by where it comes from
+            if (addr < 120 && words == 12) {
+                // Tagged by where it comes from, under the camera g3d marked last (the place of the
+                // display list's call for a load in one: a shape's own matrices).
+                const uint64_t at = in_display_list ? g_dl_stream_at : data == g_fifo.data() ? g_stream_base + used : ~uint64_t{0};
+                MatrixTag passed;
+                if (at != ~uint64_t{0}) take_tag(at, passed);
+                gx::matrix_loaded(addr, &g_xf[addr], src | 1u, g_have_camera ? g_camera : nullptr);
+            }
             n = 5;
         } else if (op == 0x40) {  // CALL_DL: address, size
             if (left < 9) return;
@@ -758,6 +774,7 @@ void decode(Cpu& c, const uint8_t* data, size_t size, size_t& used, bool in_disp
                     g_dff->prims += line;
                     gx::dff_use_memory(be32(p + 1) & 0x1FFFFFE0u, be32(p + 5) & ~31u);
                 }
+                g_dl_stream_at = data == g_fifo.data() ? g_stream_base + used : ~uint64_t{0};
                 call_display_list(c, be32(p + 1), be32(p + 5));
             }
             n = 9;
@@ -1132,6 +1149,10 @@ void load_position_matrix(Cpu& c, uint32_t matrix, uint32_t xf_address, uint32_t
 void tag_matrix_at(uint64_t stream_offset, uint32_t tag, const float view[12], uint32_t id, uint8_t context) {
     push_tag(stream_offset, tag, view, id, context);
 }
+void mark_camera(const float view[12]) {
+    if (linked()) push_tag(g_forwarded.load(std::memory_order_relaxed) + g_gathered, 0, view, 0, 0, true);
+}
+void mark_camera_at(uint64_t stream_offset, const float view[12]) { push_tag(stream_offset, 0, view, 0, 0, true); }
 uint8_t set_matrix_context(uint8_t context) {
     const uint8_t before = g_matrix_context;
     g_matrix_context = context;

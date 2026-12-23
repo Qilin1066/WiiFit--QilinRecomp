@@ -6,7 +6,9 @@
 80004134	800060BC	drop	.init: debugger stub and interrupt vectors
 800060BC	80006420	replace	.init: OS start-up
 800074A0	80007FB8	lift	Game (the game's own code)
-80007FB8	8004AB0C	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+80007FB8	80044380	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
+80044380	80044408	replace	NW4R/g3d: G3DState's matrix arrays, natively with the camera they are under, for pictures between frames (mtxtag.cpp)
+80044408	8004AB0C	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 8004AB0C	8004AB44	replace	NW4R/g3d: Camera::SetPerspective (draw distance)
 8004AB44	80071778	lift	NW4R (NintendoWare for Revolution: ut, ef, math, snd, g3d, lyt)
 8007177C	800717CC	lift	Game (the game's own code)

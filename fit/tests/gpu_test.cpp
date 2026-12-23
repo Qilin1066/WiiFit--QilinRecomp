@@ -78,6 +78,8 @@ int g_failures = 0;
 std::atomic<uint32_t> g_indices_seen{0};
 // What the renderer thread saw of the point sprite, early depth and frame buffer height case (bits 1, 2, 4).
 std::atomic<uint32_t> g_draws_seen{0};
+// Matrices loaded by index under the camera marked before them (bit 0: in the FIFO, bit 1: in a display list).
+std::atomic<uint32_t> g_cameras_seen{0};
 void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
@@ -494,6 +496,12 @@ int main(int argc, char** argv) {
                 }
                 for (const auto& k : f->copies)
                     if (k.to_xfb && k.src[3] == 456 && k.dest_height == 480) g_draws_seen.fetch_or(4);
+                for (const auto& l : f->loads)
+                    if ((l.tag & 3u) == 1u && l.view < f->views.size()) {
+                        const float eye = f->views[l.view].m[3];
+                        if (eye == 5.0f && l.slot == 0) g_cameras_seen.fetch_or(1);
+                        if (eye == 7.0f && l.slot == 1) g_cameras_seen.fetch_or(2);
+                    }
                 fit::gx::recycle_frame(std::move(f));
             }
     });
@@ -552,6 +560,32 @@ int main(int argc, char** argv) {
          g_indices_seen.load() != 3 && std::chrono::steady_clock::now() < until;)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     check(g_indices_seen.load() == 3, "matrix indices written to XF's registers, then to the CP's: the last written is the vertices'");
+
+    // Matrices loaded by index (LOAD_INDX_A: NW4R g3d's models) under the camera marked before them
+    // (mtxtag.cpp's matrix-array setter): one in the FIFO under one camera, then one in a display list
+    // called after another camera's mark. They had no view, and were never blended between frames.
+    {
+        constexpr uint32_t kMatrices = 0x80312000u, kIndexedList = 0x80313000u;
+        for (uint32_t i = 0; i < 24; ++i) rt::poke32(kMatrices + 4 * i, i % 5 == 0 ? 0x3F800000u : 0u);
+        cp(c, 0xAC, kMatrices & 0x1FFFFFFFu), cp(c, 0xBC, 48);  // GX_POS_MTX_ARRAY, 48 bytes apart
+        const float camera_a[12] = {1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0}, camera_b[12] = {1, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 0};
+        fit::mark_camera(camera_a);
+        byte(c, 0x20), word(c, (0u << 16) | (11u << 12) | 0u);  // matrix 0 into slot 0
+        flush(c);
+        fit::mark_camera(camera_b);
+        rt::poke8(kIndexedList, 0x20), rt::poke32(kIndexedList + 1, (1u << 16) | (11u << 12) | 12u);  // matrix 1 into slot 1
+        for (uint32_t i = 5; i < 32; ++i) rt::poke8(kIndexedList + i, 0);
+        byte(c, 0x40), word(c, kIndexedList & 0x1FFFFFFFu), word(c, 32);
+        triangle();
+        bp(c, 0x52, 1u << 14);
+        flush(c);
+        fit::catch_up_gpu();
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+             g_cameras_seen.load() != 3 && std::chrono::steady_clock::now() < until;)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        check((g_cameras_seen.load() & 1) != 0, "a matrix loaded by index takes the camera marked before it");
+        check((g_cameras_seen.load() & 2) != 0, "and one in a display list the camera marked before the list's call");
+    }
 
     // A point sprite: texture coordinate 0 offset across the point (BP 0x30 bit 19) by half the
     // texture (BP 0x22 bits 19-21: 4, GX_TO_HALF; 5, GX_TO_ONE).

@@ -76,16 +76,46 @@ void GXLoadPosMtxImm(Cpu& c) {
     load_position_matrix(c, matrix, xf_address, 0, nullptr);  // untagged: never blended
 }
 
+// G3DState's matrix-array setter (game.hpp's g3d_arrays), natively: it keeps the model's three
+// arrays (positions, normals, textures: r3, r4, r5) and gives GX each that isn't null, with
+// GXSetArray (GX_POS_MTX_ARRAY 48 bytes apart, GX_NRM_MTX_ARRAY 36, GX_TEX_MTX_ARRAY 48), as the
+// original does. Before them it marks g3d's current camera in the stream: the model's matrices
+// were worked out under it, and the indexed loads that draw it (GXLoadPosMtxIndx, its shapes'
+// display lists) then blend between frames as the tagged loads do. Its callers read none of the
+// volatile registers it leaves (each of the six call sites read, in both games).
+void G3dSetMtxArrays(Cpu& c) {
+    const Program::G3dArrays& g = game().main_program().g3d_arrays;
+    const uint32_t arrays[3] = {c.r[3], c.r[4], c.r[5]};
+    for (unsigned i = 0; i < 3; ++i) rt::poke32(g.state + 4 * i, arrays[i]);
+    if (arrays[0]) {
+        float view[12];
+        view_of_3x4(g.cameras + 48u * std::min<uint32_t>(rt::peek16(g.camera_index), 255u), view);
+        mark_camera(view);
+    }
+    static constexpr uint32_t kAttribute[3] = {21, 22, 23}, kStride[3] = {48, 36, 48};
+    const uint32_t lr = c.lr;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!arrays[i]) continue;
+        c.r[3] = kAttribute[i], c.r[4] = arrays[i], c.r[5] = kStride[i];
+        rt::call(c, g.gx_set_array);
+    }
+    c.lr = lr;
+}
+
 }  // namespace
 
 std::span<const rt::Provided> replacements() {
-    static rt::Provided loader[1];
+    static rt::Provided loader[2];
     const Program& p = game().main_program();
     if (!p.gx_load_pos_mtx_imm) return {};
     // The plan replaces the loader in every game: without tagged sites it
     // loads every matrix untagged, and pictures between frames aren't offered.
     loader[0] = {p.gx_load_pos_mtx_imm, "GXLoadPosMtxImm", GXLoadPosMtxImm};
     g_installed.store(!p.matrix_sites.empty(), std::memory_order_relaxed);
+    // g3d's matrix-array setter, where the game's description has it (its plan replaces it then).
+    const Program::G3dArrays& g = p.g3d_arrays;
+    if (!g.setter || !g.state || !g.gx_set_array || !g.cameras || !g.camera_index) return std::span(loader, 1);
+    loader[1] = {g.setter, "G3DState::SetMtxArrays", G3dSetMtxArrays};
     return loader;
 }
 bool installed() { return g_installed.load(std::memory_order_relaxed); }

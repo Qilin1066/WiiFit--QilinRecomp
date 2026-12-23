@@ -140,6 +140,14 @@ struct Program {
     // tagged. Without the address or any site, they aren't offered.
     uint32_t gx_load_pos_mtx_imm = 0;
     std::span<const MatrixSite> matrix_sites{};
+    // NW4R g3d's models load their matrices by index (GXLoadPosMtxIndx and their shapes' display
+    // lists) from the arrays G3DState's setter gives GX before each is drawn, worked out under
+    // g3d's current camera. The setter is replaced (its plan row) to say which camera that is, so
+    // those loads blend between frames: the setter, where it keeps the three arrays, GXSetArray,
+    // and the cameras as kIndexed3x4At's (48-byte matrices from `cameras`, the u16 at `camera_index`).
+    struct G3dArrays {
+        uint32_t setter = 0, state = 0, gx_set_array = 0, cameras = 0, camera_index = 0;
+    } g3d_arrays{};
     // The SDK's WENC encoder (state, flag, samples, count, out), for
     // --check-speaker.
     uint32_t wenc_get_encode_data = 0;

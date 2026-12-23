@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Pictures between frames: NW4R G3D's models (most of what both games draw in 3D, hundreds of matrices a frame loaded by index) are drawn under the camera they were worked out under, which G3D's matrix-array setter now marks for the renderer, so they move smoothly at 120 Hz and above instead of standing still between frames.
+
 - Simulated Balance Board: the automatic exercise mapping follows the game's own scene, read from its scene manager and scene table in both games, instead of the files a scene opens: Basic Step (which opens none) steps from its start, and Wii Fit Plus's Segway Circuit rides forward and back rather than taking Island Cycling's march. The log names each scene.
 - Nunchuk: with `nunchuk = game`, the Nunchuk is plugged in at the game's controller check ("Connect the Nunchuk", before Rhythm Kung-Fu) and for Rhythm Kung-Fu and Rhythm Boxing, and taken out after; Rhythm Kung-Fu waited at "Connect the Nunchuk".
 - Pictures between frames: models whose matrices the game loads by index (NW4R G3D's) take the frame's camera when it has exactly one, so they are drawn between frames too instead of standing still (about 7 a frame in a stretch of the Plaza). Where the only view is a flat layout's (Wii Fit's busiest scenes), they still aren't.

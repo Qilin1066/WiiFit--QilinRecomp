@@ -44,6 +44,10 @@ constexpr Program kPrograms[] = {
         .camera_set_perspective = 0x8004FE80u,
         .gx_load_pos_mtx_imm = 0x80133B80u,  // GXLoadPosMtxImm
         .matrix_sites = kMatrixSites,
+        // G3DState's matrix arrays (80049170: the three words at 80771DB0, then GXSetArray 8012E9B0 for
+        // GX_POS_MTX_ARRAY, GX_NRM_MTX_ARRAY and GX_TEX_MTX_ARRAY), under the camera the tagged sites read.
+        .g3d_arrays = {.setter = 0x80049170u, .state = 0x80771DB0u, .gx_set_array = 0x8012E9B0u, .cameras = 0x80775628u,
+                       .camera_index = 0x807755F6u},
         // sdk_fit.cpp's: the channel's content open (from CNT 8011E2F0), the title launch, the room
         // check before a save (from 802ECFB8) and the channel's data read.
         .fit_sdk = {.nand_content_open = 0x801418A0u, .title_launch = 0x80147750u, .save_space_check = 0x8014FF60u,

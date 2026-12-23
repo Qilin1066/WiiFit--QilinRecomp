@@ -36,6 +36,12 @@ void load_position_matrix(qilin::rt::Cpu& c, uint32_t matrix, uint32_t xf_addres
 // The same tag for the tests, which write their own bytes: for the XF load that starts
 // `stream_offset` bytes into everything sent on to the decoder so far.
 void tag_matrix_at(uint64_t stream_offset, uint32_t tag, const float view[12], uint32_t id = 0, uint8_t context = 0);
+// The camera's view matrix (GX's layout) that the matrices loaded by index from here on in the
+// stream were worked out under (mtxtag.cpp, NW4R g3d's matrix arrays; the guest's thread): those
+// loads (LOAD_INDX_A, in the FIFO or in a display list called after this) take it as their view.
+void mark_camera(const float view[12]);
+// The same at a place in the stream, for the tests.
+void mark_camera_at(uint64_t stream_offset, const float view[12]);
 // The context (gx.hpp's kContext...) the matrices loaded from now on carry; returns the one before.
 uint8_t set_matrix_context(uint8_t context);
 

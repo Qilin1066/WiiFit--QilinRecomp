@@ -85,12 +85,18 @@ def main() -> int:
     wrong = []
     # mtxtag::replacements takes the native matrix loader's address from the game's description.
     description = (ROOT / "fit/games" / f"{game['id']}.cpp").read_text(encoding="utf-8")
-    for loader in re.findall(r"\.gx_load_pos_mtx_imm\s*=\s*0x([0-9A-Fa-f]+)", description):
-        address = int(loader, 16)
-        if address:
-            provided.add(address)
-            if decide(address)[0] != "replace":
-                wrong.append(f"  {address:08X}  GXLoadPosMtxImm (game description): {decide(address)[0]}: {decide(address)[1]}")
+    # So do g3d's matrix-array setter (.g3d_arrays's .setter), the draw distance's Camera::SetPerspective
+    # and sdk_fit.cpp's four (.fit_sdk's): they were reported as replaced with nothing.
+    for field, name in (("gx_load_pos_mtx_imm", "GXLoadPosMtxImm"), ("setter", "G3DState's matrix-array setter"),
+                        ("camera_set_perspective", "Camera::SetPerspective"), ("nand_content_open", "NAND content open"),
+                        ("title_launch", "OS title launch"), ("save_space_check", "save space check"),
+                        ("channel_data", "channel data read")):
+        for loader in re.findall(r"\." + field + r"\s*=\s*0x([0-9A-Fa-f]+)", description):
+            address = int(loader, 16)
+            if address:
+                provided.add(address)
+                if decide(address)[0] != "replace":
+                    wrong.append(f"  {address:08X}  {name} (game description): {decide(address)[0]}: {decide(address)[1]}")
     for source in sorted(pathlib.Path(args.sources).glob("*.cpp")):
         for table in re.findall(r"(?:const|constexpr) Hle \w+\[\] = \{(.*?)\n\};", source.read_text(), re.S):
             for name in re.findall(r'\{"(\w+)",', table):
