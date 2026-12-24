@@ -10,8 +10,9 @@ namespace qilin::rt {
 [[noreturn]] void fatal(Cpu*, const char*, ...) { throw std::runtime_error("invalid disc table"); }
 // (Held while the test says: the reader thread's own line after a read, for a drive that takes its time.)
 std::atomic<bool> hold_log{false};
+const std::thread::id test_thread = std::this_thread::get_id();
 void log(const char*, ...) {
-    while (hold_log.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    while (hold_log.load() && std::this_thread::get_id() != test_thread) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 void prepare_crash_stack() {}
 // The test's guest memory, from the heap: as a static array GCC 14 (-O2, fortified memcpy) would
@@ -387,7 +388,7 @@ int main(int argc, char** argv) {
     {
         fit::g_open_files.close_all();
         fit::posted.clear(), fit::called.clear();
-        fit::g_read_beside = true;
+        fit::g_read_beside = true, fit::g_dvd_trace = true;  // (a line for each read, which the test can hold)
         const auto fail = [&](const char* what) {
             std::fprintf(stderr, "FAIL reads beside the game: %s; callbacks", what);
             for (const auto& [fn, result] : fit::called) std::fprintf(stderr, " %X(%d)", fn, result);
@@ -409,7 +410,7 @@ int main(int argc, char** argv) {
         // A drive that takes its time holds nobody up: the call has returned, the block busy, the memory
         // as it was and nothing told; the read ends once the drive has answered.
         std::memset(qilin::rt::guest_ptr(buffer), 0xEE, 0x80);
-        qilin::rt::hold_log = true, fit::g_dvd_trace = true;
+        qilin::rt::hold_log = true;
         queue(0x400, buffer, 0xD1, 2);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         fit::poll_reader();
@@ -418,7 +419,7 @@ int main(int argc, char** argv) {
         // Meanwhile others queue by priority, one of them cancelled as it waits.
         queue(0x440, buffer + 0x10, 0xD2, 3), queue(0x480, buffer + 0x20, 0xD3, 1), queue(0x4C0, buffer + 0x30, 0xD4, 1);
         cpu.r[3] = 0x4C0; fit::DVDCancel(cpu);
-        qilin::rt::hold_log = false, fit::g_dvd_trace = false;
+        qilin::rt::hold_log = false;
         run_until(4);
         if (!busy) fail("a slow drive held the game, or a read ended early");
         if (fit::called != std::vector<std::pair<uint32_t, int32_t>>{{0xD4, -3}, {0xD1, 8}, {0xD3, 8}, {0xD2, 8}} ||
@@ -428,10 +429,10 @@ int main(int argc, char** argv) {
         // The running read cancelled, its block closed: nothing lands in memory after, and the next goes on.
         fit::called.clear();
         std::memset(qilin::rt::guest_ptr(buffer), 0xEE, 0x80);
-        qilin::rt::hold_log = true, fit::g_dvd_trace = true;
+        qilin::rt::hold_log = true;
         queue(0x400, buffer, 0xE1, 2), queue(0x440, buffer + 0x10, 0xE2, 2);
         cpu.r[3] = 0x400; fit::DVDClose(cpu);
-        qilin::rt::hold_log = false, fit::g_dvd_trace = false;
+        qilin::rt::hold_log = false;
         run_until(2);
         if (fit::called != std::vector<std::pair<uint32_t, int32_t>>{{0xE1, -3}, {0xE2, 8}} || *qilin::rt::guest_ptr(buffer) != 0xEE)
             fail("a file closed with its read under way");
@@ -459,7 +460,7 @@ int main(int argc, char** argv) {
         fit::g_drive_order.clear(), fit::g_pending_reads.clear(), fit::g_drive_running = false;
         fit::enabled = true, fit::interrupting = false;  // (left by the interrupt that stopped)
         fit::posted.clear(), fit::called.clear();
-        fit::g_read_beside = false;
+        fit::g_read_beside = false, fit::g_dvd_trace = false;
         fit::g_open_files.close_all();
     }
     // A name with a letter outside ASCII (Windows-1252 on the disc, as a European disc's): read from

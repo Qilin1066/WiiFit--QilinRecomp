@@ -223,7 +223,9 @@ int main(int argc, char** argv) {
     drain();
     std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
     check(call("NANDWrite", info, buffer, 8) == 8 && content() == "old-save", "safe write keeps old save until close");
-    check(call("NANDSafeCloseAsync", info, 123, block) == 0 && content() == "new-save", "safe close commits complete replacement");
+    check(call("NANDSafeCloseAsync", info, 123, block) == 0, "safe close is taken");
+    drain();  // (the save thread does it)
+    check(content() == "new-save" && last_callback_result == 0, "safe close commits complete replacement");
     check(fs::is_empty(folder / "nand/tmp"), "successful safe save leaves no temporary copies");
     check(fit::take_save_warning().empty(), "a save that is written leaves nothing to tell the player");
     check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 32) == 8 &&
@@ -237,17 +239,15 @@ int main(int argc, char** argv) {
         std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
         check(call("NANDWriteAsync", info, buffer, 8, 0x80001234u, block) == 0 && pending.empty(), "an asynchronous write waits for the flash");
         check(call("NANDCloseAsync", info, 0x80001234u, block) == 0 && pending.empty(), "and a close after it waits behind it");
-        if (fit::nand_poll) fit::nand_poll();
-        check(pending.empty(), "neither is told before the write's time");
-        fit::now_ticks += fit::kTimerHz;  // a second on
-        for (int wait = 0; wait < 5000 && pending.size() < 2; ++wait) {  // (the save thread has the close)
-            fit::nand_poll();
-            if (pending.size() < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        check(pending.size() == 2, "both told, in order, once it's passed");
         const unsigned before = callbacks;
+        fit::nand_poll();  // (the save thread's own interrupt may be there: it wakes threads, and tells nothing)
+        const auto early = std::move(pending);
+        pending.clear();
+        for (auto& fn : early) fn(cpu);
+        check(callbacks == before, "neither is told before the write's time");
+        fit::now_ticks += fit::kTimerHz;  // a second on
         drain();
-        check(callbacks == before + 2 && last_callback_result == 0, "the close's OK last");
+        check(callbacks == before + 2 && last_callback_result == 0, "both told once it's passed, the close's OK last");
         constexpr uint32_t outside = 0x30000000u;  // no memory there
         check(call("NANDGetHomeDir", outside) == -8 && call("NANDGetType", path, outside) == -8,
               "answers into a buffer outside memory are refused");
@@ -306,6 +306,7 @@ int main(int argc, char** argv) {
         std::memcpy(rt::guest_ptr(buffer), "lost-sav", 8);
         check(call("NANDWrite", info, buffer, 8) == 8, "written to");
         check(call("NANDOpen", path, info, 3) == 0 && rt::peek32(info) != safe_fd, "the same file info opened again: a new descriptor");
+        drain();  // (the save thread lets the old one go)
         check(content() == "new-save" && fs::is_empty(folder / "nand/tmp"), "the safe write left open is never swapped in");
         check(call("NANDRead", info, buffer, 8) == 8 && std::memcmp(rt::guest_ptr(buffer), "new-save", 8) == 0 &&
                   call("NANDClose", info) == 0, "the new descriptor reads and closes");

@@ -37,6 +37,8 @@ bool reads(const Bytes& file, std::string& why) {
     const uint64_t size = image->disc_size();
     for (uint64_t at = 0, step = std::max<uint64_t>(size / 7, 1); at < size; at += step) {
         const size_t n = size_t(std::min<uint64_t>(part.size(), size - at));
+        // (WIA and RVZ hold a partition's data decrypted only: read_partition below has it.)
+        if (std::ranges::any_of(image->partitions(), [&](const packed::Partition& p) { return at < p.data_offset + p.data_size && at + n > p.data_offset; })) continue;
         if (auto r = image->read_disc(at, std::span(part).first(n)); !r) {
             why = r.error();
             return false;

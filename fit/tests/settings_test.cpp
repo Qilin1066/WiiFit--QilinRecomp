@@ -480,8 +480,10 @@ int main() {
             fit::Settings next = changed;
             next.volume = 61;
             check(fit::save_settings(dir, next) && std::filesystem::exists(aside), "an edit made while the game ran is kept as wiifit.ini.edited");
-            std::ifstream in(aside, std::ios::binary);
-            const std::string kept((std::istreambuf_iterator<char>(in)), {});
+            const std::string kept = [&] {  // (closed again before the file is removed: Windows refuses that while it is open)
+                std::ifstream in(aside, std::ios::binary);
+                return std::string((std::istreambuf_iterator<char>(in)), {});
+            }();
             check(kept.find("# my own line") != std::string::npos && fit::load_settings(dir).volume == 61, "with the edit in it, and the new settings in the file");
             std::filesystem::remove(aside);
             next.volume = 62;
