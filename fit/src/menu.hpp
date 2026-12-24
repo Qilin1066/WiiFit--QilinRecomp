@@ -89,6 +89,8 @@ public:
 
 private:
     qilin::MenuShortcut menu_shortcut_;
+    std::string details_note_;  // what "Copy details for a report" came to
+    std::string folder_note_;   // why the data folder couldn't be opened
     qilin::MenuPreviewInput preview_input_;
     bool handle(const void* sdl_event);
     void toggle();
@@ -107,6 +109,8 @@ private:
     void bind(const Binding& b);
     bool take_capture_frame();
     void finish_capture(bool exiting = false);
+    bool key_bound(const char* name) const;  // whether a control has this key
+    void screenshot();                       // F12
 
     // What the file worker's jobs (a settings save, an F9 archive) have to say, said by tick() on this
     // thread; shared, so a job finishing after the menu is gone has somewhere to put it.

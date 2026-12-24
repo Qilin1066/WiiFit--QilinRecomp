@@ -2,6 +2,7 @@
 // interrupts, caches, time. Arguments arrive in r3..., results go in r3 (and
 // r4 for 64-bit values), as the EABI passes them.
 #include "os.hpp"
+#include "qilin/rt/thread.hpp"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -766,7 +767,7 @@ std::atomic<bool> g_pause_asked{false};
 std::mutex& g_pause_lock = *new std::mutex;
 std::condition_variable& g_pause_cv = *new std::condition_variable;
 bool g_parked = false;  // under g_pause_lock
-bool g_menu_pause = false, g_background_pause = false;  // who asks; under g_pause_lock
+bool g_menu_pause = false, g_background_pause = false, g_focus_pause = false;  // who asks; under g_pause_lock
 }  // namespace
 
 namespace {
@@ -828,7 +829,7 @@ void ask_pause(bool& reason, bool on) {
     {
         std::lock_guard l(g_pause_lock);
         reason = on;
-        asked = g_menu_pause || g_background_pause;
+        asked = g_menu_pause || g_background_pause || g_focus_pause;
         g_pause_asked.store(asked, std::memory_order_relaxed);
     }
     g_pause_cv.notify_all();
@@ -838,6 +839,7 @@ void ask_pause(bool& reason, bool on) {
 
 void request_pause(bool on) { ask_pause(g_menu_pause, on); }
 void request_background_pause(bool on) { ask_pause(g_background_pause, on); }
+void request_focus_pause(bool on) { ask_pause(g_focus_pause, on); }
 
 bool game_parked() {
     std::lock_guard l(g_pause_lock);
@@ -1250,7 +1252,7 @@ void start_poll_clock() {
         return;
     }
     g_clock_running.store(true, std::memory_order_relaxed);
-    std::thread(clock_main).detach();
+    rt::needed_thread("the poll clock's thread", clock_main).detach();
 }
 
 bool deliver_interrupts_idle(Cpu& c) {

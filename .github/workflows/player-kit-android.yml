@@ -65,7 +65,7 @@ jobs:
           root=$PWD; build=$PWD/build-android; PACKAGE=WiiFit--QilinRecomp
           . tools/player-kit/licenses.sh
           project_licenses "$PWD/android-licenses"
-          curl -fL https://raw.githubusercontent.com/gradle/gradle/v8.12.0/LICENSE -o android-licenses/Gradle-LICENSE.txt
+          curl -sSfL --retry 3 --retry-all-errors https://raw.githubusercontent.com/gradle/gradle/v8.12.0/LICENSE -o android-licenses/Gradle-LICENSE.txt
           # The games as the desktop launcher has them (game.txt, games/<game>.txt): build-apk.py runs their steps.
           . tools/player-kit/games.sh
           write_game_txt android-games "" android-ndk
@@ -83,7 +83,7 @@ jobs:
           mkdir "$kit/generated"
           cp tools/player-kit/link_check.cpp "$kit/generated/"
           chmod +x "$kit/gradlew"
-          (cd "$kit" && ./gradlew --no-daemon --max-workers 2 -PqilinJobs=2 assembleRelease -PqilinGame=wiifit "-PqilinTitle=Wii Fit")
+          (cd "$kit" && bash "$GITHUB_WORKSPACE/tools/retry.sh" ./gradlew --no-daemon --max-workers 2 -PqilinJobs=2 assembleRelease -PqilinGame=wiifit "-PqilinTitle=Wii Fit")
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$kit/app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$kit/app/build/outputs/apk/release/app-release.apk"
       - uses: actions/upload-artifact@v4
@@ -93,7 +93,7 @@ jobs:
           retention-days: 14
   windows-builder:
     needs: android
-    runs-on: windows-2022
+    runs-on: avrea-windows-2025-8-vcpu
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5

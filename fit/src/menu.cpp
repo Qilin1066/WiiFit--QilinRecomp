@@ -11,6 +11,7 @@
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -27,6 +28,7 @@
 #include "save_history.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/capture.hpp"
+#include "qilin/host/image.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/file_worker.hpp"
 #include "qilin/rt/report.hpp"
@@ -192,8 +194,16 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
     });
     display.set_event_hook([this](const void* e) { return handle(e); });
+    // Back or Start on its way to opening the menu isn't pressed in the game too, nor is the Start that closes it.
+    display.set_pad_filter([this](uint32_t id, uint32_t buttons) {
+        using qilin::MenuShortcut;
+        const unsigned held = (buttons & host::kPadBack ? MenuShortcut::kBack : 0u) | (buttons & host::kPadStart ? MenuShortcut::kStart : 0u);
+        const unsigned shown = menu_shortcut_.game_buttons(id, held, SDL_GetTicks());
+        return (buttons & ~(host::kPadBack | host::kPadStart)) | (shown & MenuShortcut::kBack ? host::kPadBack : 0u) |
+               (shown & MenuShortcut::kStart ? host::kPadStart : 0u);
+    });
     ok_ = true;
-    hint_ = true;
+    hint_ = settings.first_start;  // (once: it lay over the picture at every start; a notice still has it under it)
     hint_until_ = SDL_GetTicks() + kHintMs;
     qilin::rt::log("%s", kHint);
 }
@@ -201,6 +211,7 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
 Menu::~Menu() {
     display_.set_overlay(nullptr);
     display_.set_event_hook(nullptr);
+    display_.set_pad_filter(nullptr);
     if (vulkan_backend_) {
         vkDeviceWaitIdle(display_.gpu().device);
         ImGui_ImplVulkan_Shutdown();
@@ -266,7 +277,8 @@ bool Menu::handle(const void* event) {
         (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) {
         pad_shortcut = menu_shortcut_.button(e.gbutton.which, e.gbutton.button == SDL_GAMEPAD_BUTTON_START,
                                              e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, open_,
-                                             display_.focused() && !peek_ && !preview_input_.waiting() && capture_ < 0 && !wait_release_);
+                                             display_.focused() && !peek_ && !preview_input_.waiting() && capture_ < 0 && !wait_release_,
+                                             SDL_GetTicks());
     }
     if (capture_ >= 0 && lost_focus) {
         end_capture(0);
@@ -315,6 +327,11 @@ bool Menu::handle(const void* event) {
             if (!e.key.repeat && e.key.key == SDLK_F3) {  // the frame-time readout, kept in the settings
                 s_.performance_overlay = !s_.performance_overlay;
                 save();  // (with the window's full screen as it is now, not as last saved)
+                return true;
+            }
+            // F12: a screenshot of the picture shown, unless the player has F12 as a control.
+            if (!e.key.repeat && e.key.key == SDLK_F12 && !key_bound("F12")) {
+                screenshot();
                 return true;
             }
             if (!e.key.repeat && e.key.key == SDLK_F9) {  // a capture of the next frames, for a report
@@ -594,6 +611,49 @@ void Menu::finish_capture(bool exiting) {
     });
 }
 
+bool Menu::key_bound(const char* name) const {
+    for (const auto& list : s_.controls)
+        for (const Binding& b : list)
+            if (b.kind == Binding::kKey && SDL_strcasecmp(b.key.c_str(), name) == 0) return true;
+    return false;
+}
+
+// F12: the picture as last shown, at the size it was drawn (the internal resolution's), as a PNG in
+// the data folder's screenshots/, named for the moment ("Wii Fit Plus 2026-12-22 18-04-05.png", with
+// " (2)" and on for more in one second). Said where the hint goes.
+void Menu::screenshot() {
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    if (!frame_source_ || !frame_source_(rgba, w, h)) {
+        notify("No picture to take a screenshot of yet.", 4000);
+        return;
+    }
+    const std::filesystem::path dir = folder_ / "screenshots";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    const bool converted = localtime_s(&local, &now) == 0;
+#else
+    const bool converted = localtime_r(&now, &local) != nullptr;
+#endif
+    char stamp[32] = "unknown time";
+    if (converted) std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &local);
+    std::string error;
+    for (unsigned n = 1; n <= 99; ++n) {
+        const std::string name = std::string(game().title) + " " + stamp + (n > 1 ? " (" + std::to_string(n) + ")" : std::string()) + ".png";
+        const std::filesystem::path file = dir / qilin::native_path(name);
+        const host::NewPng result = host::save_new_png(file, w, h, rgba.data(), error);
+        if (result == host::NewPng::kept) continue;  // (one already so named)
+        if (result == host::NewPng::written) notify("Screenshot: " + qilin::utf8_path(file), 6000);
+        else notify("The screenshot couldn't be written: " + error, 10000);
+        qilin::rt::log("%s", banner_.c_str());
+        return;
+    }
+    notify("The screenshot couldn't be written: too many in one second.", 6000);
+}
+
 // F3: how evenly frames reach the screen, top left. The lows are the frame
 // rates of the slowest 1% and 0.1% of frames over the last 20 s.
 void Menu::draw_frame_times() {
@@ -811,6 +871,9 @@ void Menu::controls_page() {
             if (devices[k].name == devices[i].name) ++same, nth += k <= i ? 1 : 0;
         return same > 1 ? devices[i].name + " (" + std::to_string(nth) + ")" : devices[i].name;
     };
+    for (const std::string& name : display_.refused_pads())
+        ImGui::TextWrapped("%s: connected, but this account may not read it. Install the steam-devices package (or its udev rules), "
+                           "then connect it again.", name.c_str());
     const auto select_pad = [&](const char* label, int player) {
         std::string& selected = *chosen[player];
         std::string preview = selected.empty() ? "Automatic" : "Saved controller (disconnected)";
@@ -852,6 +915,8 @@ void Menu::controls_page() {
     percent("Rumble strength", s_.rumble_strength, 0, 100);
     percent("Playback volume", s_.volume, 0, 100);
     ImGui::Checkbox("Mute when unfocused", &s_.mute_unfocused);
+    ImGui::Checkbox("Pause when a playing controller is disconnected", &s_.pause_on_disconnect);
+    ImGui::Checkbox("Pause when the computer has slept", &s_.pause_asleep);
     if (!sound_devices_loaded_) sound_devices_ = host::AudioOut::playback_devices(), sound_devices_loaded_ = true;
     if (ImGui::BeginCombo("Sound device (from the next start)", s_.sound_device.empty() ? "The system's default" : s_.sound_device.c_str())) {
         if (ImGui::Selectable("The system's default", s_.sound_device.empty())) s_.sound_device.clear();
@@ -1056,7 +1121,7 @@ void Menu::controls_page() {
                         "The touch controls are switched on and off in the app's launcher; their Lean pad, Step off, Push "
                         "and Board are the simulated board's.");
 #else
-    ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen.");
+    ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen. F12: a screenshot (screenshots/ in the data folder).");
 #endif
 }
 
@@ -1097,6 +1162,7 @@ void Menu::display_page() {
             ImGui::EndCombo();
         }
     }
+    ImGui::Checkbox("Pause when another window has the focus", &s_.pause_unfocused);
 #endif
 
     ImGui::SeparatorText("Picture");
@@ -1318,6 +1384,8 @@ void Menu::display_page() {
         ImGui::EndCombo();
     }
     ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", display_.device_name().c_str());
+    if (const std::string& why = display_.gpu().not_preferred; !why.empty())
+        ImGui::TextWrapped("The one chosen isn't in use: %s.", why.c_str());
 
     ImGui::SeparatorText("Texture packs");
     ImGui::Checkbox("Load texture packs", &s_.texture_load);
@@ -1365,6 +1433,29 @@ void Menu::game_page() {
             restore_pending_ = false;
     }
     if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)  // (F12 without a keyboard)
+    if (ImGui::Button("Take a screenshot")) screenshot();
+#endif
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // (no folder to open there)
+    if (ImGui::Button("Open the data folder")) {
+        // (Saves, screenshots, captures and texture packs are all in it.)
+        std::string url = "file://";
+        const std::u8string generic = folder_.generic_u8string();
+        const std::string path(generic.begin(), generic.end());
+        if (!path.starts_with('/')) url += '/';
+        for (unsigned char c : path) {
+            if (std::isalnum(c) || c == '/' || c == ':' || c == '-' || c == '_' || c == '.' || c == '~') url += char(c);
+            else {
+                char hex[4];
+                std::snprintf(hex, sizeof hex, "%%%02X", c);
+                url += hex;
+            }
+        }
+        if (!SDL_OpenURL(url.c_str())) folder_note_ = std::string("The folder couldn't be opened: ") + SDL_GetError() + ". It is " + qilin::utf8_path(folder_);
+        else folder_note_.clear();
+    }
+    if (!folder_note_.empty()) ImGui::TextWrapped("%s", folder_note_.c_str());
+#endif
     ImGui::SeparatorText("The Wii's own settings (read the next time the game starts)");
     // The language the game uses (sc.cpp): the one asked for if the disc has it, else the disc's first
     // (an ini's German on a USA disc showed "German", which the list doesn't offer, as the game spoke English).
@@ -1390,6 +1481,17 @@ void Menu::game_page() {
                        "AMD FidelityFX FSR 1 (MIT).");
     ImGui::TextWrapped("Settings file: %s", qilin::utf8_path(settings_file(folder_)).c_str());
     ImGui::TextWrapped("Saves and the pipeline cache: %s", qilin::utf8_path(folder_).c_str());
+    if (ImGui::Button("Copy details for a report")) {
+        // The program, the computer and the settings that aren't the defaults. No names of folders or
+        // of the player's own devices (changed_settings).
+        std::string text = std::string(game().title) + " QilinRecomp " + FIT_VERSION + "\nSystem: " + qilin::rt::platform() + ", " +
+                           std::to_string(SDL_GetNumLogicalCPUCores()) + " threads, " + std::to_string(SDL_GetSystemRAM()) +
+                           " MB of memory\nGraphics: " + display_.device_name() + ", " + display_.gpu().driver + "\nInternal resolution: " +
+                           std::to_string(running_scale_) + "x\nSettings not at their defaults:\n";
+        for (const std::string& line : changed_settings(s_)) text += "  " + line + "\n";
+        details_note_ = SDL_SetClipboardText(text.c_str()) ? "Copied: paste it into your report." : "The system refused the copy.";
+    }
+    if (!details_note_.empty()) ImGui::TextDisabled("%s", details_note_.c_str());
 }
 
 void Menu::Mailbox::post(std::string text, uint64_t ms) {

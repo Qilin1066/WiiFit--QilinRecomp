@@ -1,5 +1,6 @@
 // Exercise the actual extracted-disc loader with synthetic FST bytes and no game files.
 #include "../src/dvd.cpp"
+#include <functional>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -7,7 +8,12 @@ namespace fs = std::filesystem;
 namespace { fs::path folder; unsigned failures = 0; }
 namespace qilin::rt {
 [[noreturn]] void fatal(Cpu*, const char*, ...) { throw std::runtime_error("invalid disc table"); }
-void log(const char*, ...) {}
+// (Held while the test says: the reader thread's own line after a read, for a drive that takes its time.)
+std::atomic<bool> hold_log{false};
+void log(const char*, ...) {
+    while (hold_log.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+void prepare_crash_stack() {}
 // The test's guest memory, from the heap: as a static array GCC 14 (-O2, fortified memcpy) would
 // see place_fst's and DVDGetFSTLocation's boot-information addresses (0x80000034-0x8000003C,
 // 0x80003110) land past its 4096 bytes and fail -Werror=array-bounds, though the test never
@@ -25,6 +31,15 @@ std::vector<std::function<void(rt::Cpu&)>> posted;  // the interrupts, run when 
 std::vector<std::pair<uint32_t, int32_t>> called;    // guest callbacks: (function, result)
 void post_interrupt(std::function<void(rt::Cpu&)> work) { posted.push_back(std::move(work)); }
 void add_timer_source(std::function<void()>, std::function<uint64_t()>, bool) {}
+bool replay() { return false; }
+uint64_t time_base() { return 1000; }
+void wake_idle() {}
+bool set_this_thread_priority(Priority) { return true; }
+bool waitable = false;               // whether the running thread may sleep (can_wait)
+std::vector<uint32_t> woken;         // wake_all's queues
+bool can_wait() { return waitable; }
+void wake_all(rt::Cpu&, uint32_t queue) { woken.push_back(queue); }
+void wait_on(rt::Cpu& c, uint32_t queue);
 void deliver_interrupts(rt::Cpu&) {}
 bool enabled = true, called_enabled = true;  // the interrupts, and as the last callback found them
 bool interrupting = false;
@@ -46,6 +61,13 @@ bool deliver_interrupts_idle(rt::Cpu& c) {
     }
     return ran;
 }
+// The thread asleep: the interrupts come as the reader finishes, until one wakes it.
+void wait_on(rt::Cpu& c, uint32_t queue) {
+    for (int wait = 0; wait < 5000 && std::find(woken.begin(), woken.end(), queue) == woken.end(); ++wait) {
+        poll_reader();
+        if (!deliver_interrupts_idle(c)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
 std::function<void(rt::Cpu&, uint32_t)> on_callback;  // a callback's own work (the test's guest code)
 void guest_callback(rt::Cpu& c, uint32_t fn, uint32_t a0, uint32_t) {
     called.emplace_back(fn, static_cast<int32_t>(a0));
@@ -63,6 +85,7 @@ int main(int argc, char** argv) {
     if (folder.parent_path() != fs::current_path() || !folder.filename().string().starts_with("dvd-fst-")) return 2;
     fs::create_directories(folder / "sys");
     struct Cleanup { ~Cleanup() { fit::g_open_files.close_all(); std::error_code ec; fs::remove_all(folder,ec); } } cleanup;
+    fit::g_read_beside = false;  // (the reads made at the call first; the reader thread's at the end)
     using Bytes = std::vector<uint8_t>;
     const auto put = [](Bytes& data, size_t at, uint32_t value) {
         for (unsigned k = 0; k < 4; ++k) data[at+k] = uint8_t(value >> (24-8*k));
@@ -359,6 +382,85 @@ int main(int argc, char** argv) {
         }
         fit::g_open_files.close_all();  // (the files the reads keep open, before they change)
         { std::ofstream file(folder/"files"/"b.dat", std::ios::binary | std::ios::trunc); file.write("BBBBBBBB", 8); }
+    }
+    // Reads beside the game (the reader thread).
+    {
+        fit::g_open_files.close_all();
+        fit::posted.clear(), fit::called.clear();
+        fit::g_read_beside = true;
+        const auto fail = [&](const char* what) {
+            std::fprintf(stderr, "FAIL reads beside the game: %s; callbacks", what);
+            for (const auto& [fn, result] : fit::called) std::fprintf(stderr, " %X(%d)", fn, result);
+            std::fprintf(stderr, "\n");
+            ++failures;
+        };
+        const auto queue = [&](uint32_t block, uint32_t to, uint32_t callback, uint32_t prio) {
+            qilin::rt::poke32(block + 0x30, 0x12);
+            cpu.r[3] = block, cpu.r[4] = to, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = callback, cpu.r[8] = prio;
+            fit::DVDReadAsyncPrio(cpu);
+        };
+        // The interrupts as they come, until `n` callbacks have run (or two seconds have gone).
+        const auto run_until = [&](size_t n) {
+            for (int wait = 0; wait < 2000 && fit::called.size() < n; ++wait) {
+                fit::poll_reader();
+                if (!fit::deliver_interrupts_idle(cpu)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        // A drive that takes its time holds nobody up: the call has returned, the block busy, the memory
+        // as it was and nothing told; the read ends once the drive has answered.
+        std::memset(qilin::rt::guest_ptr(buffer), 0xEE, 0x80);
+        qilin::rt::hold_log = true, fit::g_dvd_trace = true;
+        queue(0x400, buffer, 0xD1, 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        fit::poll_reader();
+        const bool busy = fit::posted.empty() && fit::called.empty() && *qilin::rt::guest_ptr(buffer) == 0xEE &&
+                          qilin::rt::peek32(0x400 + 0x0C) == 1 && fit::reader_deadline() != UINT64_MAX;
+        // Meanwhile others queue by priority, one of them cancelled as it waits.
+        queue(0x440, buffer + 0x10, 0xD2, 3), queue(0x480, buffer + 0x20, 0xD3, 1), queue(0x4C0, buffer + 0x30, 0xD4, 1);
+        cpu.r[3] = 0x4C0; fit::DVDCancel(cpu);
+        qilin::rt::hold_log = false, fit::g_dvd_trace = false;
+        run_until(4);
+        if (!busy) fail("a slow drive held the game, or a read ended early");
+        if (fit::called != std::vector<std::pair<uint32_t, int32_t>>{{0xD4, -3}, {0xD1, 8}, {0xD3, 8}, {0xD2, 8}} ||
+            std::memcmp(qilin::rt::guest_ptr(buffer), "BBBBBBBB", 8) != 0 || std::memcmp(qilin::rt::guest_ptr(buffer + 0x20), "BBBBBBBB", 8) != 0 ||
+            *qilin::rt::guest_ptr(buffer + 0x30) != 0xEE || qilin::rt::peek32(0x400 + 0x20) != 8 || fit::g_drive_running)
+            fail("not ended in the drive's order with their bytes, the cancelled one's memory untouched");
+        // The running read cancelled, its block closed: nothing lands in memory after, and the next goes on.
+        fit::called.clear();
+        std::memset(qilin::rt::guest_ptr(buffer), 0xEE, 0x80);
+        qilin::rt::hold_log = true, fit::g_dvd_trace = true;
+        queue(0x400, buffer, 0xE1, 2), queue(0x440, buffer + 0x10, 0xE2, 2);
+        cpu.r[3] = 0x400; fit::DVDClose(cpu);
+        qilin::rt::hold_log = false, fit::g_dvd_trace = false;
+        run_until(2);
+        if (fit::called != std::vector<std::pair<uint32_t, int32_t>>{{0xE1, -3}, {0xE2, 8}} || *qilin::rt::guest_ptr(buffer) != 0xEE)
+            fail("a file closed with its read under way");
+        // A synchronous read sleeps in its turn: after the one running, ahead of the one of priority 3.
+        fit::called.clear(), fit::woken.clear();
+        fit::waitable = true;
+        queue(0x400, buffer, 0xF1, 2), queue(0x440, buffer + 0x10, 0xF2, 3);
+        qilin::rt::poke32(0x4C0 + 0x30, 0x12);
+        cpu.r[3] = 0x4C0, cpu.r[4] = buffer + 0x20, cpu.r[5] = 8, cpu.r[6] = 0, cpu.r[7] = 2;
+        fit::DVDReadPrio(cpu);
+        const bool in_turn = cpu.r[3] == 8 && fit::called.size() == 1 && fit::called[0].first == 0xF1 && fit::woken.size() == 1 &&
+                             std::memcmp(qilin::rt::guest_ptr(buffer + 0x20), "BBBBBBBB", 8) == 0 && qilin::rt::peek32(0x4C0 + 0x0C) == 0;
+        fit::waitable = false;
+        run_until(2);
+        if (!in_turn || fit::called.size() != 2) fail("a synchronous read not ended in its turn");
+        // A file that isn't there: the game stops from its own thread, at the read's interrupt.
+        fit::called.clear();
+        fit::g_open_files.close_all();
+        fs::rename(folder / "files" / "b.dat", folder / "files" / "away.dat");
+        queue(0x400, buffer, 0xF3, 2);
+        bool stopped = false;
+        try { run_until(1); } catch (const std::runtime_error&) { stopped = true; }
+        fs::rename(folder / "files" / "away.dat", folder / "files" / "b.dat");
+        if (!stopped || !fit::called.empty()) fail("a missing file not said by the game's thread");
+        fit::g_drive_order.clear(), fit::g_pending_reads.clear(), fit::g_drive_running = false;
+        fit::enabled = true, fit::interrupting = false;  // (left by the interrupt that stopped)
+        fit::posted.clear(), fit::called.clear();
+        fit::g_read_beside = false;
+        fit::g_open_files.close_all();
     }
     // A name with a letter outside ASCII (Windows-1252 on the disc, as a European disc's): read from
     // the file an extractor named in Unicode (Dolphin's "café€.dat"), not as bytes that are no

@@ -456,7 +456,17 @@ int main(int argc, char** argv) {
         check(watch::lookup(kAt, frame) == first, "an EFB copy is found at its address, of its size");
         gx::texture_from_copy((kAt - 32u) & 0x1FFFFFFFu, 16, 4, 1, frame);  // 64 bytes over the first's
         const bool released = std::find(frame.released.begin(), frame.released.end(), first) != frame.released.end();
-        check(released && watch::lookup(kAt, frame) != first, "a copy made over part of an older copy's memory replaces it");
+        check(released && watch::lookup(kAt, frame) != first, "a copy made over all of an older copy's memory replaces it");
+        gx::textures_invalidated();
+        // A small copy inside a bigger one (a face drawn into an atlas): the bigger one is still what a texture
+        // at its address shows (it went, and the texture was read from memory no copy reaches).
+        constexpr uint32_t kAtlas = 0x80302000u;
+        const int32_t atlas = gx::texture_from_copy(kAtlas & 0x1FFFFFFFu, 64, 64, 1, frame);
+        gx::texture_from_copy((kAtlas + 512u) & 0x1FFFFFFFu, 16, 16, 1, frame);
+        uint32_t bp_atlas[256] = {}, w = 0, h = 0;
+        bp_atlas[0x88] = 63u | (63u << 10) | (1u << 20);  // 64x64, I8
+        bp_atlas[0x94] = (kAtlas & 0x1FFFFFFFu) >> 5;
+        check(gx::texture_for(bp_atlas, 0, frame, w, h) == atlas, "a copy partly written over by a smaller one is still found");
         gx::textures_invalidated();
     }
     rt::write16(c, kCpControl, 0x10);  // the command processor reads the CPU's FIFO

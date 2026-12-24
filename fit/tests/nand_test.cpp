@@ -4,6 +4,9 @@
 #include "save_history.hpp"
 #include "mii_db.hpp"
 #include "sdk.hpp"
+#include "priority.hpp"
+#include "threads.hpp"
+#include <thread>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -34,14 +37,34 @@ namespace fit {
 void post_interrupt(std::function<void(rt::Cpu&)> fn) { pending.push_back(std::move(fn)); }
 void guest_callback(rt::Cpu&, uint32_t, uint32_t result, uint32_t) { ++callbacks; last_callback_result = result; }
 void io_wait(rt::Cpu&, uint64_t ticks) { waited += ticks; }
+bool sleeping_allowed = false;  // whether the running thread may sleep (can_wait)
+bool can_wait() { return sleeping_allowed; }
+void wake_idle() {}
+void wake_all(rt::Cpu&, uint32_t) {}
+bool set_this_thread_priority(Priority) { return true; }
+bool replay() { return false; }
 // The guest's clock, moved by the test, and the NAND's timer source (its replies still due).
 uint64_t now_ticks = 0;
 std::function<void()> nand_poll;
+std::function<uint64_t()> nand_deadline;
+void wait_on(rt::Cpu& c, uint32_t) {  // the thread asleep: the save thread's interrupt, when it comes
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    nand_poll();
+    auto due = std::move(pending);
+    pending.clear();
+    for (auto& fn : due) fn(c);
+}
 uint64_t time_base() { return now_ticks; }
 void note_deadline(uint64_t) {}
-void add_timer_source(std::function<void()> poll, std::function<uint64_t()>, bool) { nand_poll = std::move(poll); }
+void add_timer_source(std::function<void()> poll, std::function<uint64_t()> deadline, bool) {
+    nand_poll = std::move(poll);
+    nand_deadline = std::move(deadline);
 }
-int main() {
+}
+// "sleep": NANDClose and a first NANDWrite sleep their thread while the save thread works, as in the
+// game (else, and with FIT_SAVE_THREAD=0, they do it at once, as from an interrupt's work).
+int main(int argc, char** argv) {
+    fit::sleeping_allowed = argc > 1 && std::strcmp(argv[1], "sleep") == 0;
     // A data folder named outside the system's code page (Japanese, accents),
     // as a player's own %LOCALAPPDATA% can be: every save goes through it.
     folder = fs::temp_directory_path() / u8"wiiplay-nand-セーブ-Ærøskøbing-";
@@ -59,6 +82,17 @@ int main() {
     auto cpu = rt::new_cpu();
     constexpr uint32_t path = 0x80100000, info = path + 0x100, buffer = path + 0x200, result = path + 0x300, block = path + 0x400;
     int failures = 0;
+    // The interrupts, until the save thread has done what it was given and every reply due is told.
+    const auto drain = [&] {
+        for (int wait = 0; wait < 5000; ++wait) {
+            fit::nand_poll();
+            const auto due = std::move(pending);
+            pending.clear();
+            for (auto& fn : due) fn(cpu);
+            if (pending.empty() && fit::nand_deadline() == UINT64_MAX) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
     const auto check = [&](bool ok, const char* what) {
         std::printf("%s %s\n", ok ? "ok" : "FAIL", what);
         if (!ok) ++failures;
@@ -186,8 +220,7 @@ int main() {
     check(content() == "old-save", "failed write leaves save intact");
     check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 && callbacks == 0 && pending.size() == 1,
           "safe open queues rather than invokes callback");
-    for (auto& fn : pending) fn(cpu);
-    pending.clear();
+    drain();
     std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
     check(call("NANDWrite", info, buffer, 8) == 8 && content() == "old-save", "safe write keeps old save until close");
     check(call("NANDSafeCloseAsync", info, 123, block) == 0 && content() == "new-save", "safe close commits complete replacement");
@@ -199,8 +232,7 @@ int main() {
     {
         // An asynchronous write is told when the flash would have written it, and a close asked for
         // after it is told after it, as IOS answers in order.
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         check(call("NANDOpen", path, info, 3) == 0, "open for an asynchronous write");
         std::memcpy(rt::guest_ptr(buffer), "new-save", 8);
         check(call("NANDWriteAsync", info, buffer, 8, 0x80001234u, block) == 0 && pending.empty(), "an asynchronous write waits for the flash");
@@ -208,11 +240,13 @@ int main() {
         if (fit::nand_poll) fit::nand_poll();
         check(pending.empty(), "neither is told before the write's time");
         fit::now_ticks += fit::kTimerHz;  // a second on
-        if (fit::nand_poll) fit::nand_poll();
+        for (int wait = 0; wait < 5000 && pending.size() < 2; ++wait) {  // (the save thread has the close)
+            fit::nand_poll();
+            if (pending.size() < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         check(pending.size() == 2, "both told, in order, once it's passed");
         const unsigned before = callbacks;
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         check(callbacks == before + 2 && last_callback_result == 0, "the close's OK last");
         constexpr uint32_t outside = 0x30000000u;  // no memory there
         check(call("NANDGetHomeDir", outside) == -8 && call("NANDGetType", path, outside) == -8,
@@ -234,8 +268,7 @@ int main() {
             check(result_write == -1, "failed flush reports write failure");
             check(call("NANDSafeCloseAsync", info, 123, block) == 0, "async close queues failed result");
             check(content() == "new-save", "failed safe write never replaces last complete save");
-            for (auto& fn : pending) fn(cpu);
-            pending.clear();
+            drain();
             check(int32_t(last_callback_result) == -1, "failed safe close reaches its callback");
             {
                 const std::string said = fit::take_save_warning();
@@ -254,8 +287,7 @@ int main() {
     fs::rename(folder / "save-backups", folder / "saved-history");
     { std::ofstream obstruction(folder / "save-backups"); obstruction << "blocked"; }
     call("NANDSafeCloseAsync", info, 123, block);
-    for (auto& fn : pending) fn(cpu);
-    pending.clear();
+    drain();
     check(int32_t(last_callback_result) == -1 && content() == "new-save", "backup failure aborts save replacement");
     check(fit::take_save_warning().find("save.dat") != std::string::npos, "a save that can't be swapped in is told to the player");
     fs::remove(folder / "save-backups"); fs::rename(folder / "saved-history", folder / "save-backups");
@@ -269,8 +301,7 @@ int main() {
         // A NANDFileInfo opened again while still open: the SDK writes the new descriptor over the old
         // one, which stays open out of reach. A safe write left so is never swapped in, and its copy goes.
         check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0, "a safe open");
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         const uint32_t safe_fd = rt::peek32(info);
         std::memcpy(rt::guest_ptr(buffer), "lost-sav", 8);
         check(call("NANDWrite", info, buffer, 8) == 8, "written to");
@@ -290,12 +321,10 @@ int main() {
         check(call("NANDOpen", path, info, 1) == 0 && rt::peek32(info) != plain_fd && call("NANDClose", info) == 0,
               "a plain open opened again");
         check(call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0, "a safe open after it");
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         std::memcpy(rt::guest_ptr(buffer), "re-saved", 8);
         check(call("NANDWrite", info, buffer, 8) == 8 && call("NANDSafeCloseAsync", info, 123, block) == 0, "written");
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         check(last_callback_result == 0 && content() == "re-saved", "and swapped in");
         // The two left open keep their places among the 15.
         for (uint32_t i = 0; i < 13; ++i) check(call("NANDOpen", path, info + i * 4, 1) == 0, "open beside those left open");
@@ -323,8 +352,7 @@ int main() {
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/shared2/test2/x");
     const unsigned before = callbacks;
     check(call("NANDPrivateCreateDirAsync", path, 0x3F, 0, 0x80001234u, block) == 0 && pending.size() == 1, "async directory queued");
-    for (auto& fn : pending) fn(cpu);
-    pending.clear();
+    drain();
     check(callbacks == before + 1 && last_callback_result == 0 && fs::is_directory(folder / "nand/shared2/test2/x"),
           "async directory made, callback with OK");
     std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010000/52464e45/data");
@@ -451,8 +479,7 @@ int main() {
         check(call("NANDPrivateSafeOpenAsync", path, writer, 3, buffer, 32, 123, block) == 0 &&
                   call("NANDWrite", writer, buffer + 64, 5) == 5 && call("NANDSafeCloseAsync", writer, 123, block) == 0,
               "a safe write of it meanwhile");
-        for (auto& fn : pending) fn(cpu);
-        pending.clear();
+        drain();
         std::ifstream in(folder / "nand/title/00010000/52464e45/data/held.dat", std::ios::binary);
         check(last_callback_result == 0 && std::string(std::istreambuf_iterator<char>(in), {}) == "newer",
               "replaces it while it is held open");
@@ -470,6 +497,18 @@ int main() {
             check(call("NANDCreate", path) == -8, "a device name or trailing dot/space is INVALID");
         }
     }
-    fs::remove_all(folder);
+    // The program ending with a save's close still on its way: waited for, and whole.
+    {
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "last.dat");
+        std::memcpy(rt::guest_ptr(buffer + 64), "the last", 8);
+        check(call("NANDCreate", path) == 0 && call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 &&
+                  call("NANDWrite", info, buffer + 64, 8) == 8 && call("NANDSafeCloseAsync", info, 123, block) == 0,
+              "a save as the program ends");
+        check(fit::finish_saves(), "is finished first");
+        std::ifstream in(folder / "nand/title/00010000/52464e45/data/last.dat", std::ios::binary);
+        check(std::string(std::istreambuf_iterator<char>(in), {}) == "the last", "and whole");
+    }
+    std::error_code gone;
+    fs::remove_all(folder, gone);
     return failures ? 1 : 0;
 }

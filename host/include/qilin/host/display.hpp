@@ -34,6 +34,11 @@ public:
         bool headless = false;
         bool fullscreen = false;              // borderless, at the desktop's mode
         std::string monitor;                  // the display's name; empty or missing: the main one
+        // Where the window was last left (its top left corner on the desktop), kept if a display still
+        // shows it and `monitor` names no other; and whether it was maximized.
+        static constexpr int kCentered = -0x8000;
+        int x = kCentered, y = kCentered;
+        bool maximized = false;
         Picture picture;
         std::filesystem::path controller_history;
     };
@@ -157,6 +162,13 @@ public:
     // The displays connected, by name, and moving the window to one (empty: the main one).
     std::vector<std::string> monitors() const;
     void move_to(const std::string& monitor);
+    // The window as it is now, for the next start: its place and size, and whether it is maximized (its
+    // place and size then left as given: the restored window's). False, all left as given, in full
+    // screen, minimised or with no window.
+    bool window_geometry(int& x, int& y, uint32_t& width, uint32_t& height, bool& maximized) const;
+    // Called while the window is moved or resized, about every 10 ms, on Windows, where poll doesn't
+    // return meanwhile: draw what the game made and present it. Never called within itself.
+    void set_live_resize(std::function<void()> step);
 
     // For a UI drawn over the picture: the SDL window (SDL_Window*), the
     // window images' format and count. Null and 0 when headless.
@@ -166,6 +178,12 @@ public:
     // Called with every SDL event (an SDL_Event*) before the display's own
     // handling; true: taken, the display ignores it.
     void set_event_hook(std::function<bool(const void* sdl_event)> hook);
+    // What the game gets of a controller's buttons (its SDL id, its buttons as held): the settings menu
+    // keeps back the Back and Start that open it (menu_shortcut.hpp). The menu itself sees them all.
+    void set_pad_filter(std::function<uint32_t(uint32_t id, uint32_t buttons)> filter);
+    // Linux: controllers that are connected but that this account may not read, by name (looked for
+    // again at most every three seconds). None elsewhere.
+    const std::vector<std::string>& refused_pads();
     // Called inside each present's drawing (dynamic rendering into the window
     // image, after the picture), to draw over it.
     void set_overlay(std::function<void(VkCommandBuffer)> overlay);
@@ -175,6 +193,21 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// The present mode, of those the surface offers: with vsync FIFO; without, on a variable-refresh
+// display immediate (so the display keeps following the pictures), else mailbox (no tearing), else
+// immediate, else FIFO after all.
+VkPresentModeKHR present_mode(const std::vector<VkPresentModeKHR>& modes, bool vsync, bool variable_refresh);
+
+// A window of this size on a display with so much free (less the taskbar or the menu bar): at most nine
+// tenths of it, its shape kept, 320x240 at least. As asked where the free area isn't known. (Wii Sports'.)
+struct WindowSize {
+    uint32_t width, height;
+};
+WindowSize first_window(uint32_t width, uint32_t height, int free_w, int free_h);
+// The images' size for a window drawn unturned on a surface whose own size is the screen's other way
+// round (Android): the window's way round where the surface allows it.
+VkExtent2D turned_extent(VkExtent2D extent, int window_w, int window_h, VkSurfaceTransformFlagBitsKHR current, const VkExtent2D& most);
 
 // Before SDL starts (the display does this with the program's folder): a gamecontrollerdb.txt in
 // `folder` (a UTF-8 path ending in its separator, as SDL_GetBasePath gives) is read as SDL starts.

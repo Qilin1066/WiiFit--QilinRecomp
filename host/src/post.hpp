@@ -48,6 +48,7 @@ private:
     VkPipeline smaa_pipelines_[3] = {};
     VkDescriptorSet smaa_sets_[3] = {};
     Image smaa_images_[3];
+    uint32_t smaa_refused_[2] = {}, fsr_refused_[2] = {};  // the size no graphics memory was found for
     Image area_, search_;  // its lookup tables
     Buffer tables_;        // until they're uploaded (the first record)
     bool tables_uploaded_ = false;

@@ -27,7 +27,9 @@ AF4 FsrEasuGF(AF2 p) { return textureGather(source, p, 1); }
 AF4 FsrEasuBF(AF2 p) { return textureGather(source, p, 2); }
 #elif defined(RCAS)
 #define FSR_RCAS_F 1
-AF4 FsrRcasLoadF(ASU2 p) { return texelFetch(source, p, 0); }
+// RCAS reads each pixel's four neighbours: at the picture's edges those are outside it, which
+// texelFetch leaves undefined (zero on many drivers: a dark line along the borders). The edge's own.
+AF4 FsrRcasLoadF(ASU2 p) { return texelFetch(source, clamp(p, ASU2(0), textureSize(source, 0) - ASU2(1)), 0); }
 void FsrRcasInputF(inout AF1 r, inout AF1 g, inout AF1 b) {}
 #endif
 #include "ffx_fsr1.h"
@@ -43,7 +45,7 @@ void apply(AU2 pos) {
     imageStore(target, ASU2(pos), AF4(c, 1));
 }
 
-// 64 threads, each four pixels of a 16Ã—16 tile, as AMD's sample does.
+// 64 threads, each four pixels of a 16×16 tile, as AMD's sample does.
 layout(local_size_x = 64) in;
 void main() {
     AU2 p = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);

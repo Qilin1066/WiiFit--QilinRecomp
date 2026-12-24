@@ -5,11 +5,13 @@
 #include "post.hpp"
 
 #include <cstring>
+#include <iterator>
 #include <span>
 #include <vector>
 
 #include "fsr_constants.hpp"
 #include "post_shaders.inc"
+#include "qilin/program_name.hpp"
 
 namespace qilin::host {
 
@@ -243,13 +245,28 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
     make_shared();
     constexpr VkImageLayout read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     constexpr VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    // A pass's images at a size. Without the graphics memory for them the pass is left out, and not
+    // tried again until the size changes.
+    const auto fits = [&](Image* images, uint32_t count, uint32_t iw, uint32_t ih, VkImageUsageFlags usage, uint32_t (&refused)[2], const char* name) {
+        if (images[0].image && images[0].width == iw && images[0].height == ih) return true;
+        if (refused[0] == iw && refused[1] == ih) return false;
+        for (uint32_t i = 0; i < count; ++i) images[i].destroy(gpu), images[i] = {};
+        for (uint32_t i = 0; i < count; ++i) {
+            images[i] = Image::try_create(gpu, iw, ih, kFormat, usage);
+            if (images[i].image) continue;
+            for (uint32_t k = 0; k < i; ++k) images[k].destroy(gpu), images[k] = {};
+            refused[0] = iw, refused[1] = ih;
+            qilin::say_line("Vulkan: no graphics memory for %s at %ux%u: the picture is shown without it", name, iw, ih);
+            return false;
+        }
+        refused[0] = refused[1] = 0;
+        return true;
+    };
     if (smaa) {
         make_smaa();
-        if (smaa_images_[0].width != w || smaa_images_[0].height != h)
-            for (Image& im : smaa_images_) {
-                im.destroy(gpu);
-                im = Image::create(gpu, w, h, kFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-            }
+        smaa = smaa_ = fits(smaa_images_, uint32_t(std::size(smaa_images_)), w, h, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, smaa_refused_, "SMAA");
+    }
+    if (smaa) {
         // What each pass reads: the colour; the edges, the area and search tables; the colour and the weights.
         const VkImageView inputs[3][3] = {{source, area_.view, search_.view},
                                           {smaa_images_[0].view, area_.view, search_.view},
@@ -260,11 +277,9 @@ Post::Result Post::prepare(VkImageView source, uint32_t w, uint32_t h, bool smaa
     }
     if (fsr) {
         make_fsr();
-        if (fsr_images_[0].width != out_w || fsr_images_[0].height != out_h)
-            for (Image& im : fsr_images_) {
-                im.destroy(gpu);
-                im = Image::create(gpu, out_w, out_h, kFormat, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-            }
+        fsr = fsr_ = fits(fsr_images_, uint32_t(std::size(fsr_images_)), out_w, out_h, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, fsr_refused_, "FSR");
+    }
+    if (fsr) {
         const VkImageView in[2] = {r.view, fsr_images_[0].view};
         for (uint32_t pass = 0; pass < 2; ++pass) {
             write_image(gpu, fsr_sets_[pass], 0, sampled, linear_, in[pass], read);

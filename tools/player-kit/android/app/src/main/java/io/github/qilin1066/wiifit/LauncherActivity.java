@@ -30,8 +30,8 @@ import java.util.List;
 // is told which game it is (DeviceRecipe.gameOf) and kept as that game's, with
 // its own build and saves, beside the other games'.
 public final class LauncherActivity extends Activity {
-    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_IMAGE = 3;
-    private Button choose, log, imageButton;
+    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_IMAGE = 3, EXPORT_SAVES = 4, IMPORT_SAVES = 5;
+    private Button choose, log, imageButton, saves, restore;
     // Each game's Build or Play button (DeviceRecipe.games), shown once its disc is copied in.
     private final List<Button> games = new ArrayList<>();
     private boolean copying;
@@ -134,6 +134,20 @@ public final class LauncherActivity extends Activity {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
         });
+        // The games' saves, Miis and settings as one zip kept where the player chooses: uninstalling the app or
+        // changing phones deleted them all.
+        saves = new Button(this); saves.setText("Export saves"); saves.setAllCaps(false); view.addView(saves);
+        saves.setOnClickListener(v -> {
+            if (!dataFolder().isDirectory()) { message("No saves yet", "Play a game first."); return; }
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "wiifit-saves.zip"), EXPORT_SAVES);
+        });
+        restore = new Button(this); restore.setText("Import saves"); restore.setAllCaps(false); view.addView(restore);
+        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Import saves")
+            .setMessage("Replace this phone's saves with those in a saves zip exported by this app? Saves the zip doesn't hold are kept. A game still open is closed.")
+            .setPositiveButton("Choose the zip", (d, w) -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE), IMPORT_SAVES))
+            .setNegativeButton("Cancel", null).show());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // CI's check of the toolchain in an emulator (a debug APK only): see DeviceBuild.selfTest.
@@ -201,8 +215,10 @@ public final class LauncherActivity extends Activity {
         }
         return newest;
     }
+    // Every game's saves, Miis and settings (host/src/paths.cpp).
+    private File dataFolder() { return new File(getFilesDir(), "qilin"); }
     private void update() {
-        choose.setEnabled(!copying); log.setEnabled(!copying);
+        choose.setEnabled(!copying); log.setEnabled(!copying); saves.setEnabled(!copying); restore.setEnabled(!copying);
         if (imageButton != null) imageButton.setEnabled(!copying);
         if (copying) { for (Button play : games) play.setEnabled(false); return; }
         boolean supported = hasVulkan13();
@@ -351,7 +367,8 @@ public final class LauncherActivity extends Activity {
         if (copying) return;
         Uri uri = data.getData();
         copying = true; update();
-        status.setText(request == IMPORT || request == IMPORT_IMAGE ? "Copying the game…" : "Exporting log…");
+        status.setText(request == IMPORT || request == IMPORT_IMAGE ? "Copying the game…" : request == EXPORT_SAVES ? "Exporting saves…"
+            : request == IMPORT_SAVES ? "Importing saves…" : "Exporting log…");
         new Thread(() -> {
             try {
                 if (request == IMPORT_IMAGE) {
@@ -408,6 +425,24 @@ public final class LauncherActivity extends Activity {
                         runOnUiThread(() -> { copying = false; update(); status.setText(name + " is added." + next); });
                         return;
                     }
+                } else if (request == EXPORT_SAVES || request == IMPORT_SAVES) {
+                    // (A game still running keeps its save in memory and would write it over the one put back.
+                    // An export leaves it be: each file is written whole beside the old one and put in its place.)
+                    if (request == IMPORT_SAVES && !DeviceBuild.endGameProcess(this)) throw new IOException("The game is still closing. Try again in a moment.");
+                    if (request == EXPORT_SAVES) {
+                        try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                            if (out == null) throw new IOException("Cannot write the saves.");
+                            SaveArchive.write(dataFolder(), out);
+                        }
+                    } else {
+                        int restored;
+                        try (InputStream in = getContentResolver().openInputStream(uri)) {
+                            if (in == null) throw new IOException("Cannot read the saves.");
+                            restored = SaveArchive.restore(in, dataFolder().toPath().getParent());
+                        }
+                        runOnUiThread(() -> { copying = false; update(); message("Saves imported", restored + " files were put back. The game uses them when it next starts."); });
+                        return;
+                    }
                 } else if (request == EXPORT_LOG) {
                     try (InputStream in = new FileInputStream(logFile());
                          OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {  // (truncated: "w" left a longer old file's tail on some providers)
@@ -418,7 +453,8 @@ public final class LauncherActivity extends Activity {
                 }
                 runOnUiThread(() -> { copying = false; update(); });
             } catch (Exception e) {
-                String title = request == IMPORT ? "Could not use this folder" : request == IMPORT_IMAGE ? "Could not use this disc image" : "Could not save the log";
+                String title = request == IMPORT ? "Could not use this folder" : request == IMPORT_IMAGE ? "Could not use this disc image"
+                    : request == EXPORT_SAVES ? "Could not export the saves" : request == IMPORT_SAVES ? "Could not import the saves" : "Could not save the log";
                 runOnUiThread(() -> { copying = false; update(); message(title, reason(e)); });
             }
         }, "disc-copy").start();

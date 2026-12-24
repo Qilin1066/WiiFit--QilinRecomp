@@ -116,7 +116,10 @@ the Lean pad, Step off and Push in the Body Test and balance games,
 motion, multi-finger button presses, controller input, the settings menu,
 background/resume, saving, and reopening the app. The copied disc is in the app's external
 files folder; saves, settings and logs are private app files. Uninstalling
-clears them. Back them up first.
+clears them. Export saves on the start screen writes them (the games'
+saves, their Miis, the copies kept from before each save, and the settings)
+into one zip you keep wherever you choose; Import saves puts such a zip back
+(after reinstalling, or on another phone).
 
 Source: https://github.com/Qilin1066/WiiFit--QilinRecomp
 The release's matching source archive/tag includes the runtime and build

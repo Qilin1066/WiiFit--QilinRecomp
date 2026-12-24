@@ -52,6 +52,7 @@
 #include "qilin/host/image.hpp"
 #include "qilin/path.hpp"
 #include "qilin/rt/system.hpp"
+#include "qilin/rt/thread.hpp"
 
 namespace fit::gx {
 namespace rt = qilin::rt;
@@ -823,7 +824,9 @@ public:
         Replacement r;
     };
 
-    PackWorker() { std::thread([this] { run(); }).detach(); }
+    PackWorker() {
+        if (!rt::start_helper([this] { run(); })) rt::log("texture packs: no thread to read and write them with: they are off this time");
+    }
 
     void configure(const std::filesystem::path& load, const std::filesystem::path& dump) {
         std::lock_guard l(lock_);
@@ -1506,12 +1509,15 @@ int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t for
     forget_memo();
     // On the console a copy writes its texels over whatever was there, older copies too: one made
     // over part of another (an atlas of Mii faces, a shadow drawn into a corner of a bigger copy)
-    // leaves the older copy's memory changed, so that copy can't be found at its address any more.
-    // Here a copy is only on the GPU and memory never changes, so the older copies it overlaps go.
+    // leaves the older copy's memory changed.
+    // Here a copy is only on the GPU and memory never changes, so the older copies wholly inside the
+    // new one go. One only partly written over stays: most of its picture is still what a texture at
+    // its address shows, and with it gone that texture was read from memory no copy ever reached (a
+    // wrong or empty picture for a frame).
     const uint32_t at = address & 0x1FFFFFFFu, bytes = copy_bytes(w, h, copy_bits(format));
     for (auto it = g_copies.begin(); it != g_copies.end();) {
         const uint32_t other = copy_bytes(it->second.width, it->second.height, it->second.bits);
-        if (it->first != at && it->first < at + bytes && at < it->first + other) {
+        if (it->first != at && it->first >= at && it->first + other <= at + bytes) {
             frame.released.push_back(it->second.id);
             it = g_copies.erase(it);
         } else {

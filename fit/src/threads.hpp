@@ -26,6 +26,10 @@ void wake_all(qilin::rt::Cpu& c, uint32_t queue);
 // save hung under PARTY_REPLAY every time, and could in real time on a fast disk).
 void io_wait(qilin::rt::Cpu& c, uint64_t ticks);
 
+// Whether the running thread may sleep here (wait_on): not from an interrupt's work, with interrupts
+// off or the scheduler off, nor before the threads are set up.
+bool can_wait();
+
 // Run fn(arg) on a new host thread with a stack big enough for lifted code
 // (16 MB), detached.
 void run_on_host_thread(void (*fn)(void*), void* arg);

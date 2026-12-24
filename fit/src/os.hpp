@@ -15,6 +15,7 @@
 #include <functional>
 
 #include "qilin/rt/file_worker.hpp"
+#include "qilin/rt/report.hpp"
 #include "qilin/rt/system.hpp"
 
 namespace fit {
@@ -22,9 +23,14 @@ namespace fit {
 // Run just before the program ends without destructors (the game leaving,
 // a reset, the window closing): main.cpp saves the pipeline cache there.
 inline void (*g_before_exit)() = nullptr;
+// The save the game is writing finished first, and none begun after (nand.cpp). False if it took
+// longer than 3 seconds.
+bool finish_saves();
 inline void before_exit() {
+    finish_saves();  // (the game leaving or restarting ended the save thread in the middle of a close)
     if (g_before_exit) g_before_exit();
     qilin::rt::wait_for_files();  // the settings, an F9 capture (file_worker.hpp)
+    qilin::rt::flush_log();        // the last lines, which the log's own thread may still hold (report.hpp)
 }
 
 // The refresh of the display the window is on, in Hz (0 when unknown or
@@ -110,6 +116,8 @@ void request_pause(bool on);
 // The same for the app in the background (iPadOS: main.cpp), a reason of its
 // own: the game stays parked until neither asks.
 void request_background_pause(bool on);
+// And for the window without the focus ([display] pause_unfocused), a reason of its own too.
+void request_focus_pause(bool on);
 bool game_parked();
 void park_if_requested();  // the guest's thread, at each retrace  // ticks since 1 January 2000, 00:00 local time, as on the console
 // Days since 1970-01-01 of a Gregorian date, and back.

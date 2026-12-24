@@ -74,6 +74,7 @@ void restart_program() {
                                          "to start it again."
                                        : "The game asked to start again. It closes now: tap Play to start it again.",
                              nullptr);
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     std::_Exit(0);
 #elif defined(_WIN32)
@@ -88,6 +89,7 @@ void restart_program() {
     if (g_before_restart) g_before_restart();
     // The log is buffered and _Exit doesn't flush it: the old run's last lines, the reset's reason
     // among them, were lost (and the new copy renames that log to .old.log as it starts).
+    qilin::rt::flush_log();
     std::fflush(nullptr);
     if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
         qilin::rt::fatal(nullptr, "reset: cannot start the program again (error %lu)", GetLastError());
@@ -99,6 +101,7 @@ void restart_program() {
     std::vector<char*> argv;
     for (std::string& a : g_args) argv.push_back(a.data());
     argv.push_back(nullptr);
+    qilin::rt::flush_log();
     std::fflush(nullptr);  // a new program image drops this one's buffered output: the log's last lines
     execvp(argv[0], argv.data());  // returns only on failure
     int error = errno;

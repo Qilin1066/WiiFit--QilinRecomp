@@ -15,6 +15,7 @@
 #include <process.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -32,6 +33,7 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
     // sync client, or another program's rename to the same name. Tried again for up to a second, as
     // cache_file's, not for a folder or a read-only file in its place, which no wait undoes. (One such
     // moment failed the save.)
+    DWORD cleared = 0;  // (its attributes before, put back if the replacement still fails)
     for (int tries = 0;; ++tries) {
         if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
         const DWORD error = GetLastError();
@@ -39,11 +41,14 @@ void rename_file(const std::filesystem::path& from, const std::filesystem::path&
         // A read-only file in its place (copied off a disc, or marked so by a backup tool): its mark taken
         // off once and the rename tried again, as the NAND's swap does (every atomic write over it failed:
         // the shared Mii database, the settings).
-        if (error == ERROR_ACCESS_DENIED && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
-            !(attributes & FILE_ATTRIBUTE_DIRECTORY) && SetFileAttributesW(to.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY}))
+        if (!cleared && error == ERROR_ACCESS_DENIED && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+            !(attributes & FILE_ATTRIBUTE_DIRECTORY) && SetFileAttributesW(to.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY})) {
+            cleared = attributes;
             continue;
+        }
         if (tries == 100 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION) ||
             (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))) {
+            if (cleared) SetFileAttributesW(to.c_str(), cleared);
             ec.assign(static_cast<int>(error), std::system_category());
             return;
         }
@@ -179,6 +184,15 @@ bool write_file_atomically(const std::filesystem::path& path, std::string_view b
         if (!out && errno != EEXIST) break;
     }
     if (!out) return finish(std::error_code(errno ? errno : EIO, std::generic_category()));
+#if !defined(_WIN32)
+    // The file it replaces keeps its permissions: the copy was made with the process's default
+    // (0644 under the usual umask), so a file the player had kept to themselves (0600) was opened
+    // to every user of the machine at its next write.
+    if (struct stat before; stat(destination.c_str(), &before) == 0 && S_ISREG(before.st_mode) &&
+                            fchmod(fileno(out), before.st_mode & 07777) != 0) {
+        // (Kept as made: the write itself goes on.)
+    }
+#endif
     errno = 0;
     if ((!bytes.empty() && std::fwrite(bytes.data(), 1, bytes.size(), out) != bytes.size()) || !sync_file(out))
         ec = std::error_code(errno ? errno : EIO, std::generic_category());

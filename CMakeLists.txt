@@ -211,10 +211,9 @@ set_target_properties(qilin_compressed PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # downloads' LICENSES folder (libchdr's LICENSE.txt, the LZMA SDK's LICENSE and
 # miniz's notice at the top of miniz.c are in ${libchdr_SOURCE_DIR}).
 set(QILIN_ZSTD_LICENSE "${CMAKE_BINARY_DIR}/_deps/zstd-LICENSE.txt")
-if(NOT EXISTS "${QILIN_ZSTD_LICENSE}")
-    file(DOWNLOAD https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
-         EXPECTED_HASH SHA256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
-endif()
+include(cmake/fetch_file.cmake)
+qilin_fetch_file(https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE "${QILIN_ZSTD_LICENSE}"
+                 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8)
 
 # ---- Recompiler core ----
 add_library(qilin_core STATIC
@@ -377,7 +376,7 @@ if(QILIN_HOST)
         list(GET pin 0 pin_hash)
         list(GET pin 1 pin_path)
         list(GET pin 2 pin_url)
-        file(DOWNLOAD ${pin_url} ${QILIN_POST_SOURCES}/${pin_path} EXPECTED_HASH SHA256=${pin_hash} TLS_VERIFY ON)
+        qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
                 host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp
@@ -404,6 +403,16 @@ if(QILIN_HOST)
     target_link_libraries(qilin_vktest PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_vktest COMMAND qilin_vktest)
     set_tests_properties(qilin_vktest PROPERTIES SKIP_RETURN_CODE 77)
+
+    # The rules that need no device, window or controller.
+    add_executable(qilin_host_rules_test host/tests/host_rules_test.cpp)
+    target_link_libraries(qilin_host_rules_test PRIVATE qilin_host qilin_warnings)
+    add_test(NAME qilin_host_rules_test COMMAND qilin_host_rules_test)
+    # The menu's Back+Start shortcut: neither reaches the game on the way to the menu.
+    add_executable(qilin_menu_shortcut_test host/tests/menu_shortcut_test.cpp)
+    target_include_directories(qilin_menu_shortcut_test PRIVATE host/include)
+    target_link_libraries(qilin_menu_shortcut_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_menu_shortcut_test COMMAND qilin_menu_shortcut_test)
 
     # The data folder from FIT_SAVE_DIR named in Japanese and with accents:
     # created where it says, and a file written and read back there.
@@ -502,6 +511,13 @@ add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_bzip2 qilin_rt qilin_warnings)
 qilin_tool(qilin_tests)
 add_test(NAME qilin_tests COMMAND qilin_tests)
+# Damaged and made-up disc images, from a fixed seed (runtime/tests/fuzz.hpp); the time limit is for a
+# reader that never ends.
+add_executable(qilin_disc_fuzz_test recomp/tests/disc_fuzz_test.cpp)
+target_include_directories(qilin_disc_fuzz_test PRIVATE runtime/tests recomp/src)
+target_link_libraries(qilin_disc_fuzz_test PRIVATE qilin_core qilin_bzip2 qilin_warnings)
+add_test(NAME qilin_disc_fuzz_test COMMAND qilin_disc_fuzz_test)
+set_tests_properties(qilin_disc_fuzz_test PROPERTIES TIMEOUT 300)
 # The SDK matcher (recomp/src/sdk_match.hpp): its shapes against the table the runtime has
 # (fit/src/sdk_symbols.inc) and the descriptions' fit_sdk, and matching on a made-up program. No game files.
 add_executable(qilin_sdk_match_test recomp/tests/sdk_match_test.cpp fit/games/RFNE01.cpp fit/games/RFPE01.cpp)
@@ -539,9 +555,34 @@ if(NOT QILIN_SANITIZE)
     add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
     set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
+    # On Windows the report names the module the fault is in: the program, or a library of the system's.
+    if(WIN32)
+        add_test(NAME qilin_crash_report_test_module COMMAND qilin_crash_report_test fault)
+        set_tests_properties(qilin_crash_report_test_module PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: an access violation \\(writing address 0+\\) at qilin_crash_report_test.exe\\+0x[0-9A-F]+")
+        add_test(NAME qilin_crash_report_test_library COMMAND qilin_crash_report_test library)
+        set_tests_properties(qilin_crash_report_test_library PROPERTIES TIMEOUT 30
+            PASS_REGULAR_EXPRESSION "crashed: an access violation \\(reading address 0+\\) at ntdll.dll\\+0x[0-9A-F]+")
+    endif()
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
     set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
+    # abort() (a failed check, a pure virtual call): reported too, on Windows as well.
+    add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
+    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: an abort[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3")
+    # A C++ exception nothing catches: with what it says, not a bare code.
+    add_test(NAME qilin_crash_report_test_exception COMMAND qilin_crash_report_test exception)
+    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: what the test throws[^\n]*\n  .not on a guest thread: on the test's thread")
+    # Memory refused for good: asked for again first, then said as what it is.
+    add_test(NAME qilin_crash_report_test_memory COMMAND qilin_crash_report_test memory)
+    set_tests_properties(qilin_crash_report_test_memory PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: [^\n]*refused memory[^\n]*\n  .not on a guest thread: on the test's thread")
+    # Two threads crashing at once: one report, not two mixed.
+    add_test(NAME qilin_crash_report_test_both COMMAND qilin_crash_report_test both)
+    set_tests_properties(qilin_crash_report_test_both PROPERTIES TIMEOUT 30
+        PASS_REGULAR_EXPRESSION "crashed: " FAIL_REGULAR_EXPRESSION "crashed: .*crashed: ")
     # The log file stops at 64 MiB, but for a crash report after it.
     add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
     set_tests_properties(qilin_crash_report_test_log PROPERTIES TIMEOUT 120)
@@ -705,6 +746,11 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME qilin_fp_check COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/recomp/tests/fp/fp_check.py
              $<TARGET_FILE:qilin_fp_eval> --cases 40000)
+    # cmake/fetch_file.cmake against a server of the test's own: refused twice, then right; wrong; gone.
+    add_test(NAME fit_fetch_file_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/fetch_file_test.py --cmake ${CMAKE_COMMAND})
+    # FIT_PROFILE's report naming lifted functions without a PDB (a synthetic image).
+    add_test(NAME fit_profile_report_test COMMAND Python3::Interpreter
+             ${CMAKE_CURRENT_SOURCE_DIR}/tools/tests/profile_report_test.py)
 endif()
 
 # ---- The shared runtime: everything a game's program has but its lifted code ----
@@ -936,6 +982,9 @@ target_include_directories(fit_nand_test PRIVATE fit/src host/include)
 target_link_libraries(fit_nand_test PRIVATE fit_test_game qilin_rt qilin_warnings)
 qilin_tool(fit_nand_test)
 add_test(NAME fit_nand_test COMMAND fit_nand_test)
+add_test(NAME fit_nand_test_sleeping COMMAND fit_nand_test sleep)
+add_test(NAME fit_nand_test_in_place COMMAND fit_nand_test)
+set_tests_properties(fit_nand_test_in_place PROPERTIES ENVIRONMENT "FIT_SAVE_THREAD=0")
 
 # Which description a lifted build gets (fit/games/all.cpp, game.hpp's choose_game), and the regions.
 add_executable(fit_game_choice_test fit/tests/game_choice_test.cpp)

@@ -80,6 +80,18 @@
           "type": "folder"
         }
       ]
+    },
+    {
+      "id": "files",
+      "label": "Folder for the big files (optional)",
+      "help": "Where the unpacked disc and the compiled files go (a few gigabytes), for example on another drive. Left empty, they stay where they are. What is there already is moved; saves and settings are not.",
+      "role": "other",
+      "optional": true,
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ]
     }
   ],
   "start": {
@@ -104,7 +116,8 @@
       "--save-env=FIT_SAVE_DIR",
       "--disc=wiifit:{input:wiifit}",
       "--disc=wiifitplus:{input:wiifitplus}",
-      "--dolphin={input:dolphin}"
+      "--dolphin={input:dolphin}",
+      "--files-folder={input:files}"
     ],
     "label": "Build the recomp from your game files"
   },
