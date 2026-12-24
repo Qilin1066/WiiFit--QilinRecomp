@@ -15,7 +15,8 @@
     "Windows",
     "Linux",
     "macOS",
-    "iOS"
+    "iOS",
+    "Android"
   ],
   "maintainers": [
     {
@@ -43,12 +44,14 @@
   ],
   "help": [
     "Wii Balance Board testing (real boards over Bluetooth)",
-    "Raspberry Pi testing"
+    "Raspberry Pi testing",
+    "Checking the Training exercises",
+    "Android testing on a real phone"
   ],
   "tags": [
     "in-progress",
     "wii",
     "shared-runtime"
   ],
-  "notes": "Wii Fit and Wii Fit Plus share one runtime and one download in this repository, built on the QilinRecomp Wii runtime. The analysis and the runtime are under way. The games want a Wii Balance Board: a real one over Bluetooth, or one simulated from a gamepad; that support is new and experimental."
+  "notes": "Wii Fit and Wii Fit Plus share one runtime and one download in this repository. Early: Wii Fit boots, creates its save and goes through the first-time set-up and the Body Test with the simulated Balance Board, and four Training exercises, one of each kind, have been played on it; the rest are unchecked. The game wants a Wii Balance Board: a real one over Bluetooth, which has not been tried yet, or one simulated from a gamepad or the keyboard. The Mac download can also build the game for an iPad or iPhone (Play on iPad, with the player's own Apple ID). Android is experimental: each release has an APK that builds the game on the phone; it has not been tested on a real device by the maintainer."
 }
