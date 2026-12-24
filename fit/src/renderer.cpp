@@ -80,41 +80,45 @@ struct Push {
 };
 static_assert(offsetof(Push, viewport) == 32 && sizeof(Push) == 48, "state.glsl's push block");
 // A point or line draw's texture offsets for the shader's flags (state.glsl): bits 16-23 the
-// texture coordinates offset across the point or the line's width, bits 24-26 the offset (gx.frag's
-// kPointOffsets), bit 27 a line.
+// texture coordinates offset across the point or the line's width, bits 24-26 the offset's code
+// (across_amount), bit 27 a line.
 uint32_t point_flags(const gx::Draw& d) {
     if ((d.pipeline.topology != 2 && d.pipeline.topology != 1) || !d.point_offsets) return 0;
     return uint32_t(d.point_offsets) << 16 | uint32_t(d.point_offset & 7) << 24 | (d.pipeline.topology == 1 ? 1u << 27 : 0u);
 }
 
-// GX's logic ops as blending, for GPUs without logic ops (Dolphin's
-// ApproximateLogicOpWithBlending): blend on or off, reverse-subtract, the
-// Vulkan factors (alpha as colour), and what the shader must do to its output
-// (1 output 0, 2 output 1, 3 invert). Exact on whole values (0 or 1 a channel) for all but
-// or-reverse and nand, which are close. (And-reverse, nor, equivalent and or-inverted had other
-// ops' formulas: nor drew as xor, or-inverted as or.)
+// GX's logic ops as blending, for GPUs without logic ops. On single bits each op is a polynomial in
+// the source s and the destination d (and is s d; xor is s (1 - d) + d (1 - s)), and blending makes
+// s times one factor plus d times another. So each op's factors are its polynomial's, for alpha as for
+// colour; where it needs another source than s, the shader puts it out (help: 1 zero, 2 one, 3 the
+// inverse of s). `subtract` is Vulkan's reverse subtract, which none of them needs.
+//
+// Exact for clear, copy, no-op, invert, copy-inverted and set. The others are exact where a channel
+// is all zeros or all ones, and between those in between, but for or-reverse and nand: with d = 0
+// both are one whatever s is, so that s would have to be put out as a one and be lost where d = 1.
+// They are drawn as the copy that is right in three of the four cases.
 struct LogicBlend {
     bool blend, subtract;
     VkBlendFactor src, dst;
     uint32_t help;
 };
 constexpr LogicBlend kLogicBlend[16] = {
-    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 1},                                    // clear
-    {true, false, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                               // and
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                     // and reverse: s(1-d)
-    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0},                                    // copy
-    {true, true, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                                 // and inverted
-    {true, false, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, 0},                                     // no-op
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // xor
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 0},                      // or
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 3},                     // nor: (1-s)(1-d)
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 3},      // equivalent: (1-s)(1-d) + sd
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 2},                     // invert
-    {true, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA, 0},                      // or reverse
-    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 3},                                    // copy inverted
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, 3},                      // or inverted: (1-s) | d
-    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},      // nand
-    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 2},                                    // set
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 1},                                        // clear: 0
+    {true, false, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                                   // and: s d
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 0},                         // and reverse: s (1 - d)
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0},                                        // copy: s
+    {true, false, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},                         // and inverted: d (1 - s)
+    {true, false, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, 0},                                         // no-op: d
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},          // xor: s (1 - d) + d (1 - s)
+    {true, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 0},                          // or: s + d (1 - s)
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 3},                         // nor: s' (1 - d), s' = 1 - s
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 3},          // equivalent: s' xor d
+    {true, false, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ZERO, 2},                         // invert: 1 - d
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0},                                        // or reverse: as copy (wrong for s = d = 0)
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 3},                                        // copy inverted: s'
+    {true, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, 3},                          // or inverted: s' + d (1 - s')
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 3},                                        // nand: as copy inverted (wrong for s = 1, d = 0)
+    {false, false, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 2},                                        // set: 1
 };
 
 // Once per run: something drawn differently from the console on this GPU.
