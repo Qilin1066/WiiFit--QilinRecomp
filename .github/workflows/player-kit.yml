@@ -30,7 +30,7 @@ concurrency:
 jobs:
   package:
     name: windows
-    runs-on: avrea-ubuntu-24.04-2-vcpu
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       PACKAGE: WiiFit--QilinRecomp
@@ -123,7 +123,7 @@ jobs:
   # bundled compiler builds and links a stand-in for each game that starts.
   check:
     needs: package
-    runs-on: avrea-windows-2025-8-vcpu
+    runs-on: windows-2022
     timeout-minutes: 30
     env:
       PACKAGE: WiiFit--QilinRecomp
