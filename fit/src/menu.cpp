@@ -428,6 +428,9 @@ void Menu::bind(const Binding& b) {
 
 void Menu::tick() {
     if (!ok_) return;
+    // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
+    if (display_.cursor_hidden()) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    else ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     for (auto& [text, ms] : mailbox_->take()) notify(text, ms);  // (what the file worker had to say)
     // The board's exercise mapping, moved on to the next by its control while playing: kept, and said.
     if (const int preset = g_board_preset_request.exchange(-1); preset >= 0 && preset < int(board::Preset::count)) {
