@@ -74,7 +74,7 @@ struct State {
         float cosatt[4], distatt[4], pos[4], dir[4];
     } lights[8];
     float projection[4][4];  // rows
-    float pixel_center[4];   // xy: half-pixel correction; z, w: depth range terms
+    float pixel_center[4];   // xy: the pixel centre's correction, signed as the viewport's half sizes; z, w: depth range terms
     int32_t materials[4][4];  // ambient 0, 1, material 0, 1 (RGBA 0-255)
     uint32_t xf[8][4];       // see the shader: channel controls, texgens, post matrices
     uint32_t bp[64][4];      // the BP registers, all 256
@@ -192,7 +192,7 @@ struct Draw {
     int32_t scissor[4];    // x, y, width, height (EFB pixels)
     uint8_t line_width = 6, point_size = 6;  // lines and points: in sixths of an EFB pixel (BP 0x22)
     // Points: the texture coordinates offset across the point (point sprites): which coordinates
-    // (bit n: coordinate n, BP 0x30 + 2n bit 19) and by how much (BP 0x22 bits 19-21, kPointOffsets).
+    // (bit n: coordinate n, BP 0x30 + 2n bit 19) and by how much (BP 0x22 bits 19-21; state.glsl's across_amount).
     // Lines: across the line's width (bit 18, and BP 0x22 bits 16-18).
     uint8_t point_offsets = 0, point_offset = 0;
     int32_t textures[8];   // texture ids (-1: none)
