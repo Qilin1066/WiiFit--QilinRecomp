@@ -917,6 +917,14 @@ target_link_libraries(fit_save_history_test PRIVATE qilin_rt qilin_warnings)
 qilin_tool(fit_save_history_test)
 add_test(NAME fit_save_history_test COMMAND fit_save_history_test)
 
+# The GPU command stream's scan (the display lists copied as called): in pieces as a byte at a time.
+add_executable(fit_command_scan_test fit/tests/command_scan_test.cpp)
+target_include_directories(fit_command_scan_test PRIVATE fit/src)
+target_link_libraries(fit_command_scan_test PRIVATE qilin_warnings)
+qilin_tool(fit_command_scan_test)
+add_test(NAME fit_command_scan_test COMMAND fit_command_scan_test)
+set_tests_properties(fit_command_scan_test PROPERTIES TIMEOUT 30)
+
 add_executable(fit_nand_test fit/tests/nand_test.cpp fit/src/nand.cpp fit/src/mii_db.cpp fit/src/save_history.cpp)
 target_include_directories(fit_nand_test PRIVATE fit/src host/include)
 target_link_libraries(fit_nand_test PRIVATE fit_test_game qilin_rt qilin_warnings)
