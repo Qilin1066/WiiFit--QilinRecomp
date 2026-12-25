@@ -75,3 +75,18 @@ All enhancements live behind a settings file with presets, e.g.:
 7. **Widescreen 16:9 → 21:9:** Hor+ projection, layout panes re-anchored, pillarboxing where a scene can't widen.
 8. **High refresh rate:** pictures between frames (`enhancements.md`, B), offered per game once its matrix-load sites are described: the games' logic runs on the retrace's 60 Hz tick.
 9. **Extras:** texture replacement packs (hash on upload), etc.
+
+## Open work
+Looked at on 25 December 2026 and left, with what each takes:
+- **A graphics card that is lost** (a driver reset): the game ends with what can be done. To go on, the device, the renderer and the window's images are made anew, as in AV-Flipper QilinRecomp's main loop, and images made ahead given up; it needs a way to lose a device on purpose to be tried.
+- **Touch controls placed by finger** (Android), and touch controls on an iPad (iOS has none): a page to drag each button, the places kept per game; on the iPad also the pointer and the motion.
+- **The menu and the Android app in the player's language:** the menu's 125 to 140 labels through a phrase table, the app's words into `strings.xml`.
+- **At most 30 pictures a second while a phone is hot:** the system's thermal state read, and the pictures between frames held back; to be tried on a phone.
+- **Brightness, contrast, gamma, saturation, a colour-blindness aid:** a term in the last pass (`host/src/display.cpp`) and its shaders.
+- **Night mode and balance:** a stage before the sound's queue (mono is the console's own setting already).
+- **Vsync changed without a new swapchain** (`VK_EXT_swapchain_maintenance1`): only a hitch at the change.
+- **The host's callers in a crash report,** as module and offset; the guest's call stack is there.
+- **Disc images inside zip and 7z archives:** a container reader in the recompiler and the launcher's file filter together.
+- **r2 and r13 as constants in the lifted code:** their values read from `__init_registers`, checked once in the lifted main, with a case in `qilin_seqtest` and a run of both games.
+- **Lifted files' headers:** measure what `<cmath>` and the SIMD headers cost one file's compile before splitting them.
+- **More memory on an iPad** (the entitlement): a free Apple account may not be able to sign it, so only if a game runs short.

@@ -18,6 +18,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
   - Saves reach the disk on a thread of their own, and the game goes on meanwhile; it is told the save is done only when it is (`FIT_SAVE_THREAD=0`: as before).
   - Closing the console window, Ctrl+C, signing out or shutting the computer down end the game in order, after a save under way.
   - The settings file isn't written when nothing changed; one you edited while the game ran is kept beside it as `<game>.ini.edited`. Files keep their permissions (Linux, macOS) when written again.
+  - A full disk no longer stops the copies of older saves being kept: the oldest make room. Two copies of one second are kept in the right order.
+  - Signing out of Windows or shutting it down lets a save under way finish; so does a crash, for two seconds at most.
+  - A settings file the power cut left empty or full of zeros: the settings of the last good start come back (`<game>.ini.last`), and the damaged file is kept.
+  - What the HOME Menu sets of the Wii Remote (rumble, the speaker's volume) is kept (`wii-remote.txt`); the sensor bar's place and the pointer's sensitivity are on the menu's Game page.
 - For the picture:
   - Too little memory on the graphics card no longer ends the game: a resolution, multisampling, FSR 3, texture or picture it can't hold is left out or made smaller; the settings stay as they are.
   - A picture larger than the window is averaged down over all its pixels, so 4x to 8x on a 1080p screen has smooth, still edges; FSR 1's sharpening no longer reads outside the picture.
@@ -30,6 +34,14 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
   - A small picture the game copies into part of a larger one no longer makes the larger one go blank for a frame.
   - FSR 3 doesn't stop the first 3D scene while its shaders are made, and isn't tried on a device whose limits are too small. A scene that stands still isn't drawn again for nothing.
   - The saved pipelines are checked before the driver gets them: a file damaged by a power cut could crash some drivers at every start.
+  - A window that can't be drawn in for a moment, or a graphics card short of memory as a frame is sent, is tried again instead of ending the game.
+  - Two graphics cards in one computer each keep their own pipelines; before, changing the card threw the other's away.
+  - Without a graphics driver, the log says that the processor draws, why that is slow, and what is missing; it isn't given up on for being slow.
+  - A picture shown at exactly its size is sharp all over; some places could be softened by a rounding. SMAA uses a graphics feature it needs only after asking for it.
+  - A zoom or a new depth range at a cut isn't blended between frames, and a texture that turns (a rotor, a fan) turns between them instead of shrinking.
+  - Your own number of pictures a second (61 to 1000), *Low-end* and *Desktop* buttons that set the picture at once, and a way back to the picture's defaults, asked first.
+  - Texture packs made for Dolphin load as they are, by their own file names (PNG).
+  - Pictures the game copies and never draws again no longer pile up in the graphics card's memory.
 - For the sound: it comes back by itself after a stop of the sound device, a computer that can't keep up gets a little more queued instead of crackling on, and dropped, paused or resumed sound fades instead of clicking.
 - For controllers and the menu:
   - Back and Start together open the settings without pressing either in the game, and the Start that closes them isn't pressed in the game. A Back or Start pressed alone reaches the game up to 0.15 s later than before.
@@ -38,14 +50,20 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
   - F12 saves a screenshot in `screenshots/` in the data folder, unless it is one of your controls. *Open the data folder* and *Copy details for a report* are on the Game page; the details have none of your names in them.
   - The line about how to open the settings shows only at the very first start.
   - Alt with the keypad's Enter switches full screen too.
+  - The menu's size can be set (60 to 250 %), rumble tried with a button beside its strength, and *Back to the defaults* asks before it clears your controls.
+  - The game also pauses when a laptop's screen goes dark, not only after sleep (Windows).
   - Linux: a controller this account may not read is named, with what to install.
 - Android: *Export saves* writes both games' saves, Miis and settings into one zip, and *Import saves* puts it back, on another phone or after reinstalling.
+- Android, not yet tried on a phone: copying and building go on while you use another app, with a notification and a **Stop** button; a folder in the cloud is waited for; space Android can free is counted; the app says why the game ended; an import of saves can be undone; a game can be removed to free its space, its saves kept; Back opens the settings; the touch controls' size and strength can be set, and they step aside while a controller is used.
+- What a real Wii takes no longer stops the game: a display list outside memory, an interrupt nobody handles, writes to the sound chip that do nothing, the sound's sample counter, a mutex made anew while held, a thread cancelled from an interrupt. A drawing interrupt switched on late is no longer lost.
 - When something goes wrong: a crash, also from too little memory or inside another program's library, leaves its report and shows a box that says where it is; short of memory or of threads, the game tries again before giving up; the log begins with the computer and the settings that aren't the defaults, and a slow disk or a console being read no longer holds the game (`QILIN_LOG_DIRECT=1`: as before).
+- After a crash on Linux, a Mac or an iPad, the next start says so, and where its log is. The launcher's log goes on when the game restarts itself.
 - The launcher is new (40): the big files can go to another folder or drive, split disc images are joined, the window speaks German, French, Spanish and Italian, and a stopped download goes on where it was. The first start after this update compiles the game once in full; later updates compile only what changed.
 - Building: a refused download is tried again three times before the build stops, and each release's Windows download is tried on Windows. `LICENSE` says that nobody may use the work without the owner's written permission.
 - One click on the window's close button gives the game its three seconds to finish a save. It counted as two clicks, and the second one ended the game at once.
 - Disc images: a damaged one is refused in words, not with a hang or with gigabytes of memory. RVZ images from Dolphin's early test versions (before 0.3) are refused by name; they were read as wrong bytes.
 - The recompiler: jump tables with the base in the other register, or bounded by a mask, are found, and a bound is believed only if its branch really leaves. This can change the lifted code, so the next build takes the long way once.
+- The recompiler: more of the games' waiting loops let the processor rest; code shorter where nothing sets the overflow flags; a jump table with a 16-bit index is found by its bound. The Windows build uses as many compilers at once as the computer has memory for.
 - Pictures between frames: a model stretched at an angle to its own axes keeps its size as it turns. Its matrix was blended number by number, which shrinks what turns between two of the game's frames (by 1% at 16 degrees, by half at 120); it is now split into a rotation and a stretch, as in Mario Kart: Double Dash, where players saw it on the karts' wheels. Not seen in either game here.
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - The floating-point estimates (`fres`, `frsqrte`, `ps_res`, `ps_rsqrte`), `stfs` and `psq_st`'s conversions, `lfs` of a NaN, the 25-bit rounding and the single multiply-add's one rounding are now the author's own code, from AV-Flipper QilinRecomp, in place of code adapted from Dolphin (GPL-2.0-or-later); the `frsqrte` test values from Dolphin's unit tests are replaced by Andrew Church's, on which no copyright is claimed (`docs/prior-art.md`). Compared bit for bit with the old code, everything gives the same results but one case, where the old one was wrong: a single multiply-add with a double operand whose terms nearly cancel and leave a result exactly half way between two singles was sometimes rounded to the wrong neighbour. Releases before this one contain the old code.
