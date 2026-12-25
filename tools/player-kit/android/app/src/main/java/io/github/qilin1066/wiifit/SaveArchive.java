@@ -99,6 +99,8 @@ final class SaveArchive {
                 }
             }
             if (files.isEmpty()) throw new IOException("This saves file holds no saves.");
+            for (Path relative : files)
+                if (Files.isDirectory(root.resolve(relative))) throw new IOException("A folder stands where the file " + relative + " goes.");
             Path before = root.resolve(BEFORE);
             clear(before);
             Files.createDirectories(before);
@@ -139,15 +141,25 @@ final class SaveArchive {
         try (Stream<Path> all = Files.walk(before)) {
             for (Path p : (Iterable<Path>) all::iterator) if (Files.isRegularFile(p) && !p.equals(names)) kept.add(p);
         }
+        IOException failed = null;  // (one that can't be put back doesn't keep the others from it)
         for (Path old : kept) {
             Path destination = root.resolve(before.relativize(old));
-            Files.createDirectories(destination.getParent());
-            Files.move(old, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.createDirectories(destination.getParent());
+                Files.move(old, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                if (failed == null) failed = e; else failed.addSuppressed(e);
+            }
         }
         for (String name : new String(Files.readAllBytes(names), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
             Path brought = target(root, name);
-            if (brought != null && Files.isRegularFile(brought)) Files.delete(brought);
+            try {
+                if (brought != null && Files.isRegularFile(brought)) Files.delete(brought);
+            } catch (IOException e) {
+                if (failed == null) failed = e; else failed.addSuppressed(e);
+            }
         }
+        if (failed != null) throw failed;  // (the rest of the copies, and the names, stay for another try)
         clear(before);
     }
 
