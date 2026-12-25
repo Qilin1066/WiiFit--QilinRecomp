@@ -98,6 +98,8 @@ final class TouchLayout {
     }
     // Whether a button is there now: C, Z and the Nunchuk's thrust only with a Nunchuk.
     boolean shown(Button b) { return !b.nunchuk || nunchuk; }
+    // Whether a finger holds any control (one in a pad's middle holds nothing yet, but is still there).
+    boolean holding() { return !pointers.isEmpty(); }
     void mode(boolean enabled, boolean menu) {
         if (this.enabled != enabled || this.menu != menu) clear();
         this.enabled = enabled; this.menu = menu;
@@ -111,12 +113,18 @@ final class TouchLayout {
     private boolean free(Button area) { return pointers.values().stream().noneMatch(p -> p.button == area); }
     boolean down(int id, float x, float y) {
         Button found = null;
+        boolean onHeldPad = false;
         if (enabled && !menu) {
-            for (Button area : new Button[] { stick, swing, tilt, lean }) if (area.contains(x,y) && free(area)) found = area;
+            for (Button area : new Button[] { stick, swing, tilt, lean }) {
+                if (area.contains(x,y) && free(area)) found = area;
+                else if (area.contains(x,y)) onHeldPad = true;
+            }
             if (tap.contains(x,y)) found = tap;
             for (Button b : buttons) if (shown(b) && b.contains(x,y)) found = b;
         }
-        if (found == null) return false;
+        // A second finger on a pad another finger holds: taken and ignored (passed on, it pointed and,
+        // with Tap: A, pressed A).
+        if (found == null) return onHeldPad;
         if (found == tap) tapA = !tapA;
         pointers.put(id,new Pointer(found,x,y)); sample(); return true;
     }

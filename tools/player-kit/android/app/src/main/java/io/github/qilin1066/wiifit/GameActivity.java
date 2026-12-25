@@ -7,6 +7,9 @@ import android.os.Looper;
 import android.graphics.Insets;
 import android.graphics.Color;
 import android.content.res.ColorStateList;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
@@ -20,6 +23,8 @@ public final class GameActivity extends SDLActivity {
     // Whether the touch controls are shown, from LauncherActivity's "Use touch controls" (its own setting,
     // which this process never reads: each process holds its own copy of a preferences file).
     static final String TOUCH = "io.github.qilin1066.wiifit.touch";
+    // The touch controls' size and opacity in percent of the usual, from LauncherActivity too.
+    static final String SIZE = "io.github.qilin1066.wiifit.touch.size", OPACITY = "io.github.qilin1066.wiifit.touch.opacity";
     // The game process's own settings (the overlay's Tap): written by it alone.
     private static final String GAME_CONTROLS = "game-controls";
     // How long the game's own ending (fit/src/main.cpp's before_exit: the pipeline cache saved for the
@@ -58,7 +63,7 @@ public final class GameActivity extends SDLActivity {
         boolean tapA = own.contains("tapA") ? own.getBoolean("tapA", true)
             : getSharedPreferences("controls", MODE_PRIVATE).getBoolean("tapA", true);
         nativeConfigure(touch, tapA);
-        controls = new TouchControls(this, touch, tapA);
+        controls = new TouchControls(this, touch, tapA, getIntent().getIntExtra(SIZE, 100), getIntent().getIntExtra(OPACITY, 100));
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         float density=getResources().getDisplayMetrics().density;
         settings=new Button(this); settings.setText("Settings"); settings.setAllCaps(false); settings.setTextSize(12);
@@ -80,6 +85,35 @@ public final class GameActivity extends SDLActivity {
     void tapChanged(boolean tapA) {
         getSharedPreferences(GAME_CONTROLS, MODE_PRIVATE).edit().putBoolean("tapA", tapA).apply();
         nativeConfigure(touch, tapA);
+    }
+    // Back (the navigation bar's, the edge swipe, a keyboard's) opens the settings menu, and closes it, as
+    // Settings and the desktop's Esc do; the menu's "Quit the game" asks before ending it. SDL's surface
+    // took it as a key the game doesn't use, so Back did nothing at all. A controller's own Back (its
+    // Select) is still the controller's, and a mouse's back button SDL's.
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromController(event.getSource())) controls.controllerUsed();
+        if (controls != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                && !org.libsdl.app.SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
+                && (event.getSource() & InputDevice.SOURCE_MOUSE) != InputDevice.SOURCE_MOUSE) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) { controls.release(); nativeSettings(); }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    // A controller's left stick or cross pad pushed well over (a resting stick's drift, a few hundredths,
+    // isn't play): the touch controls step aside until the next touch (TouchControls.controllerUsed).
+    // (Not its triggers or right stick: on some controllers those rest at an end, not in the middle.)
+    private static final int[] CONTROLLER_AXES = { MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y };
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (controls != null && event.getActionMasked() == MotionEvent.ACTION_MOVE && fromController(event.getSource()))
+            for (int axis : CONTROLLER_AXES)
+                if (Math.abs(event.getAxisValue(axis)) > 0.5f) { controls.controllerUsed(); break; }
+        return super.dispatchGenericMotionEvent(event);
+    }
+    // A gamepad or a joystick (not a keyboard: a phone's own volume keys are one).
+    private static boolean fromController(int source) {
+        return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
     }
     @Override protected void onResume() {
         super.onResume();

@@ -65,6 +65,19 @@ public final class SaveArchiveTest {
         check(!Files.exists(other.resolve("qilin/wiifitplus/wiifitplus.log")) && !Files.exists(other.resolve("qilin/wiifitplus/pipelines.cache"))
               && !Files.exists(other.resolve("qilin/wiifitplus/captures")), "logs, the pipeline cache and captures are never exported");
         check(!Files.exists(other.resolve("qilin.restoring")), "no staging folder left behind");
+        check(read(other.resolve("qilin.before-import/qilin/wiifitplus/nand/save.bin")).equals("older"), "the replaced save is kept");
+        SaveArchive.undo(other);
+        check(read(other.resolve("qilin/wiifitplus/nand/save.bin")).equals("older") && !Files.exists(other.resolve("qilin/miis/RFL_DB.dat"))
+              && read(other.resolve("qilin/wiifitplus/keep.txt")).equals("kept"), "undo puts the replaced save back and removes what came");
+        boolean none = false;
+        try { SaveArchive.undo(other); } catch (IOException e) { none = true; }
+        check(none, "an import is undone once");
+        // A file that can't be put in place (a folder with something in it has its name): those before it go back.
+        put(other.resolve("qilin/z/file"), "x");
+        check(refused(zip("qilin/wiifitplus/nand/save.bin", "newer", "qilin/new.bin", "n", "qilin/z", "y"), other)
+              && read(other.resolve("qilin/wiifitplus/nand/save.bin")).equals("older") && !Files.exists(other.resolve("qilin/new.bin"))
+              && read(other.resolve("qilin/z/file")).equals("x"), "an import that fails half-way changes nothing");
+        SaveArchive.restore(new ByteArrayInputStream(exported.toByteArray()), other);
 
         // Anything but an export of this app's is refused, and changes nothing.
         check(refused(zip("../evil.so", "x"), other) && !Files.exists(other.getParent().resolve("evil.so")), "a path out of the folder is refused");

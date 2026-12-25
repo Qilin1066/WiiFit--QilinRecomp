@@ -68,9 +68,15 @@ final class SaveArchive {
         return false;
     }
 
+    // What the last import replaced, as it was, and in ADDED the names of the files it brought that
+    // weren't there: until the next import, or undo.
+    static final String BEFORE = "qilin.before-import";
+    private static final String ADDED = "added.txt";
+
     // An exported zip read back into `root`: every entry unpacked into a staging folder first, so a
-    // damaged or foreign file changes nothing; then each file moved over the one it replaces. Files
-    // the zip doesn't hold are left as they are. Returns how many files were restored.
+    // damaged or foreign file changes nothing; then a copy of every file it replaces, and only then each
+    // file moved into place. One that can't be moved puts back those before it. Files the zip doesn't
+    // hold are left as they are. Returns how many files were restored.
     static int restore(InputStream in, Path root) throws IOException {
         Path staging = root.resolve("qilin.restoring");
         clear(staging);
@@ -93,15 +99,56 @@ final class SaveArchive {
                 }
             }
             if (files.isEmpty()) throw new IOException("This saves file holds no saves.");
+            Path before = root.resolve(BEFORE);
+            clear(before);
+            Files.createDirectories(before);
+            StringBuilder added = new StringBuilder();
             for (Path relative : files) {
-                Path destination = root.resolve(relative);
-                Files.createDirectories(destination.getParent());
-                Files.move(staging.resolve(relative), destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Path destination = root.resolve(relative), old = before.resolve(relative);
+                if (Files.isRegularFile(destination)) {
+                    Files.createDirectories(old.getParent());
+                    Files.copy(destination, old, StandardCopyOption.COPY_ATTRIBUTES);
+                } else added.append(relative.toString().replace('\\', '/')).append('\n');
+            }
+            Files.write(before.resolve(ADDED), added.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try {
+                for (Path relative : files) {
+                    Path destination = root.resolve(relative);
+                    Files.createDirectories(destination.getParent());
+                    Files.move(staging.resolve(relative), destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                }
+            } catch (IOException | RuntimeException e) {
+                try {
+                    undo(root);
+                } catch (IOException | RuntimeException again) {  // (the copies stay in BEFORE)
+                    e.addSuppressed(again);
+                }
+                throw e;
             }
             return files.size();
         } finally {
             clear(staging);
         }
+    }
+
+    // The files as they were before the last import: those it replaced put back, those it brought removed.
+    static void undo(Path root) throws IOException {
+        Path before = root.resolve(BEFORE), names = before.resolve(ADDED);
+        if (!Files.isRegularFile(names)) throw new IOException("There is no import to undo.");
+        java.util.List<Path> kept = new java.util.ArrayList<>();
+        try (Stream<Path> all = Files.walk(before)) {
+            for (Path p : (Iterable<Path>) all::iterator) if (Files.isRegularFile(p) && !p.equals(names)) kept.add(p);
+        }
+        for (Path old : kept) {
+            Path destination = root.resolve(before.relativize(old));
+            Files.createDirectories(destination.getParent());
+            Files.move(old, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        }
+        for (String name : new String(Files.readAllBytes(names), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+            Path brought = target(root, name);
+            if (brought != null && Files.isRegularFile(brought)) Files.delete(brought);
+        }
+        clear(before);
     }
 
     private static void clear(Path folder) throws IOException {

@@ -31,7 +31,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -45,6 +44,60 @@ final class DeviceBuild {
     private static final String PLATFORM = TRIPLE + "33";
 
     private DeviceBuild() {}
+
+    // What a build or a disc copy is doing, for the screen and the notification (BuildService): a
+    // line for the player and, where it can be measured, how far along it is (done of total; total
+    // 0 when it can't). Called from the build's threads, the compilers' too.
+    interface Progress {
+        void step(String text, long done, long total);
+
+        default void say(String text) { step(text, 0, 0); }
+    }
+
+    // A cancelled build or copy (BuildService's Cancel interrupts its thread) stops at its next
+    // check: between files, between compiles, between the compiler kit's entries.
+    static void stopIfCancelled() throws InterruptedException {
+        if (Thread.interrupted()) throw new InterruptedException("Cancelled");
+    }
+
+    // The free space in a folder's storage, with what Android can free there: other apps' cached data
+    // counts as taken, and a copy or build that fits once it is cleared was refused.
+    static long roomIn(Context context, File folder) {
+        long free = folder.getUsableSpace();
+        android.os.storage.StorageManager storage = context.getSystemService(android.os.storage.StorageManager.class);
+        if (storage == null) return free;
+        try {
+            return Math.max(free, storage.getAllocatableBytes(storage.getUuidForPath(folder)));
+        } catch (IOException | RuntimeException e) {
+            Log.w("QilinImport", "Cannot ask what storage can be freed", e);
+            return free;
+        }
+    }
+
+    // And that much freed now, where the space isn't there yet. (Android refusing it isn't the end:
+    // what is short is said by the copy itself, when it comes to it.)
+    static void makeRoom(Context context, File folder, long needed) {
+        if (folder.getUsableSpace() >= needed) return;
+        android.os.storage.StorageManager storage = context.getSystemService(android.os.storage.StorageManager.class);
+        if (storage == null) return;
+        try {
+            storage.allocateBytes(storage.getUuidForPath(folder), needed);
+        } catch (IOException | RuntimeException e) {
+            Log.w("QilinImport", "Android didn't free the space", e);
+        }
+    }
+
+    // A game's disc copy and its build taken off the device, gigabytes; its saves (files/qilin/<game>)
+    // stay.
+    static void removeGame(Context context, String game, File original) throws IOException, InterruptedException {
+        withBuildLock(root(context), () -> {
+            Path alternate = imagePath(original, "1:");
+            clearTree(original.toPath());
+            clearTree(alternate);
+            removeIfEmpty(alternate.getParent());
+            clearTree(work(context, game));
+        });
+    }
 
     static File tool(Context context, String name) {
         return new File(context.getApplicationInfo().nativeLibraryDir, "lib" + name + ".so");
@@ -141,7 +194,7 @@ final class DeviceBuild {
         return file.isFile() && file.length() > 0;
     }
 
-    private static void unpack(Context context, Path kit) throws IOException {
+    private static void unpack(Context context, Path kit) throws IOException, InterruptedException {
         Path marker = kit.resolve("apk-version");
         String version = kitId(context);
         if (presentFile(marker) && readText(marker).equals(version) && kitComplete(kit)) return;
@@ -150,6 +203,7 @@ final class DeviceBuild {
         try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(
                 context.getAssets().open("device-kit.zip")))) {
             for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                stopIfCancelled();  // (without its marker the kit is unpacked again next time)
                 Path output = kit.resolve(entry.getName()).normalize();
                 if (!output.startsWith(kit) || output.equals(marker) || output.equals(kit))
                     throw new IOException("Invalid path in the compiler kit");
@@ -335,10 +389,12 @@ final class DeviceBuild {
     // (beside oldOriginal, which no import uses now: they stayed for good), with an alternate folder
     // left empty.
     static void clearInterruptedImports(Context context, File incoming, String stagingName, Destination destination,
-                                        File oldOriginal) {
+                                        File oldOriginal, File... leftovers) {
         try {
             withBuildLock(root(context), () -> {
                 clearTree(incoming.toPath());
+                // (A disc image's copy and its half-unpacked folder, LauncherActivity.incomingImage's.)
+                for (File leftover : leftovers) clearTree(leftover.toPath());
                 List<File> originals = new ArrayList<>();
                 originals.add(oldOriginal);
                 for (String game : DeviceRecipe.games(context)) originals.add(destination.of(game));
@@ -452,7 +508,7 @@ final class DeviceBuild {
         }
     }
 
-    static void build(Context context, String game, Consumer<String> progress) throws IOException, InterruptedException {
+    static void build(Context context, String game, Progress progress) throws IOException, InterruptedException {
         withBuildLock(root(context), () -> {
             if (!ready(context, game)) buildLocked(context, game, progress);
         });
@@ -580,14 +636,14 @@ final class DeviceBuild {
     // compiler killed for memory with others running has its files compiled again one at a time; any
     // other failure names its file.
     private static List<String> compileAll(Context context, Path objects, Path generated, List<Path> sources,
-                                           List<String> base, Consumer<String> progress)
+                                           List<String> base, Progress progress)
             throws IOException, InterruptedException {
         Files.createDirectories(objects);
         int jobs = Math.min(compileJobs(context), sources.size());
         appendLog(context, "\nCompiling " + sources.size() + " files, " + jobs + " at a time\n");
         AtomicInteger finished = new AtomicInteger();
         String atOnce = jobs > 1 ? " (" + jobs + " at a time)" : "";
-        progress.accept("Compiling 0 of " + sources.size() + " files" + atOnce + "…");
+        progress.step("Compiling 0 of " + sources.size() + " files" + atOnce + "…", 0, sources.size());
         List<CompileFailure> failures = Collections.synchronizedList(new ArrayList<>());
         List<Integer> retry = Collections.synchronizedList(new ArrayList<>());
         ExecutorService pool = Executors.newFixedThreadPool(jobs);
@@ -600,7 +656,10 @@ final class DeviceBuild {
                     CompileFailure failure = compileOne(context, objects, generated, base, index, sources.get(index));
                     if (failure != null && killed(failure.code) && jobs > 1) retry.add(index);
                     else if (failure != null) failures.add(failure);
-                    else progress.accept("Compiling " + finished.incrementAndGet() + " of " + sources.size() + " files" + atOnce + "…");
+                    else {
+                        int done = finished.incrementAndGet();
+                        progress.step("Compiling " + done + " of " + sources.size() + " files" + atOnce + "…", done, sources.size());
+                    }
                     return null;
                 }));
             }
@@ -623,7 +682,8 @@ final class DeviceBuild {
             Collections.sort(retry);
             appendLog(context, "\n" + retry.size() + " compilers were stopped for memory: compiling them one at a time\n");
             for (int index : retry) {
-                progress.accept("Compiling " + (finished.get() + 1) + " of " + sources.size() + " files (low on memory, one at a time)…");
+                progress.step("Compiling " + (finished.get() + 1) + " of " + sources.size() + " files (low on memory, one at a time)…",
+                    finished.get(), sources.size());
                 CompileFailure failure = compileOne(context, objects, generated, base, index, sources.get(index));
                 if (failure != null) {
                     failures.add(failure);
@@ -646,7 +706,7 @@ final class DeviceBuild {
     // The generated code compiled (into objects, kept across an interrupted build) and linked with the
     // runtime into libmain.so in the stage folder: the same steps for the game and for the self-test.
     private static Path compileAndLink(Context context, Path kit, Path stage, Path generated, Path objects, String game,
-                                       Consumer<String> progress)
+                                       Progress progress)
             throws IOException, InterruptedException {
         List<Path> sources;
         try (Stream<Path> entries = Files.walk(generated)) {
@@ -664,7 +724,8 @@ final class DeviceBuild {
             "-I", kit.resolve("include").toString(), "-I", generated.toString()));
         base.addAll(DeviceRecipe.compilerFlags());
         List<String> objectFiles = compileAll(context, objects, generated, sources, base, progress);
-        progress.accept("Linking the game runtime…");
+        stopIfCancelled();
+        progress.say("Linking the game runtime…");
         Path abiLib = kit.resolve("sysroot/usr/lib").resolve(TRIPLE);
         Path apiLib = abiLib.resolve("33");
         Path output = stage.resolve("libmain.so");
@@ -686,7 +747,7 @@ final class DeviceBuild {
     // The toolchain on this device, end to end, on a few instructions of a program that isn't the
     // game: the recompiler, the compiler and the linker, as a build runs them. CI runs it in an
     // emulator (a debug APK, LauncherActivity's qilin.selftest extra); no game data is needed.
-    static void selfTest(Context context, Consumer<String> progress) throws IOException, InterruptedException {
+    static void selfTest(Context context, Progress progress) throws IOException, InterruptedException {
         Path root = root(context);
         withBuildLock(root, () -> {
             writeText(log(context).toPath(), "Self-test\n");
@@ -704,7 +765,7 @@ final class DeviceBuild {
         });
     }
 
-    private static void buildLocked(Context context, String game, Consumer<String> progress)
+    private static void buildLocked(Context context, String game, Progress progress)
             throws IOException, InterruptedException {
         Path kit = root(context).resolve("kit");
         Path work = work(context, game);
@@ -712,21 +773,22 @@ final class DeviceBuild {
         String input = inputId(context, game);
         writeText(log(context).toPath(), "Preparing " + DeviceRecipe.title(context, game) + " on this device\n");
         File disc = DeviceRecipe.input(context, game);
-        progress.accept("Checking your game image…");
+        progress.say("Checking your game image…");
         DeviceRecipe.checkDisc(context, game, root(context), disc);
         // The lift's sources, their objects and the library take a few GB at the build's peak: a phone
         // short of that is told so now, not by a compiler's "no space left" half an hour in.
-        long free = root(context).toFile().getUsableSpace();
+        long free = roomIn(context, root(context).toFile());
         if (free > 0 && free < MIN_FREE_SPACE)
             throw new IOException("Building needs about " + (MIN_FREE_SPACE >> 30) + " GB free on this device; it has " +
                                   String.format(java.util.Locale.ROOT, "%.1f", free / (double) (1L << 30)) +
                                   " GB. Free some space and build again.");
-        progress.accept("Preparing compiler files…");
+        progress.say("Preparing compiler files…");
         unpack(context, kit);
         try (BuildJob job = new BuildJob(work.resolve("job"))) {
             Path stage = job.stage;
             Path generated = Files.createDirectory(stage.resolve("generated"));
-            progress.accept("Recompiling your game image…");
+            stopIfCancelled();
+            progress.say("Recompiling your game image…");
             DeviceRecipe.generate(context, game, disc, kit, stage, generated);
             // The objects outlive the job folder: a build the app was closed in the middle of
             // compiles only what it hadn't finished (each object's stamp names its source).

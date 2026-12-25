@@ -70,6 +70,11 @@ public final class TouchLayoutTest {
         check(l.down(10,l.stick.x,l.stick.y) && l.stickX == 0 && l.leanX == 100,"the stick and Lean are separate");
         l.up(10); l.up(13); l.up(14); l.up(12);
         check(l.held == 0 && l.leanX == 0 && l.leanY == 0,"a lifted finger stands in the middle again");
+        // Whether a finger is on the overlay at all (a controller then doesn't hide it), one in a pad's middle too.
+        check(!l.holding(),"no finger, nothing held");
+        l.down(12,l.swing.x,l.swing.y); check(l.holding() && l.held == 0,"a finger resting in Swing's middle is still holding the overlay");
+        check(l.down(13,l.swing.x+l.swing.radius*.8f,l.swing.y) && l.held == 0,"a second finger on a held pad is taken, not passed on as the pointer");
+        l.up(13); l.up(12); check(!l.holding(),"lifted, the overlay is free");
         // The Nunchuk's plug (bit 31, negative as a Java int) is held like any other button.
         TouchLayout.Button plug=button(l,TouchLayout.NUNCHUK_PLUG);
         check(l.down(15,plug.x,plug.y) && l.held == TouchLayout.NUNCHUK_PLUG,"the Nunchuk button is held");
