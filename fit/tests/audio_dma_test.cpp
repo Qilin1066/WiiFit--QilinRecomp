@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -66,6 +67,7 @@ uint64_t register_change = UINT64_MAX;  // the soonest note_register_change sinc
 void note_register_change(uint64_t t) { register_change = std::min(register_change, t); }
 void note_deadline(uint64_t) {}
 uint32_t interrupt_mask() { return 0; }
+void raise_interrupt(uint32_t n) { check(false, ("no interrupt but the audio DMA's, got " + std::to_string(n)).c_str()); }
 bool call_interrupt_handler(rt::Cpu& c, uint32_t n) {
     check(n == 5, "audio DMA uses interrupt 5");
     ++interrupts;
