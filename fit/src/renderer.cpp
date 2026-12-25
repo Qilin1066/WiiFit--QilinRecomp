@@ -605,7 +605,18 @@ struct Renderer::Impl {
     Image obtain(uint32_t w, uint32_t h, uint32_t levels, VkImageUsageFlags usage) {
         if (Image found = spare(w, h, levels, usage, shown); found.image) return found;
         gx::recorder_stats().images_made.fetch_add(1, std::memory_order_relaxed);
-        return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, true);
+        if (Image made = Image::try_create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, true); made.image) return made;
+        give_back_spares();  // (no graphics memory for it: what is kept for later goes first)
+        return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, true);  // (stops the program if there still isn't)
+    }
+    // The spare images given back to the driver, but for the one shown.
+    void give_back_spares() {
+        std::lock_guard lock(image_lock);
+        std::erase_if(spares, [this](Spare& sp) {
+            if (sp.image.image == shown) return false;
+            sp.image.destroy(gpu);
+            return true;
+        });
     }
     // spares and made_ahead: the drawing thread and the recorder's (make_ahead). Held only to look
     // up or change them, never while an image is made.
@@ -637,7 +648,7 @@ struct Renderer::Impl {
         }
         return obtain(std::max(1u, t.width >> skipped), std::max(1u, t.height >> skipped), t.levels - skipped, kUploaded);
     }
-    bool smaller_said = false;
+    bool smaller_said = false, convert_said = false;
 
     // The game's new textures' images, made on the recorder's thread when its frame ends
     // (gx::set_texture_images) instead of on the drawing thread as the frame is drawn: a scene's
@@ -651,7 +662,8 @@ struct Renderer::Impl {
         Image im = spare(t.width, t.height, t.levels, kUploaded, VK_NULL_HANDLE);  // (a texture is never the picture shown)
         if (!im.image) {
             gx::recorder_stats().images_made.fetch_add(1, std::memory_order_relaxed);
-            im = Image::create(gpu, t.width, t.height, kColor, kUploaded, t.levels, VK_SAMPLE_COUNT_1_BIT, true);
+            im = Image::try_create(gpu, t.width, t.height, kColor, kUploaded, t.levels, VK_SAMPLE_COUNT_1_BIT, true);
+            if (!im.image) return;  // (no graphics memory just now: made as it is drawn, obtain giving back the spares)
         }
         std::lock_guard lock(image_lock);
         t.made = ++next_ahead;
@@ -909,7 +921,7 @@ struct Renderer::Impl {
         VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
         si.commandBufferInfoCount = 1;
         si.pCommandBufferInfos = &cbi;
-        check(vkQueueSubmit2(gpu.queue, 1, &si, s.fence), "vkQueueSubmit2");
+        host::queue_submit(gpu, si, s.fence, [this] { give_back_spares(); });
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -1705,7 +1717,12 @@ struct Renderer::Impl {
         barrier(cmd);
         const bool ms = samples > 1;
         if (!ms && !efb_other.image) {
-            efb_other = Image::create(gpu, efb.width, efb.height, kColor, kEfbUsage);
+            efb_other = Image::try_create(gpu, efb.width, efb.height, kColor, kEfbUsage);
+            if (!efb_other.image) {
+                if (!std::exchange(convert_said, true)) rt::log("render: not enough graphics memory to read the EFB as another pixel format: left as it is");
+                begin_efb(cmd);
+                return;
+            }
             host::transition(cmd, efb_other.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         }
         VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
