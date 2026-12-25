@@ -668,6 +668,12 @@ target_link_libraries(fit_settings_test PRIVATE fit_test_game qilin_rt qilin_war
 target_compile_definitions(fit_settings_test PRIVATE FIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # recomplauncher.json's keys
 qilin_tool(fit_settings_test)
 add_test(NAME fit_settings_test COMMAND fit_settings_test)
+# The app sent to the background: a save under way let finish, then the game parked.
+add_executable(fit_background_test fit/tests/background_test.cpp)
+target_include_directories(fit_background_test PRIVATE fit/src)
+target_link_libraries(fit_background_test PRIVATE qilin_warnings)
+qilin_tool(fit_background_test)
+add_test(NAME fit_background_test COMMAND fit_background_test)
 
 # The wider picture without the game (hud.cpp, enhance.cpp): frames recorded through the real
 # recorder from GX register writes, unwidened and widened, their cameras and flat parts compared.

@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "qilin/program_name.hpp"
+#include "background.hpp"
 #include "boot.hpp"
 #include "audio.hpp"
 #include "enhance.hpp"
@@ -1002,8 +1003,27 @@ int main(int argc, char** argv) {
         });
     if (display) start_watchdog();
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-    bool parked_for_background = false;  // the app in the background: the game parked, its sound paused
+    fit::Background background;  // the app in the background: its sound paused, and the game parked once its save is done
+    bool closing_away = false;    // closed there (Android: swiped away): it ends once that is so
 #endif
+    [[maybe_unused]] bool end_now = false;  // (it is)
+    std::deque<std::unique_ptr<fit::gx::Frame>> away_frames;  // the frames of a save finished in the background, to be drawn first
+    const auto take_away = [&] {
+        auto f = std::move(away_frames.front());
+        away_frames.pop_front();
+        return f;
+    };
+    // Put away, the app may be ended without another word (iPadOS, Android): the menu's changes and the log's last lines
+    // are written before the system hears that it is ready for it, and iPadOS is asked for the time a save under way needs.
+    if (display)
+        display->set_background_step([&] {
+#if defined(QILIN_IOS)
+            qilin::host::ios::background_time(true);
+#endif
+            if (menu) menu->save_if_open();
+            (void)rt::wait_for_files(std::chrono::seconds(1));
+            rt::flush_log();
+        });
     std::optional<std::chrono::steady_clock::time_point> power_deadline;  // (the power button pressed: see below)
     // While the window is moved or resized (Display::set_live_resize: Windows holds poll meanwhile),
     // the frames the game sends are drawn in order and what VI shows is presented, as a pass would:
@@ -1078,9 +1098,15 @@ int main(int argc, char** argv) {
         // Closing the window is the console's POWER button: the game's power callback (OSSetPowerCallback)
         // runs first, so it can finish a save and power off itself (OSShutdownSystem); after 3 s, or a second
         // close, or with no callback, the program closes as before.
-        const bool closing = display && !display->poll();
+        bool closing = display && !display->poll();
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+        // Swiped away while it is in the background (Android gives it some five seconds then): a save under way is let
+        // finish, and the program ends (end_now, below).
+        if (closing && display->in_background()) closing_away = true, closing = false;
+        if (end_now) closing = true;
+#endif
         const bool power_timed_out = power_deadline && std::chrono::steady_clock::now() >= *power_deadline;
-        if (!asked && closing && !power_deadline && !(menu && menu->is_open()) && fit::press_power_button()) {
+        if (!asked && closing && !power_deadline && !end_now && !(menu && menu->is_open()) && fit::press_power_button()) {
             rt::log("window closed: the game's power-off handler runs first (3 s at most)");
             power_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         } else if (asked || closing || power_timed_out) {
@@ -1095,27 +1121,43 @@ int main(int argc, char** argv) {
             std::_Exit(0);  // guest threads are parked on host threads: no static destructors
         }
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
-        // The app in the background (the display saw it at its poll): the
-        // game parks at its next retrace with its time stopped (os.hpp), its
-        // sound pauses, the controls let go and nothing is drawn (the system
-        // allows no GPU work there); nothing extra is saved: the game's saves
-        // are written as it makes them. In front again, it goes on where it
-        // was (the display makes its images again at the next present). The
-        // settings menu, if open, keeps its own pause.
-        if (display && display->in_background()) {
-            if (!parked_for_background) {
-                parked_for_background = true;
-                fit::request_background_pause(true);
+        // The app in the background (the display saw it at its poll): its sound pauses, the controls let go and
+        // nothing is drawn (the system allows no GPU work there). A save under way is let finish first, three
+        // seconds at the most (background.hpp); then the game parks at its next retrace with its time stopped
+        // (os.hpp). In front again, it goes on where it was (the display makes its images again at the next
+        // present). The settings menu, if open, keeps its own pause.
+        if (display) {
+            const fit::Background::Act act = background.look(
+                {display->in_background(), fit::save_under_way(std::chrono::milliseconds(500)), fit::game_parked(), SDL_GetTicks()});
+            if (act.enter) {  // (the menu's changes are saved already: set_background_step)
                 controls.release_all(display.get());
                 if (audio) audio->set_paused(true);
             }
-            SDL_Delay(50);  // the system suspends the app meanwhile: this only runs on the way in and out
-            continue;
-        }
-        if (parked_for_background) {
-            parked_for_background = false;
-            fit::request_background_pause(false);
-            if (audio) audio->set_paused(false);
+            if (act.go_on) rt::log("the app is in the background while the game is saving: it finishes first");
+            if (act.park) fit::request_background_pause(true);
+            if (act.finish) {
+                if (!fit::wait_for_saves(std::chrono::seconds(1))) rt::log("in the background: the game's save is still being written");
+                if (renderer) renderer->save_now();  // (the pipelines made since the cache was last written)
+                rt::flush_log();
+            }
+#if defined(QILIN_IOS)
+            // (Also with the app gone and back within one poll, which nothing here saw.)
+            if (act.over || !display->in_background()) qilin::host::ios::background_time(false);
+#endif
+            if (act.back) {
+                fit::request_background_pause(false);
+                if (audio) audio->set_paused(false);
+            }
+            if (power_deadline && display->in_background()) closing_away = true;  // (that end would wait for a game that is parked)
+            if (closing_away && !background.going_on()) end_now = true;  // (at the next pass, above)
+            if (display->in_background()) {
+                // The save's frames are taken, as the game waits once two are queued, and drawn on the
+                // way back: textures and copies later frames use come with them.
+                if (!away_frames.empty() || background.going_on())
+                    while (auto f = fit::gx::next_frame(0)) away_frames.push_back(std::move(f));
+                SDL_Delay(background.going_on() ? 5 : 50);  // the system suspends the app meanwhile: this only runs on the way in and out
+                continue;
+            }
         }
 #endif
         // A controller that was playing unplugged (its battery, a cable): the settings menu opens over
@@ -1270,7 +1312,7 @@ int main(int argc, char** argv) {
         // Draw what the guest recorded, then show what VI shows.
         main_doing("drawing a frame of the game (the graphics card, or a pipeline new to this run)");
         for (int i = 0; i < 2; ++i)  // what's queued (two at most), then on to showing
-            if (auto f = waiting_frame ? std::move(waiting_frame) : fit::gx::next_frame(between ? 0 : i == 0 ? 4 : 0, vi_ahead)) {
+            if (auto f = waiting_frame ? std::move(waiting_frame) : !away_frames.empty() ? take_away() : fit::gx::next_frame(between ? 0 : i == 0 ? 4 : 0, vi_ahead)) {
                 for (const auto& c : f->copies)
                     if (c.to_xfb) xfb_widening[c.dest & 0x1FFFFFFFu] = f->widening;
                 if (between) {  // drawn as ever, and kept: the pictures until the next one are blended towards it
