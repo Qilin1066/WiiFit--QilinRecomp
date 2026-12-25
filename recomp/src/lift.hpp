@@ -52,6 +52,11 @@ struct LiftInput {
     std::string native_entry;                           // optional guarded C++ path before the lifted body
     bool single_leaf_only = false;                      // single mode for leaf functions only, as before v0.23 (to measure against)
     bool paired_vectors = true;                         // single mode with paired-single work keeps each FPR as one vector (cpu.hpp, ps::V)
+    // Nothing in the program sets XER[SO] or XER[OV]: no overflow-enable form and no mtspr to XER in lifted
+    // code (mcrxr only clears them), and the runtime starts both at 0 and never sets them. Both are then 0
+    // wherever lifted code runs: compares and record forms put a constant 0 in their SO bit, and nothing
+    // keeps, writes back or reads again a copy of either.
+    bool xer_sticky_zero = false;
     std::function<bool(uint32_t)> is_function;          // a known function start (tail and call targets)
     // What a called function, with all it calls, may touch (close_over_calls); null, or a null
     // answer: everything, and every register goes back and forth around the call.

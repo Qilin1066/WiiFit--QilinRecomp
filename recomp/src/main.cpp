@@ -707,6 +707,15 @@ int cmd_lift(const Args& given) {
         const auto it = effects.find(callee);
         return it == effects.end() ? nullptr : &it->second;
     };
+    // Whether anything lifted can set XER's SO or OV (LiftInput::xer_sticky_zero).
+    bool xer_sticky_zero = !a.full_sync;  // (--full-sync: everything as it was, to measure against)
+    for (const auto& [start, f] : cfg.functions()) {
+        if (const PlanRange* r = plan_of(start); r && r->plan != "lift") continue;
+        for (const uint32_t at : f.insns) {
+            const ppc::Insn in = cfg.insn(at);
+            if (((ppc::spec(in.op).flags & ppc::kOe) && in.oe()) || (in.op == ppc::Op::mtspr && in.spr() == 1)) xer_sticky_zero = false;
+        }
+    }
     auto flush = [&] {
         if (chunk.empty() && !a.files) return;
         write(std::format("lifted_{:03}.cpp", files++),
@@ -731,6 +740,7 @@ int cmd_lift(const Args& given) {
         LiftInput input = lift_input(cfg, f);
         input.single_leaf_only = a.leaf_single;  // (single mode as it was, to measure against)
         input.paired_vectors = !a.no_ps_vectors;  // (paired singles as two floats each, to measure against)
+        input.xer_sticky_zero = xer_sticky_zero;
         input.callee_regs = callee_regs;         // (--full-sync: nothing known, everything goes back and forth)
         const char* native = a.full_sync ? nullptr : native_memory_helper(dol, f);
         if (native) input.native_entry = std::format("    if ({}(c)) return;\n", native);

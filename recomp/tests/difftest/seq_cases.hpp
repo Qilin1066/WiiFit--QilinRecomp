@@ -18,6 +18,7 @@ struct Case {
     unsigned callee_count;          // the callee's words (0: none)
     uint32_t callee_words[kMaxWords];
     ::qilin::rt::GuestFn fn;        // the caller, lifted
+    bool sticky_zero;               // ... as in a program that never sets XER's SO or OV: both start clear
 };
 extern const Case kCases[];
 extern const unsigned kCaseCount;
