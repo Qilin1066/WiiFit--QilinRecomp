@@ -61,7 +61,7 @@ final class TouchControls extends View {
     private void rebuild() {
         release();
         if (getWidth() <= 0 || getHeight() <= 0) return;
-        layout = new TouchLayout(getWidth(),getHeight(),getResources().getDisplayMetrics().density*size/100f,safe.left,safe.top,safe.right,safe.bottom);
+        layout = new TouchLayout(getWidth(),getHeight(),getResources().getDisplayMetrics().density,safe.left,safe.top,safe.right,safe.bottom,size/100f);
         layout.tapA = tapA;
         layout.mode(enabled,menu);
         layout.nunchuk(nunchuk);
@@ -169,8 +169,9 @@ final class TouchControls extends View {
         int swings=TouchLayout.SWING_LEFT|TouchLayout.SWING_RIGHT|TouchLayout.SWING_UP|TouchLayout.SWING_DOWN;
         int tilts=TouchLayout.TWIST_LEFT|TouchLayout.TWIST_RIGHT|TouchLayout.TILT_FORWARD|TouchLayout.TILT_BACK;
         button(canvas,layout.swing,layout.swing.label,(layout.held & swings) != 0);
-        button(canvas,layout.tilt,layout.tilt.label,(layout.held & tilts) != 0);
-        button(canvas,layout.tap,layout.tapA ? "Tap: A" : "Tap: aim",false);
+        if (layout.extra != null) button(canvas,layout.extra,layout.extraLabel(),layout.page != 0);
+        if (layout.shown(layout.tilt)) button(canvas,layout.tilt,layout.tilt.label,(layout.held & tilts) != 0);
+        if (layout.shown(layout.tap)) button(canvas,layout.tap,layout.tapA ? "Tap: A" : "Tap: aim",false);
         button(canvas,layout.lean,"",false);
         paint.setStyle(Paint.Style.FILL); paint.setColor(shade(200,220,225,235));
         canvas.drawCircle(layout.lean.x+layout.leanX/100f*layout.lean.radius*.6f,
