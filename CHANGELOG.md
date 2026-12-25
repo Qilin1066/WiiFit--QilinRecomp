@@ -13,6 +13,8 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 - Closing the window, the menu's Quit and Ctrl+C can no longer end in a crash report when a game's own shut-down cancels its main thread first (from Wii Party).
 - Android: Undo of a saves import carries on past a file it can't put back, and a folder where a save belongs is left alone.
 - A frame no longer hangs now and then when the game changes a texture while it is being read.
