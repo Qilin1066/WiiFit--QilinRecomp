@@ -1009,6 +1009,7 @@ target_include_directories(fit_nand_test PRIVATE fit/src host/include)
 target_link_libraries(fit_nand_test PRIVATE fit_test_game qilin_rt qilin_warnings)
 qilin_tool(fit_nand_test)
 add_test(NAME fit_nand_test COMMAND fit_nand_test)
+add_test(NAME fit_nand_test_deep COMMAND fit_nand_test deep)  # its data folder very deep in others
 add_test(NAME fit_nand_test_sleeping COMMAND fit_nand_test sleep)
 add_test(NAME fit_nand_test_in_place COMMAND fit_nand_test)
 set_tests_properties(fit_nand_test_in_place PROPERTIES ENVIRONMENT "FIT_SAVE_THREAD=0")

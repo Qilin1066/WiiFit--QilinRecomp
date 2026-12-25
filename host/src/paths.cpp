@@ -241,7 +241,7 @@ std::filesystem::path user_folder() {
             p = env;
             if (p.is_relative()) {
                 std::error_code abs_ec;
-                if (const std::filesystem::path a = std::filesystem::absolute(p, abs_ec); !abs_ec) p = a.lexically_normal();
+                if (const std::filesystem::path a = std::filesystem::absolute(p, abs_ec); !abs_ec) p = normal_path(a);
             }
         } else {
             const std::filesystem::path base = user_data_base();

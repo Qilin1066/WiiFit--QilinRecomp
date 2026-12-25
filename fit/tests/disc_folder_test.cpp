@@ -4,6 +4,7 @@
 // Then its header: the game's own disc passes; the other Wii Fit's, another region's or another
 // revision's is named as what it is.
 #include "disc_folder.hpp"
+#include "../../recomp/tests/deep_folder.hpp"
 
 #include <array>
 #include <chrono>
@@ -29,7 +30,7 @@ void touch(const fs::path& p) {
 }
 // An extracted disc's layout at `root`.
 void make_disc(const fs::path& root) {
-    for (const char* f : {"sys/main.dol", "sys/boot.bin", "sys/fst.bin", "files/a.arc"}) touch(root / f);
+    for (const char* f : {"sys/main.dol", "sys/boot.bin", "sys/fst.bin", "files/a.arc"}) touch(root / qilin::native_path(f));
 }
 bool says(const fit::DiscFolder& d, const char* text) { return d.folder.empty() && d.problem.find(text) != std::string::npos; }
 
@@ -68,6 +69,15 @@ int main() {
         check(slash.folder == top / "plain", "its sys folder with a separator after it too");
         const fit::DiscFolder dol = fit::find_disc_folder(top / "plain" / "sys" / "main.dol");
         check(dol.folder == top / "plain" && dol.problem.empty(), "its main.dol: the disc two folders up");
+    }
+    {
+        // Very deep in folders, as the launcher names such a folder on Windows (\\?\C:\...).
+        const deep::Folder far_down("fit-disc-folder");
+        const fs::path disc = far_down.path / "disc";
+        make_disc(disc);
+        const fit::DiscFolder d = fit::find_disc_folder(disc);
+        check(d.folder == disc && d.problem.empty() && d.note.empty(), "an extracted disc very deep in folders is taken as given");
+        check(fit::find_disc_folder(disc / "sys" / "main.dol").folder == disc, "and from its main.dol");
     }
     make_disc(top / "whole" / "DATA");
     fs::create_directories(top / "whole" / "UPDATE" / "sys");

@@ -737,7 +737,7 @@ int main(int argc, char** argv) {
         // The Miis restored: shared by both games from now (nand_init's mii::prepare), not put back.
         std::error_code same_error;
         if (!restored_file.empty() &&
-            std::filesystem::equivalent(restored_file, qilin::host::user_folder() / "nand" / fit::mii::kDatabasePath, same_error))
+            std::filesystem::equivalent(restored_file, fit::mii::database_file(qilin::host::user_folder() / "nand"), same_error))
             fit::mii::restored_from_history();
     }
     // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
