@@ -45,13 +45,15 @@ int main() {
     check(mistakes.size() == 5 && mistakes[0].starts_with("line 2: "), "and each is said with its line");
 
     fit::ConsoleSettings console;
-    check(fit::take_sysconf_remote(sysconf({{"BT.BAR", 1}, {"BT.SENS", 4}, {"BT.MOT", 0}, {"BT.SPKV", 40}}), console) == 4 &&
+    check(fit::take_sysconf_remote(sysconf({{"IPL.LNG", 1}, {"BT.BAR", 1}, {"BT.SENS", 4}, {"BT.MOT", 0}, {"BT.SPKV", 40}}), console) == 4 &&
               console.sensor_bar_top && console.ir_sensitivity == 4 && !console.rumble && console.speaker_volume == 40,
           "a console's SYSCONF gives all four");
     fit::ConsoleSettings none;
-    check(fit::take_sysconf_remote(sysconf({{"BT.SENS", 9}, {"BT.SPKV", 200}}), none) == 0 && same(none, fit::ConsoleSettings{}),
+    check(fit::take_sysconf_remote(sysconf({{"IPL.LNG", 1}, {"BT.SENS", 9}, {"BT.SPKV", 200}}), none) == 0 && same(none, fit::ConsoleSettings{}),
           "values a console can't have are left");
-    std::string cut = sysconf({{"BT.BAR", 1}});
+    check(fit::take_sysconf_remote(sysconf({{"BT.BAR", 0}, {"BT.MOT", 0}, {"BT.SPKV", 0}}), none) == 0 && same(none, fit::ConsoleSettings{}),
+          "one an earlier version's game wrote, without a console's own settings, isn't read");
+    std::string cut = sysconf({{"IPL.LNG", 1}, {"BT.BAR", 1}});
     cut.pop_back();
     check(fit::take_sysconf_remote(cut, none) == 0 && fit::take_sysconf_remote("SCv0\xFF\xFF\xFF", none) == 0 &&
               fit::take_sysconf_remote("", none) == 0,

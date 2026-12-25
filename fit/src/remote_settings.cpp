@@ -49,6 +49,9 @@ bool number(std::string_view v, unsigned lo, unsigned hi, uint8_t& to) {
 
 unsigned take_sysconf_remote(std::string_view sysconf, ConsoleSettings& to) {
     uint32_t v = 0;
+    // A console's own has its language. One without it was written by a game of an earlier version of this
+    // port, from settings that were never loaded: its empty values muted the Wii Remote.
+    if (!sysconf_number(sysconf, "IPL.LNG", v)) return 0;
     unsigned taken = 0;
     if (sysconf_number(sysconf, "BT.BAR", v)) to.sensor_bar_top = v != 0, ++taken;
     if (sysconf_number(sysconf, "BT.SENS", v) && v >= 1 && v <= 5) to.ir_sensitivity = static_cast<uint8_t>(v), ++taken;

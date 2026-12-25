@@ -13,6 +13,13 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
+- Android: Undo of a saves import carries on past a file it can't put back, and a folder where a save belongs is left alone.
+- A frame no longer hangs now and then when the game changes a texture while it is being read.
+- Saves: a disk that fills up while a save is being finished is told to the game as a full console.
+- Sound: a buffer the game starts or changes is met on time even while the processor rests.
+- A crash while files are being written can no longer hang the program: the wait for them ends after its two seconds in any case.
+- Texture packs: Reload also finds newly added files with Dolphin's names (`tex1_...`).
+- Short timed waits of the game are no longer mistaken for idling. (It takes effect when the game is built again.)
 - Better together: this version takes over what the author's other recompilations had and this one lacked. For loading and saving:
   - The disc is read beside the game: a slow drive or a virus scanner no longer holds the picture and the sound while the game loads something in the background (`FIT_DVD_THREAD=0`: as before).
   - Saves reach the disk on a thread of their own, and the game goes on meanwhile; it is told the save is done only when it is (`FIT_SAVE_THREAD=0`: as before).
