@@ -33,6 +33,13 @@
             "dol"
           ]
         }
+      ],
+      "dumps": [
+        {
+          "name": "Wii Fit (USA) (En,Fr,Es) (Rev 1)",
+          "size": 4699979776,
+          "crc32": "ef29316c"
+        }
       ]
     },
     {
@@ -63,6 +70,13 @@
           "extensions": [
             "dol"
           ]
+        }
+      ],
+      "dumps": [
+        {
+          "name": "Wii Fit Plus (USA) (En,Fr,Es)",
+          "size": 4699979776,
+          "crc32": "3123d399"
         }
       ]
     },
@@ -505,6 +519,10 @@
         }
       ]
     }
+  ],
+  "saves": [
+    "{data}/wiifit/nand",
+    "{data}/wiifitplus/nand"
   ],
   "games": [
     {
