@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <chrono>
 #include <functional>
 
 #include "qilin/rt/file_worker.hpp"
@@ -26,6 +27,9 @@ inline void (*g_before_exit)() = nullptr;
 // The save the game is writing finished first, and none begun after (nand.cpp). False if it took
 // longer than 3 seconds.
 bool finish_saves();
+// The same for a crash or a fatal error, on whichever thread failed: `limit` at most, and no lock
+// waited for that the thread itself may hold.
+bool settle_saves(std::chrono::milliseconds limit);
 inline void before_exit() {
     finish_saves();  // (the game leaving or restarting ended the save thread in the middle of a close)
     if (g_before_exit) g_before_exit();

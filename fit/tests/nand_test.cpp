@@ -505,7 +505,8 @@ int main(int argc, char** argv) {
         check(call("NANDCreate", path) == 0 && call("NANDPrivateSafeOpenAsync", path, info, 3, buffer, 32, 123, block) == 0 &&
                   call("NANDWrite", info, buffer + 64, 8) == 8 && call("NANDSafeCloseAsync", info, 123, block) == 0,
               "a save as the program ends");
-        check(fit::finish_saves(), "is finished first");
+        check(fit::settle_saves(std::chrono::seconds(10)), "is finished first after a crash");
+        check(fit::finish_saves(), "and at the ordinary end");
         std::ifstream in(folder / "nand/title/00010000/52464e45/data/last.dat", std::ios::binary);
         check(std::string(std::istreambuf_iterator<char>(in), {}) == "the last", "and whole");
     }
