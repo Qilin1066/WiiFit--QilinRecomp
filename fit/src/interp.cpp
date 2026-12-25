@@ -265,6 +265,33 @@ void motion_at(const Motion& o, float t, float out[12]) {
     }
 }
 
+bool texture_turn(const float a[2][4], const float b[2][4], TextureTurn& out) {
+    // Made from a texture coordinate (S, T, 1, 1) alone; one made from a normal has a third column.
+    if (a[0][2] != 0 || a[1][2] != 0 || b[0][2] != 0 || b[1][2] != 0) return false;
+    const float det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+    if (!(std::fabs(det) > 1e-9f)) return false;
+    // What takes the older frame's coordinates to the newer's: a turn, or something else.
+    const float k = 1.0f / det;
+    const float c = (b[0][0] * a[1][1] - b[0][1] * a[1][0]) * k, s = (b[1][0] * a[1][1] - b[1][1] * a[1][0]) * k;
+    const float c1 = (b[1][1] * a[0][0] - b[1][0] * a[0][1]) * k, s1 = (b[0][0] * a[0][1] - b[0][1] * a[0][0]) * k;
+    if (!(std::fabs(c - c1) < 2e-3f && std::fabs(s - s1) < 2e-3f && std::fabs(c * c + s * s - 1) < 4e-3f)) return false;
+    if (!(c < 0.995f)) return false;  // under 6 degrees the entries do as well (and the point is ill known)
+    if (!(c > 0.5f)) return false;    // over 60 it may as well be one picture put for another, by a quarter turn or a half
+    out.angle = std::atan2(s, c);
+    const float x = b[0][3] - (c * a[0][3] - s * a[1][3]), y = b[1][3] - (s * a[0][3] + c * a[1][3]);
+    // The point p with p = turn(p) + (x, y).
+    const float d = 2 * (1 - c);
+    out.at[0] = ((1 - c) * x - s * y) / d, out.at[1] = (s * x + (1 - c) * y) / d;
+    return std::fabs(out.at[0]) < 2 && std::fabs(out.at[1]) < 2;  // (further off it is a scroll too, or a jump)
+}
+void texture_turned(const float a[2][4], const TextureTurn& turn, float t, float out[2][4]) {
+    const float c = std::cos(turn.angle * t), s = std::sin(turn.angle * t);
+    for (int k = 0; k < 4; ++k) {
+        const float x = a[0][k] - (k == 3 ? turn.at[0] : 0.0f), y = a[1][k] - (k == 3 ? turn.at[1] : 0.0f);
+        out[0][k] = c * x - s * y + (k == 3 ? turn.at[0] : 0.0f), out[1][k] = s * x + c * y + (k == 3 ? turn.at[1] : 0.0f);
+    }
+}
+
 void blend_matrix(const float a[12], const float b[12], float t, float out[12]) {
     Motion o{};
     motion_of(a, b, o);
@@ -398,7 +425,24 @@ void note_untagged(uint32_t lr) {
 // in the draw order), and both are better drawn where the newer frame has them.
 constexpr float kCutTurn = 0.9848078f;   // the quaternions' dot at a turn of 20 degrees
 constexpr float kCutStep = 1.0f / 256.0f;
+// A cut the camera's place and turn don't show: its field of view (either way) more than a quarter
+// wider or narrower in a tick, or its depth range more than twice or half as deep (a cut to another
+// shot from the same place, a zoom cut). Blended across, the pictures between swelled or shrank the
+// whole scene; a camera's own zoom moves them a few percent a tick. (Billy Hatcher's figures.)
+constexpr float kCutZoom = 1.25f, kCutDepth = 2.0f;
 constexpr float kJump = 1.0f / 128.0f;
+
+bool projection_jump(const gx::View& a, const gx::View& b) {
+    if (!a.has_projection || !b.has_projection) return false;
+    const auto apart = [](float x, float y, float most) {
+        const float r = x != 0 && y != 0 ? std::fabs(y / x) : 1.0f;
+        return std::isfinite(r) && (r > most || r * most < 1.0f);
+    };
+    const auto depth = [](const float* p) { return p[4] != 0 ? std::fabs(p[5] / p[4]) : 0.0f; };
+    const float da = depth(a.projection), db = depth(b.projection);
+    return apart(a.projection[0], b.projection[0], kCutZoom) || apart(a.projection[2], b.projection[2], kCutZoom) ||
+           (da > 0 && db > 0 && apart(da, db, kCutDepth));
+}
 
 bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
     counts_ = {};
@@ -461,7 +505,7 @@ bool Blender::pair(const gx::Frame& prev, const gx::Frame& cur) {
         const float dot = std::fabs(pa.q[0] * pb.q[0] + pa.q[1] * pb.q[1] + pa.q[2] * pb.q[2] + pa.q[3] * pb.q[3]);
         const bool rigid = pa.rigid && pb.rigid && std::fabs(pa.s[0] - 1) < 1e-2f && std::fabs(pb.s[0] - 1) < 1e-2f && pa.s[2] > 0 && pb.s[2] > 0;
         const bool cut = !rigid || dot < kCutTurn || (step > kCutStep * far_z && last_step_[v] >= 0 && step > 6.0f * last_step_[v]) ||
-                         (last_step_[v] < 0 && far_z > 0 && step > kCutStep * far_z);
+                         (last_step_[v] < 0 && far_z > 0 && step > kCutStep * far_z) || (!vp.flat && projection_jump(a, b));
         if (g_probe) {
             g_probe->far_sum += far_z, g_probe->far_max = std::max(g_probe->far_max, far_z), g_probe->step_max = std::max(g_probe->step_max, step);
             ++g_probe->view_step[far_z > 0 ? Probe::bucket(step / far_z) : 0];
@@ -637,13 +681,14 @@ void Blender::pair_textures(const gx::Frame& prev, const gx::Frame& cur) {
                 const uint32_t i = cur_tex_states_[c + n].state, j = prev_tex_states_[p + n].state;
                 if (!same_images(j, i)) continue;
                 TexBlend& tb = tex_.emplace_back();
-                tb.state = i, tb.groups = 0;
+                tb.state = i, tb.groups = 0, tb.turns = 0;
                 prev.states.read(j, offsetof(gx::State, posmtx) + sizeof(float[4]) * 30, tb.from, kTexBytes);
                 cur.states.read(i, offsetof(gx::State, posmtx) + sizeof(float[4]) * 30, to, kTexBytes);
                 for (unsigned g = 0; g < 10; ++g) {
                     if (std::memcmp(tb.from[3 * g], to[3 * g], 3 * sizeof(float[4])) == 0) continue;
                     bool jump = false;
                     for (unsigned r = 3 * g; r < 3 * g + 3; ++r) jump |= !(std::fabs(to[r][3] - tb.from[r][3]) <= kTextureJump);
+                    if (TextureTurn turn; texture_turn(tb.from + 3 * g, to + 3 * g, turn)) jump = false, tb.turns |= 1u << g;
                     if (jump) ++counts_.texture_snaps;
                     else tb.groups |= 1u << g, ++counts_.textures;
                 }
@@ -750,9 +795,12 @@ void Blender::states(const gx::Frame& cur, float phase, gx::State* out) {
         cur.states.read(tb.state, offsetof(gx::State, posmtx) + sizeof(float[4]) * 30, to, kTexBytes);
         float (*rows)[4] = out[tb.state].posmtx + 30;
         for (unsigned g = 0; g < 10; ++g)
-            if ((tb.groups >> g) & 1)
+            if ((tb.groups >> g) & 1) {
                 for (unsigned r = 3 * g; r < 3 * g + 3; ++r)
                     for (unsigned k = 0; k < 4; ++k) rows[r][k] = tb.from[r][k] + (to[r][k] - tb.from[r][k]) * t;
+                if (TextureTurn turn; ((tb.turns >> g) & 1) && texture_turn(tb.from + 3 * g, to + 3 * g, turn))
+                    texture_turned(tb.from + 3 * g, turn, t, rows + 3 * g);
+            }
     }
 }
 
@@ -771,13 +819,14 @@ void set_frame_rate(FrameRate rate, double display_hz) {
 }
 bool between_frames() {
     const FrameRate r = FrameRate(g_rate.load(std::memory_order_relaxed));
-    return supported() && (r == FrameRate::display || r == FrameRate::unlimited);
+    return supported() && (r == FrameRate::display || r == FrameRate::unlimited || r == FrameRate::custom);
 }
 bool unlimited() { return supported() && FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::unlimited; }
+bool custom() { return supported() && FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::custom; }
 double phase(uint64_t arrived_ns, uint64_t now_ns) {
     double p = now_ns > arrived_ns ? double(now_ns - arrived_ns) / kTickNs : 0.0;
-    if (FrameRate(g_rate.load(std::memory_order_relaxed)) == FrameRate::display) {
-        // A display at n times the game's rate (within half a percent): n even steps.
+    if (const FrameRate r = FrameRate(g_rate.load(std::memory_order_relaxed)); r == FrameRate::display || r == FrameRate::custom) {
+        // Presents at n times the game's rate (within half a percent): n even steps.
         const double per_tick = g_display_hz.load(std::memory_order_relaxed) * kTickNs / 1e9, n = std::round(per_tick);
         if (n >= 1 && std::fabs(per_tick - n) < 0.005 * n) p = std::ceil(p * n - 0.5) / n;
     }

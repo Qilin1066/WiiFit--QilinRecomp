@@ -31,6 +31,7 @@ PFN_vkGetInstanceProcAddr moltenvk_loader();  // moltenvk.cpp
 
 namespace {
 std::atomic<void (*)(const char*)> g_fatal{nullptr};
+std::atomic<bool> g_software{false};  // the processor draws (wait_fence)
 }  // namespace
 
 void set_fatal_handler(void (*handler)(const char* message)) { g_fatal.store(handler, std::memory_order_release); }
@@ -104,7 +105,8 @@ void wait_fence(VkDevice device, VkFence fence, const char* what) {
         }
         if (r != VK_TIMEOUT) check(r, what);
         if (waited + 1 == kSaid) say_line("Vulkan: the GPU hasn't finished %s in %u s (still waiting)", what, kSaid);
-        if (waited + 1 == kGiveUp)
+        // (A software renderer isn't hung, only slow: a big picture's pipelines take a weak processor longer.)
+        if (waited + 1 == kGiveUp && !g_software.load(std::memory_order_relaxed))
             die("Vulkan: the GPU hasn't finished %s in %u s: the graphics driver has hung, or a Vulkan layer of another "
                 "program's (an overlay or recorder: Steam's, OBS's, RivaTuner's...; the log lists them) holds the GPU. "
                 "Start the game again; if it happens again, close those programs or start the game with "
@@ -424,6 +426,10 @@ VkResult Gpu::open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, con
                       VK_API_VERSION_PATCH(loader));
         g.driver = text + numbers;
     }
+    g_software.store(g.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU, std::memory_order_relaxed);
+    if (g.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+        say_line("%s is a software renderer: the processor draws everything, slowly. The graphics card's own Vulkan 1.3 "
+                 "driver is missing: install the graphics card maker's", g.name.c_str());
     // (Said in the log and the menu, and why when it is here but can't be used: it was told to standard error only, as not here.)
     if (!g_preferred.empty() && g.name != g_preferred) {
         const std::string prefix = "\n  " + g_preferred + ": ", all = rejected + not_started;
@@ -444,13 +450,14 @@ VkResult Gpu::open_device(Gpu& g, std::span<const VkPhysicalDevice> refused, con
     qci.pQueuePriorities = &priority;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     for (const auto& r : kRequired13) f13.*r.f13 = VK_TRUE;
-    // The shaders' discard is SPIR-V's demote to a helper invocation (glslang's for Vulkan 1.3): a
-    // feature every 1.3 device has, but one to enable (VUID-VkShaderModuleCreateInfo-pCode-08740).
+    // The shaders' discard is SPIR-V's demote to a helper invocation, or its end (glslang's for Vulkan
+    // 1.3, SMAA's first pass among them): features every 1.3 device has, but ones to enable (VUID-VkShaderModuleCreateInfo-pCode-08740).
     {
         VkPhysicalDeviceVulkan13Features has13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &has13};
         vkGetPhysicalDeviceFeatures2(g.physical, &q);
         f13.shaderDemoteToHelperInvocation = has13.shaderDemoteToHelperInvocation;
+        f13.shaderTerminateInvocation = has13.shaderTerminateInvocation;
     }
     // Optional features: on where the device has them.
     VkPhysicalDeviceFeatures have{};

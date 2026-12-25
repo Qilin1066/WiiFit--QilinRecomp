@@ -318,6 +318,23 @@ void items_by_order() {
 }
 
 // The blend of two matrices: rotations as rotations (half a half turn stands a bar on end).
+// A cut the camera's place doesn't show: the field of view or the depth range jumping in a tick.
+void projection_cuts() {
+    gx::Frame prev, cur;
+    add_view(prev), add_view(cur);
+    const gx::View still = cur.views[0];
+    gx::View zoom = still, wider = still, own = still, deeper = still, none = still;
+    zoom.projection[0] *= 1.5f, zoom.projection[2] *= 1.5f;
+    wider.projection[0] /= 1.4f, wider.projection[2] /= 1.4f;
+    own.projection[0] *= 1.05f, own.projection[2] *= 1.05f;  // a camera's own few percent
+    deeper.projection[5] *= 3.0f;
+    check(interp::projection_jump(still, zoom) && interp::projection_jump(still, wider), "a zoom cut either way is a cut");
+    check(!interp::projection_jump(still, own) && !interp::projection_jump(still, still), "a camera's own zoom is not");
+    check(interp::projection_jump(still, deeper), "a depth range three times as deep is a cut");
+    none = zoom, none.has_projection = false;
+    check(!interp::projection_jump(still, none), "without a projection nothing is said");
+}
+
 void blend_maths() {
     const float a[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     const float c = std::cos(3.0f), s = std::sin(3.0f);  // about 172 degrees about z, 2 across
@@ -494,6 +511,43 @@ void still_frames() {
     check(camera.first && !camera.second, "still: the camera moving is blended");
 }
 
+// A texture that turns about its middle (a rotor, 36 degrees a tick): the same
+// texture turned part of the way, not one shrunk towards the middle; a scroll and a wrap as before.
+void turning_texture() {
+    const auto turned = [](float degrees, float m[2][4]) {  // the game's: about (0.5, 0.5), the texture twice as wide
+        const float a = degrees * 3.14159265f / 180, c = std::cos(a), s = std::sin(a);
+        const float r[2][4] = {{2 * c, -s, 0, 0.5f - c + 0.5f * s}, {2 * s, c, 0, 0.5f - s - 0.5f * c}};
+        std::memcpy(m, r, sizeof r);
+    };
+    float a[2][4], b[2][4], out[2][4], want[2][4];
+    bool kept = true;
+    for (const float from : {0.0f, 72.0f, 216.0f, 324.0f})
+        for (const float step : {12.0f, 36.0f, -36.0f}) {
+            turned(from, a), turned(from + step, b);
+            interp::TextureTurn turn{};
+            if (!interp::texture_turn(a, b, turn)) {
+                kept = false;
+                continue;
+            }
+            for (const float t : {0.0f, 0.25f, 0.5f, 1.0f}) {
+                interp::texture_turned(a, turn, t, out), turned(from + step * t, want);
+                for (int i = 0; i < 8; ++i) kept &= std::fabs(out[i / 4][i % 4] - want[i / 4][i % 4]) < 1e-4f;
+            }
+        }
+    check(kept, "a turning texture between frames is the same texture, turned part of the way");
+    interp::TextureTurn turn{};
+    turned(0, a), turned(0, b), b[0][3] += 0.1f;
+    check(!interp::texture_turn(a, b, turn), "a scroll is no turn");
+    turned(20, b), b[0][0] *= 1.2f;
+    check(!interp::texture_turn(a, b, turn), "nor is a turn that stretches");
+    turned(90, b);
+    check(!interp::texture_turn(a, b, turn), "nor a quarter turn at once (a picture put for another)");
+    turned(10, b), b[0][3] += 3;
+    check(!interp::texture_turn(a, b, turn), "nor a turn about a point far off (a scroll wrapping under it)");
+    turned(20, b), b[0][2] = 0.3f;
+    check(!interp::texture_turn(a, b, turn), "nor a matrix that takes a normal");
+}
+
 int main() {
     flat_layouts();
     widened_interpolation();
@@ -503,6 +557,8 @@ int main() {
     perspective_overlay();
     changed_texgen();
     skipped_frames();
+    projection_cuts();
+    turning_texture();
     blend_maths();
     items_by_order();
     callback_handoff();

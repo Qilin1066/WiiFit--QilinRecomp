@@ -44,17 +44,20 @@ namespace fit::interp {
 // Pictures between frames can be offered: the tagged matrix loader is in the
 // build (mtxtag::replacements() was given to the runtime).
 bool supported();
-// The frame-rate setting, with the display's refresh in Hz (0: not known).
+// The frame-rate setting, with the rate pictures are presented at in Hz (the display's refresh, or the
+// player's own number for custom; 0: not known).
 // original: every frame is shown as it comes, nothing is held back
 // and nothing blended. display and unlimited: the newest frame is held for
 // one tick while pictures blended from the one before towards it are
-// shown, one a refresh (display) or as fast as they draw (unlimited).
+// shown, one a refresh (display), as fast as they draw (unlimited) or so many a second (custom).
 void set_frame_rate(FrameRate rate, double display_hz);
-// display or unlimited is chosen (and supported): the main loop asks the
+// display, unlimited or custom is chosen (and supported): the main loop asks the
 // renderer for pictures between frames (Renderer::render_between).
 bool between_frames();
 // unlimited: present without waiting for the retrace.
 bool unlimited();
+// custom: so many pictures a second.
+bool custom();
 // The phase of the picture to present at `now_ns` (the time it will reach the
 // screen, as near as the caller knows), the newest frame having come at
 // `arrived_ns`: above 0, the frame before, up to 1, the newest frame itself,
@@ -63,6 +66,9 @@ bool unlimited();
 double phase(uint64_t arrived_ns, uint64_t now_ns);
 
 // ---- blending (renderer.cpp)
+
+// Whether a view's field of view or depth range jumps between two frames as only a cut does.
+bool projection_jump(const gx::View& a, const gx::View& b);
 
 // A model's matrix in two frames (three rows of four), taken apart so that what turns
 // between them keeps its size: a rotation, a scale and a translation, each blended alone.
@@ -78,6 +84,16 @@ struct Motion {
 };
 void motion_of(const float a[12], const float b[12], Motion& out);
 void motion_at(const Motion& motion, float t, float out[12]);
+
+// Two rows (S and T) of a texture matrix that turns the texture about a point (a rotor, a fan), as
+// that turn: entry by entry the texture shrinks towards the point between frames (by 5% at 36
+// degrees a tick) and its centre wanders.
+struct TextureTurn {
+    float angle;  // radians, the short way round
+    float at[2];  // the point that stays, in texture coordinates
+};
+bool texture_turn(const float a[2][4], const float b[2][4], TextureTurn& out);
+void texture_turned(const float a[2][4], const TextureTurn& turn, float t, float out[2][4]);
 
 class Blender {
 public:
@@ -117,6 +133,7 @@ private:
     // bindings must agree: an animated texture moves without borrowing another material's transform.
     struct TexBlend {
         uint32_t state, groups;  // groups: bit g, the matrix at row 30 + 3g
+        uint32_t turns;          // of groups: turned about a point (texture_turn)
         float from[30][4];
     };
     std::vector<TexBlend> tex_;
