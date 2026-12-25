@@ -55,6 +55,7 @@ uint64_t time_base() { return now; }
 void note_register_change(uint64_t) {}
 void note_deadline(uint64_t) {}
 uint32_t interrupt_mask() { return 0; }
+void raise_interrupt(uint32_t) {}  // (the audio interface's: not under test)
 bool call_interrupt_handler(rt::Cpu& c, uint32_t n) {
     if (n == 7) ++dsp_interrupts;
     ranges[0].write(c, 0xCC00500A, kInit | kDspEnable | kDspFlag, 2);  // acknowledged
