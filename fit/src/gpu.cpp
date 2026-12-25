@@ -28,6 +28,7 @@
 #include <atomic>
 #include <array>
 #include <cstdio>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -317,6 +318,20 @@ void pe_token(uint16_t token, bool interrupt) {
 // commands came from); the report names the GPU thread instead (rt::set_thread_role).
 thread_local bool tl_gpu_thread = false;
 Cpu* reported(Cpu& c) { return tl_gpu_thread ? nullptr : &c; }
+// A command the GPU can't follow, from the game's data (a bad pointer, a stale list): said once
+// for each kind and left out as a real GPU passes over it, where it stopped the game.
+void skipped(unsigned kind, const char* format, ...) QILIN_PRINTF(2, 3);
+void skipped(unsigned kind, const char* format, ...) {
+    static uint32_t said = 0;
+    if (said & (1u << kind)) return;
+    said |= 1u << kind;
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    rt::log("gx: %s (said once; left out)", text);
+}
 
 // A BP write is masked by the mask register (0xFE), which then resets.
 // (Kept apart from the register: a mask of 0 is "change nothing", which read as no mask, all bits.)
@@ -382,8 +397,10 @@ void call_display_list(Cpu& c, uint32_t address, uint32_t size, const uint8_t* c
     const uint32_t va = (address & 0x1FFFFFE0u) + 0x80000000u;
     size &= ~31u;
     const uint64_t end = uint64_t{va} + size;  // (in 32 bits, a size of 1.75 GB or more wrapped and passed)
-    if (!((va >= 0x80000000u && end <= 0x81800000u) || (va >= 0x90000000u && end <= 0x94000000u)))
-        rt::fatal(reported(c), "GX display list at %08X (%u bytes) is outside MEM1 and MEM2", address, size);
+    if (!((va >= 0x80000000u && end <= 0x81800000u) || (va >= 0x90000000u && end <= 0x94000000u))) {
+        skipped(1, "GX display list at %08X (%u bytes) is outside MEM1 and MEM2", address, size);
+        return;
+    }
     ++g_stats.display_lists;
     size_t used = 0;
     g_dl_address = va & 0x1FFFFFFFu, g_dl_size = size, g_dl_copied = copy != nullptr;
@@ -1244,6 +1261,10 @@ void write_reg(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
             if (v & 4) g_token_pending = g_token_raised = false;
             if (v & 8) g_finish_pending = g_finish_raised = false;
             g_pe[i] = static_cast<uint16_t>(v & 3);
+            // The interrupt is its status and its enable together: enabled while a token or a draw
+            // done waits, it is raised now (it was lost: only an event arriving enabled raised it).
+            if ((v & 1) && g_token_pending && !g_token_raised) g_token_raised = true, raise_interrupt(18);
+            if ((v & 2) && g_finish_pending && !g_finish_raised) g_finish_raised = true, raise_interrupt(19);
             return;
         }
         g_pe[i] = static_cast<uint16_t>(v);

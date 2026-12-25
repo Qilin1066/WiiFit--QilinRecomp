@@ -690,7 +690,13 @@ void post_interrupt(std::function<void(Cpu&)> work) {
 bool call_interrupt_handler(Cpu& c, uint32_t n) {
     if (g_mask & (0x80000000u >> n)) return false;
     const uint32_t h = g_handlers[n];
-    if (!h) rt::fatal(&c, "interrupt %u has no handler", n);
+    // None installed: the OS's dispatcher returns from it, the interrupt dropped (it stopped the
+    // game). Said once for each.
+    if (!h) {
+        static uint32_t said = 0;
+        if (!(said & (1u << n))) said |= 1u << n, rt::log("os: interrupt %u came with no handler installed: dropped, as the OS does", n);
+        return true;
+    }
     guest_callback(c, h, n, rt::peek32(0x800000D4u));
     return true;
 }
