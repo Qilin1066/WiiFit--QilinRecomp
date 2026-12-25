@@ -66,6 +66,21 @@ bool backup_name(const fs::path& path, int64_t* saved_at = nullptr) {
     return true;
 }
 
+// Older first, for two backup names (backup_name's): by the ticks and sequence, then the collision
+// suffix as a number (none, -2, ..., -10). Plain string order put "-000000-2.bak" before
+// "-000000.bak" ('-' before '.'), so a merged history's suffixed copy counted as the older and was
+// pruned first.
+bool backup_older(const fs::path& a, const fs::path& b) {
+    const fs::path fa = a.filename(), fb = b.filename();
+    const auto& x = fa.native();
+    const auto& y = fb.native();
+    const int head = x.compare(0, 27, y, 0, 27);
+    if (head != 0) return head < 0;
+    const size_t xs = x.size() - 31, ys = y.size() - 31;  // the suffixes' lengths (".bak" and the 27 before)
+    if (xs != ys) return xs < ys;
+    return x.compare(27, xs, y, 27, ys) < 0;
+}
+
 bool is_backup_entry(const fs::directory_entry& entry) {
     std::error_code ec;
     return backup_name(entry.path()) && fs::is_regular_file(entry.symlink_status(ec));
@@ -101,20 +116,39 @@ bool plain_path(const fs::path& root, const fs::path& relative) {
     }
     return true;
 }
-bool copy_flushed(const fs::path& from, const fs::path& to, std::string& error) {
+// `why`, if given: the system's error when the copy fails (a full disk, say).
+bool copy_flushed(const fs::path& from, const fs::path& to, std::string& error, std::error_code* why = nullptr) {
     std::error_code ec;
     fs::copy_file(from, to, fs::copy_options::none, ec);
-    if (ec) return fail(error, "cannot copy save", ec);
+    if (ec) {
+        const std::error_code copy_error = ec;
+        if (why) *why = copy_error;
+        fs::remove(to, ec);  // (a copy the disk ran out of room for, cut short)
+        return fail(error, "cannot copy save", copy_error);
+    }
     // The copy is this program's to flush, whatever the save's own permissions: a read-only save (or
     // backup) was copied read-only and couldn't be opened to flush, so it could be neither kept (nor
     // then deleted by the game) nor restored.
     fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, ec);
     FILE* f = qilin::rt::open_file(to, "r+b");
     if (!f) { fs::remove(to, ec); return fail(error, "cannot flush save copy"); }
+    errno = 0;
     bool ok = qilin::rt::sync_file(f);
     ok = std::fclose(f) == 0 && ok;
-    if (!ok) { fs::remove(to, ec); return fail(error, "save copy flush/close failed"); }
+    if (!ok) {
+        if (why) *why = std::error_code(errno ? errno : EIO, std::generic_category());
+        fs::remove(to, ec);
+        return fail(error, "save copy flush/close failed");
+    }
     return true;
+}
+// Whether a failed copy ran out of room on the disk.
+bool no_space(const std::error_code& ec) {
+    if (ec == std::errc::no_space_on_device) return true;
+#if defined(_WIN32)
+    if (ec.category() == std::system_category()) return ec.value() == ERROR_DISK_FULL || ec.value() == ERROR_HANDLE_DISK_FULL;
+#endif
+    return false;
 }
 bool backup_paths(const fs::path& folder, const fs::path& backup, fs::path& relative, fs::path& target, std::string& error, bool require_file = true) {
     const fs::path history = folder / "save-backups";
@@ -191,7 +225,8 @@ bool read_restore_backup(const fs::path& folder, const fs::path& request, fs::pa
 // thread): a copy chosen while a save pruned it was deleted after the prune had read that no
 // request named it, and the next start's restore failed with "backup is missing".
 std::mutex g_choice_lock;
-bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
+// `make_room`: the disk is full; the oldest copy goes too, while more than kKeep - 1 are kept.
+bool prune(const fs::path& folder, const fs::path& dir, std::string& error, bool make_room = false) {
     const std::lock_guard hold(g_choice_lock);
     std::error_code ec;
     // The copies past those kept (kKeep, kDays) go, as far as they can: the new copy is kept already,
@@ -202,7 +237,7 @@ bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
         if (is_backup_entry(*it)) backups.push_back(it->path());
     if (ec) { error.clear(); return true; }
-    std::sort(backups.begin(), backups.end());
+    std::sort(backups.begin(), backups.end(), backup_older);
     std::vector<bool> keep(backups.size());
     {
         std::set<int64_t> days;
@@ -231,7 +266,7 @@ bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
             }
         }
     }
-    if (std::count(keep.begin(), keep.end(), false) > 0) {
+    if (make_room || std::count(keep.begin(), keep.end(), false) > 0) {
         // A save can rotate history between selection and the next startup.
         // Keep both requests while they wait to be consumed.
         fs::path selected[2];
@@ -243,8 +278,12 @@ bool prune(const fs::path& folder, const fs::path& dir, std::string& error) {
         if (fs::is_regular_file(fs::symlink_status(applying, ec)))
             read_restore_backup(folder, applying, selected[1], ignored);
         for (size_t i = 0; i < backups.size(); ++i) {
-            if (!keep[i] && backups[i] != selected[0] && backups[i] != selected[1])
+            if (backups[i] == selected[0] || backups[i] == selected[1]) continue;
+            if (!keep[i]) {
                 fs::remove(backups[i], ec);
+            } else if (make_room && backups.size() - i >= kKeep) {  // (oldest first: one that would be kept)
+                make_room = !fs::remove(backups[i], ec);
+            }
         }
     }
     error.clear(); return true;
@@ -370,7 +409,7 @@ bool make_snapshot(const fs::path& nand, const fs::path& file, Snapshot& snapsho
     fs::path latest;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (!is_backup_entry(*it)) continue;
-        if (latest.empty() || it->path().filename() > latest.filename()) latest = it->path();
+        if (latest.empty() || backup_older(latest, it->path())) latest = it->path();
         int64_t stamp = 0;
         if (backup_name(it->path(), &stamp) && stamp < std::numeric_limits<int64_t>::max())
             ticks = std::max(ticks, static_cast<long long>(stamp + 1));
@@ -384,7 +423,16 @@ bool make_snapshot(const fs::path& nand, const fs::path& file, Snapshot& snapsho
     if (stage.empty()) return false;
     const SaveStage staged{std::move(stage)};
     const auto temporary = staged.directory / "save";
-    if (!copy_flushed(file, temporary, error)) return false;
+    std::error_code copy_error;
+    if (!copy_flushed(file, temporary, error, &copy_error)) {
+        // A disk too full for one more copy, with the copies kept before taking their room: the copy
+        // failed, and with it the save it was made for (a write isn't made without its copy). The
+        // oldest goes first, and it is tried again.
+        if (!no_space(copy_error)) return false;
+        std::string ignored;
+        prune(nand.parent_path(), dir, ignored, true);
+        if (!copy_flushed(file, temporary, error)) return false;
+    }
     for (unsigned sequence = 0; sequence <= 999999; ++sequence) {
         char name[32];
         std::snprintf(name, sizeof name, "%020lld-%06u.bak", ticks, sequence);
@@ -482,7 +530,7 @@ std::vector<SaveBackup> save_backups(const fs::path& folder) {
     std::sort(out.begin(), out.end(), [](const SaveBackup& a, const SaveBackup& b) {
         const auto a_name = a.file.filename();
         const auto b_name = b.file.filename();
-        return a_name == b_name ? a.file > b.file : a_name > b_name;
+        return a_name == b_name ? a.file > b.file : backup_older(b.file, a.file);
     });
     // Separate choices that have the same local time, including unknown dates.
     struct Position {
