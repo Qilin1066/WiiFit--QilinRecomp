@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "qilin/host/audio_band_limit.hpp"
 #include "qilin/host/audio_health.hpp"
 
 struct SDL_AudioStream;
@@ -432,6 +433,9 @@ private:
     AudioGain pause_ramp_;
     std::atomic<bool> pause_faded_{false};
     AudioTransitions transitions_;  // the gaps' edges ramped (feed)
+    // What a low-rate device can't play, taken out last (feed; under the stream's lock), and that device's rate.
+    AudioBandLimit band_limit_;
+    unsigned device_rate_ = 0;
     AudioGain gain_ramp_;           // gain_ on the samples (feed)
     bool discontinuity_ = false;    // the queue was trimmed: the next feed bridges it
     std::vector<int16_t> feeding_;  // the device thread's own
