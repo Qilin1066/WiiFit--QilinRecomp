@@ -63,6 +63,12 @@ std::string hex(uint64_t value) {
 }
 std::string num(uint64_t value) { return std::to_string(value); }
 
+// memcpy, but nothing for no bytes: an empty vector or span may have a null pointer, which memcpy
+// mustn't be given even then (damaged images give sizes of 0; the fuzz test found one).
+void copy_bytes(uint8_t* to, const uint8_t* from, size_t size) {
+    if (size) std::memcpy(to, from, size);
+}
+
 std::string_view method_name(uint32_t method) {
     switch (method) {
     case kNone: return "none";
@@ -279,7 +285,7 @@ Result<void> unpack(std::span<const uint8_t> in, std::span<uint8_t> out, uint64_
             generator.fill(out.data() + done, size);
         } else {
             if (in.size() - at < size) return fail("its RVZ-packed data ends early");
-            std::memcpy(out.data() + done, in.data() + at, size);
+            copy_bytes(out.data() + done, in.data() + at, size);
             at += size;
         }
         done += size;
@@ -376,7 +382,7 @@ struct Image::Impl {
         switch (method) {
         case kNone:
             n = std::min<size_t>(in.size(), out.size());
-            std::memcpy(out.data(), in.data(), *n);
+            copy_bytes(out.data(), in.data(), *n);
             break;
         case kBzip2: n = unbzip2(in, out); break;
         case kLzma: {
@@ -408,7 +414,7 @@ struct Image::Impl {
             at += 8;
             if (in.size() - at < size || offset > out.size() || size > out.size() - offset)
                 return fail("a purged chunk has a segment outside it");
-            std::memcpy(out.data() + offset, in.data() + at, size);
+            copy_bytes(out.data() + offset, in.data() + at, size);
             at += size;
         }
         return {};
@@ -483,7 +489,7 @@ struct Image::Impl {
             return out;
         }
         if (data.size() < g.size) return fail("a chunk holds " + num(data.size()) + " bytes, not " + num(g.size));
-        std::memcpy(out->data(), data.data(), g.size);
+        copy_bytes(out->data(), data.data(), g.size);
         return out;
     }
 
@@ -784,7 +790,7 @@ Result<void> Image::Impl::open_wia() {
         const uint64_t data_chunk = chunk_size / kWiiBlock * kWiiBlockData;
         for (uint32_t i = 0; i < n_parts; ++i) {
             uint8_t p[48] = {};
-            std::memcpy(p, part_bytes->data() + size_t{i} * part_size, std::min<size_t>(part_size, 48));
+            copy_bytes(p, part_bytes->data() + size_t{i} * part_size, std::min<size_t>(part_size, 48));
             const uint64_t first_sector = be32(p + 16);
             // Its partition: the one whose data starts at its first sector.
             size_t which = partitions.size();
