@@ -239,4 +239,4 @@ This is an unofficial fan project, not affiliated with or endorsed by Nintendo. 
 - **One runtime for two games:** what the games share (the RP engine, EGG, the SDK) is written once in `fit/`; what differs is data (`data/<disc ID>/`) and small per-game parts.
 - **Ground truth is Dolphin** running the original game.
 
-See [`docs/`](docs/) for the roadmap and the analysis notes.
+See [`docs/`](docs/) for the roadmap and the analysis notes. Before changing anything, read [docs/shared-lessons.md](docs/shared-lessons.md): how faults are found, how improvements are judged, and what each fault taught, for all 18 sister ports.
