@@ -262,6 +262,19 @@ VkShaderModule module(VkDevice dev, const uint32_t* code, size_t bytes) {
 // of the pipelines each, tens of MB, that nothing removed (a data folder was found holding twenty,
 // 570 MB). One copy of the game runs on a data folder at a time (main.cpp's lock), and a write
 // takes seconds: one an hour old is no running copy's.
+// Whether a name is one of those, whole: a player's own file beside the cache stays whatever it is called.
+bool is_cache_temporary(std::string_view name) {
+    for (const std::string_view prefix : {std::string_view(".qilin.tmp.cache."), std::string_view("pipelines.bin.tmp.")}) {
+        if (!name.starts_with(prefix)) continue;
+        const std::string_view rest = name.substr(prefix.size());
+        const size_t dot = rest.find('.');
+        if (dot == 0 || dot == rest.npos || dot + 1 == rest.size()) return false;
+        for (size_t k = 0; k < rest.size(); ++k)
+            if (k != dot && (rest[k] < '0' || rest[k] > '9')) return false;
+        return true;
+    }
+    return false;
+}
 void remove_stale_cache_temporaries(const std::filesystem::path& folder) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -270,7 +283,7 @@ void remove_stale_cache_temporaries(const std::filesystem::path& folder) {
     uintmax_t bytes = 0;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = qilin::utf8_path(it->path().filename());
-        if (!name.starts_with(".qilin.tmp.cache.") && !name.starts_with("pipelines.bin.tmp.")) continue;
+        if (!is_cache_temporary(name)) continue;
         std::error_code e;
         if (!it->is_regular_file(e) || e) continue;
         const auto written = it->last_write_time(e);
@@ -1469,10 +1482,27 @@ struct Renderer::Impl {
         if (specialize != Specialize::kOff) {
             cache_path = host::user_folder() / "pipelines.bin";
             remove_stale_cache_temporaries(host::user_folder());
-            if (FILE* f = rt::open_file(cache_path, "rb")) {
-                char buf[65536];
-                for (size_t n; data.size() <= (size_t(1) << 30) && (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
-                std::fclose(f);
+            const auto read = [&] {
+                data.clear();
+                if (FILE* f = rt::open_file(cache_path, "rb")) {
+                    char buf[65536];
+                    for (size_t n; data.size() <= (size_t(1) << 30) && (n = std::fread(buf, 1, sizeof buf, f)) > 0;) data.insert(data.end(), buf, buf + n);
+                    std::fclose(f);
+                }
+            };
+            read();
+            // Another card's: it stays for that one, and this one has a file of its own (a laptop's two, a
+            // card chosen in the menu: each change threw the other's away, and the first start's stutter
+            // came back). Another driver's of the same card is written over.
+            uint32_t header[4] = {};
+            const std::string_view there = host::cache_file::unsealed({data.data(), data.size()}).value_or(std::string_view{});
+            if (there.size() >= 32) std::memcpy(header, there.data(), sizeof header);
+            if (header[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                (header[2] != gpu.properties.vendorID || header[3] != gpu.properties.deviceID)) {
+                char own[48];
+                std::snprintf(own, sizeof own, "pipelines-%04x-%04x.bin", gpu.properties.vendorID, gpu.properties.deviceID);
+                cache_path = host::user_folder() / own;
+                read();
             }
         }
         // (Its hash first: a driver looks at the header alone, and one given damaged data may crash, at every start.)

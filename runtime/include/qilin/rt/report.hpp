@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <string>
 
 namespace qilin::rt {
 
@@ -56,6 +58,9 @@ void install_crash_handler();
 // Windows: a crash is also said in a box of this title (UTF-8, kept by the caller), unless what the
 // program says is being read (stderr a file, a pipe or a shared console).
 void set_crash_box(const char* title);
+// What an earlier run's log says it crashed of, from its last 64 KB ("": it didn't): for the next start
+// to say, where no box is shown.
+std::string crash_in_log(const std::filesystem::path& log);
 // The guest address a host pointer stands for, when it lies in the guest's
 // 4 GB address space (a host fault there is a guest pointer gone wrong).
 bool guest_address_of(const void* host, uint32_t& guest);

@@ -50,6 +50,7 @@ public final class SaveArchiveTest {
         put(phone.resolve("qilin/wiifitplus/wiifitplus.ini"), "touch=1");
         put(phone.resolve("qilin/wiifitplus/wiifitplus.log"), "log");
         put(phone.resolve("qilin/wiifitplus/pipelines.cache"), "cache");
+        put(phone.resolve("qilin/wiifitplus/pipelines-10de-2684.bin"), "cache");
         put(phone.resolve("qilin/wiifitplus/captures/shot.png"), "png");
         ByteArrayOutputStream exported = new ByteArrayOutputStream();
         SaveArchive.write(phone.resolve("qilin").toFile(), exported);
@@ -63,6 +64,7 @@ public final class SaveArchiveTest {
         check(read(other.resolve("qilin/miis/RFL_DB.dat")).equals("miis"), "the Miis come too");
         check(read(other.resolve("qilin/wiifitplus/keep.txt")).equals("kept"), "a file the zip doesn't hold is kept");
         check(!Files.exists(other.resolve("qilin/wiifitplus/wiifitplus.log")) && !Files.exists(other.resolve("qilin/wiifitplus/pipelines.cache"))
+                && !Files.exists(other.resolve("qilin/wiifitplus/pipelines-10de-2684.bin"))
               && !Files.exists(other.resolve("qilin/wiifitplus/captures")), "logs, the pipeline cache and captures are never exported");
         check(!Files.exists(other.resolve("qilin.restoring")), "no staging folder left behind");
         check(read(other.resolve("qilin.before-import/qilin/wiifitplus/nand/save.bin")).equals("older"), "the replaced save is kept");

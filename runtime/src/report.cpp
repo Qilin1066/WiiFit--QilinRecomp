@@ -6,6 +6,7 @@
 // thread waits for the first report to end the program.
 #include "qilin/rt/report.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <fstream>
 #include <new>
 #include <string>
 #include <thread>
@@ -125,6 +127,22 @@ void lifted_place(const void* code, char* out, size_t n) {
         std::snprintf(out, n, ", in the lifted code of guest function %08X (judged by the nearest lifted entry below)", f);
 }
 
+}  // namespace
+std::string crash_in_log(const std::filesystem::path& log) {
+    std::ifstream in(log, std::ios::binary);
+    if (!in || !in.seekg(0, std::ios::end)) return {};
+    const std::streamoff size = in.tellg();
+    if (size < 0) return {};
+    in.seekg(std::max<std::streamoff>(0, size - 65536));
+    std::string found;
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && line.back() == '\r') line.pop_back();
+        // "<program>: crashed: <what>" (system.cpp's report_crash)
+        if (const size_t at = line.find(": crashed: "); at != line.npos && line.find(' ') == at + 1) found = line.substr(at + 11);
+    }
+    return found;
+}
+namespace {
 #if defined(_WIN32)
 // The player told at once: started from Explorer, a shortcut or the Play .bat files, a crashed game
 // just vanished, its console with it. Not when somebody reads what the program says (the launcher, a

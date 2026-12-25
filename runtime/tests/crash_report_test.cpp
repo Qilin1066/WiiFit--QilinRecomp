@@ -86,14 +86,16 @@ int main(int argc, char** argv) {
             std::ifstream in(path, std::ios::binary);
             text.assign(std::istreambuf_iterator<char>(in), {});
         }
+        const bool told = rt::crash_in_log(path) == "the test's last words";  // (as the next start says it)
         std::error_code ec;
         std::filesystem::remove(path, ec);
         const size_t full = text.find("the log has reached 64 MiB");
         const bool ok = text.size() <= (size_t{64} << 20) + 4096 && full != std::string::npos &&
                         text.find("the log has reached", full + 1) == std::string::npos &&
                         text.find("crashed: the test's last words", full) != std::string::npos;
+        std::printf("%s a crash is found in the log\n", told ? "ok" : "FAIL");
         std::printf("%s the log stops at 64 MiB, said once, and a crash after it is still written (%zu bytes)\n", ok ? "ok" : "FAIL", text.size());
-        return ok ? 0 : 1;
+        return ok && told ? 0 : 1;
     }
     rt::install_crash_handler();
     rt::set_build("the test's build 1.2.3");  // (named in the report, the platform after it)

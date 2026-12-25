@@ -312,6 +312,36 @@ static bool read_legacy_preset(Settings& s, const std::string& name) {
     return true;
 }
 
+bool apply_preset(Settings& s, const std::string& name) {
+    if (!read_legacy_preset(s, name)) return false;
+    s.fsr3 = Fsr3::off, s.fsr3_frame_generation = false;
+    s.aspect_w = s.aspect_h = 0, s.aspect_auto = name == "desktop";
+    s.frame_rate = name == "desktop" ? FrameRate::display : FrameRate::original;
+    if (name != "desktop") s.draw_distance = 1, s.lod_bias = 0;
+    return true;
+}
+
+void default_picture(Settings& s) {
+    const Settings now = s, d = default_settings();
+    s = d;
+    // Everything that isn't the picture's, as it was.
+    s.enhanced_display = now.enhanced_display;
+    s.fullscreen = now.fullscreen, s.monitor = now.monitor, s.gpu = now.gpu, s.menu_size = now.menu_size, s.texture_dump = now.texture_dump;
+    s.window_width = now.window_width, s.window_height = now.window_height, s.window_x = now.window_x, s.window_y = now.window_y;
+    s.window_maximized = now.window_maximized, s.pause_unfocused = now.pause_unfocused;
+    s.controller1 = now.controller1, s.controller2 = now.controller2, s.controller3 = now.controller3, s.controller4 = now.controller4;
+    s.stick_threshold = now.stick_threshold, s.trigger_threshold = now.trigger_threshold, s.pointer_deadzone = now.pointer_deadzone;
+    s.rumble_strength = now.rumble_strength, s.volume = now.volume, s.mute_unfocused = now.mute_unfocused;
+    s.pause_on_disconnect = now.pause_on_disconnect, s.pause_asleep = now.pause_asleep;
+    s.sound_device = now.sound_device, s.sound_latency_ms = now.sound_latency_ms, s.rumble = now.rumble;
+    s.second_player = now.second_player, s.nunchuk = now.nunchuk, s.motion_controls = now.motion_controls, s.speaker = now.speaker;
+    s.board = now.board, s.board_weight = now.board_weight, s.board_motion = now.board_motion, s.jog_pace = now.jog_pace;
+    s.board_preset = now.board_preset, s.board_preset_auto = now.board_preset_auto;
+    for (unsigned c = 0; c < kControlCount; ++c) s.controls[c] = now.controls[c];
+    s.language = now.language, s.widescreen = now.widescreen, s.sound = now.sound;
+    s.save_allowed = now.save_allowed, s.first_start = now.first_start;
+}
+
 host::Picture picture_of(const Settings& s) {
     host::Picture p;
     p.scaling = s.scaling;
@@ -586,12 +616,21 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "frame_rate") {
                 unsigned pick = 0;
                 while (pick < 3 && v != kFrameRates[pick]) ++pick;
-                if (pick == 3) return fail("frame_rate is original, display or unlimited");
-                s.frame_rate = FrameRate(pick);
+                if (pick < 3) {
+                    s.frame_rate = FrameRate(pick);
+                } else {  // or a number of pictures a second (60 is the game's own)
+                    const bool digits = !v.empty() && v.size() <= 4 && std::all_of(v.begin(), v.end(), [](char ch) { return ch >= '0' && ch <= '9'; });
+                    const unsigned hz = digits ? unsigned(std::stoul(v)) : 0;
+                    if (hz == 60) s.frame_rate = FrameRate::original;
+                    else if (hz >= kFrameRateLeast && hz <= kFrameRateMost) s.frame_rate = FrameRate::custom, s.frame_rate_hz = hz;
+                    else return fail("frame_rate is original, display, unlimited or a number of pictures a second from 60 to " + std::to_string(kFrameRateMost));
+                }
             } else if (name == "gpu") {
                 s.gpu = value;
             } else if (name == "performance_overlay") {
                 if (!boolean(s.performance_overlay)) return false;
+            } else if (name == "menu_size") {
+                if (!number(s.menu_size, kMenuSizeLeast, kMenuSizeMost)) return false;
             } else if (name == "match_refresh") {
                 if (!boolean(s.match_refresh)) return false;
             } else if (name == "variable_refresh") {
@@ -626,7 +665,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
-                            "performance_overlay match_refresh variable_refresh texture_dump texture_load "
+                            "performance_overlay menu_size match_refresh variable_refresh texture_dump texture_load "
                             "window_width window_height window_x window_y window_maximized pause_unfocused)");
             }
             return true;
@@ -878,13 +917,16 @@ std::string settings_text(const Settings& s) {
         "low_latency = " + b(s.low_latency) + "\n"
         "# Pictures a second: original (the game's own 60, each shown as it comes), display (pictures drawn\n"
         "# between the game's frames, one for each refresh of a faster display) or unlimited (as fast as they\n"
-        "# draw, without vsync). The last two show the game one frame (17 ms) later, and moving things\n"
+        "# draw, without vsync) or a number of your own, 61 to 1000 (with vsync no more than the display's).\n"
+        "# All but original show the game one frame (17 ms) later, and moving things\n"
         "# between its frames may not all be placed right: see docs/enhancements.md.\n"
-        "frame_rate = " + kFrameRates[unsigned(s.frame_rate)] + "\n"
+        "frame_rate = " + (s.frame_rate == FrameRate::custom ? std::to_string(s.frame_rate_hz) : std::string(kFrameRates[unsigned(s.frame_rate)])) + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"
         "performance_overlay = " + b(s.performance_overlay) + "\n"
+        "# The settings menu's size, in percent (60 to 250).\n"
+        "menu_size = " + std::to_string(s.menu_size) + "\n"
         "# Fullscreen on a display whose refresh isn't a multiple of 60 Hz (75, 144, 165 Hz): switch to the\n"
         "# highest refresh at the same resolution that is (120 Hz on a 144 Hz monitor), so frames are even.\n"
         "match_refresh = " + b(s.match_refresh) + "\n"
@@ -1038,6 +1080,12 @@ std::map<std::string, std::string> setting_lines(const Settings& s) {
     }
     return out;
 }
+// Nothing in it, or zeros: the power went as it was written, or the disk lost it. (UTF-16 has zeros too, by twos.)
+bool damaged_text(std::string_view text) {
+    if (text.starts_with("\xff\xfe") || text.starts_with("\xfe\xff")) return false;
+    return text.find_first_not_of(" \t\r\n") == text.npos || text.find(std::string_view("\0\0\0\0", 4)) != text.npos;
+}
+std::filesystem::path beside(std::filesystem::path file, const char* ending) { return file += ending; }
 }  // namespace
 
 std::vector<std::string> changed_settings(const Settings& s) {
@@ -1118,7 +1166,25 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         Settings s;
         std::string error;
         seen(file, text);
+        // Damaged: every setting was at its default, the controls too. The file as the last good start
+        // read it instead (kept below), the damaged one beside it.
+        const std::filesystem::path last = beside(file, ".last");
+        if (std::string good; damaged_text(text)) {
+            bool none = false;
+            if (qilin::settings_io::read_text(last, good, none) && !damaged_text(good) && parse_settings(good, s, error)) {
+                if (!text.empty()) (void)qilin::rt::write_file_atomically(beside(file, ".damaged"), text);
+                (void)save_settings(folder, s);
+                qilin::rt::log("settings: %s was damaged (empty, or zeros): the last good start's are back", qilin::utf8_path(file).c_str());
+                if (problems) problems->push_back(qilin::utf8_path(file.filename()) + " was damaged: your settings are back as they were at the last good start.");
+                return s;
+            }
+            s = {}, error.clear();
+        }
         if (parse_settings(text, s, error)) {
+            if (std::string kept; !damaged_text(text)) {
+                bool none = false;
+                if (!qilin::settings_io::read_text(last, kept, none) || kept != text) (void)qilin::rt::write_file_atomically(last, text);
+            }
             qilin::rt::log("settings: read %s", qilin::utf8_path(file).c_str());
             return s;
         }

@@ -81,8 +81,11 @@ enum class Hud : uint8_t { edges, middle, stretched };
 enum class HudPlacement : uint8_t { original, custom };
 // Pictures a second: the game's own 60 (each frame shown as it comes), the
 // display's refresh rate, or as many as the computer draws. Above the game's
-// own they are pictures drawn between its frames (interp.hpp).
-enum class FrameRate : uint8_t { original, display, unlimited };
+// own they are pictures drawn between its frames (interp.hpp). custom: a number of the player's own.
+enum class FrameRate : uint8_t { original, display, unlimited, custom };
+inline constexpr unsigned kFrameRateLeast = 61, kFrameRateMost = 1000;  // custom's range
+// The settings menu's size, in percent of its own.
+inline constexpr unsigned kMenuSizeLeast = 60, kMenuSizeMost = 250;
 // AMD FSR 3 (docs/enhancements.md, C): the 3D scene smoothed over frames at the internal
 // resolution (native), or drawn 1.5, 1.7 or 2 times smaller and made whole (quality, balanced,
 // performance).
@@ -134,8 +137,10 @@ struct Settings {
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
     bool low_latency = true;          // with vsync: at most one frame waiting for the display
     FrameRate frame_rate = FrameRate::original;  // above 60: pictures between the game's frames (off by default)
+    unsigned frame_rate_hz = 120;     // custom: pictures a second (the file's frame_rate = 144)
     std::string gpu;                  // the graphics device's name (empty: the best one)
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
+    unsigned menu_size = 100;         // the settings menu and the notes over the picture, percent of their own size
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
     bool variable_refresh = false;    // a G-Sync/FreeSync/VRR display: no mode switch, no locking to the refresh
     bool texture_dump = false;        // texture packs: every texture the game draws saved to textures/dump in the data folder
@@ -194,6 +199,13 @@ struct Settings {
 
 Settings default_settings();
 void set_original_display(Settings& s, bool original);
+// The menu's presets: "low-end" (the console's resolution, shape and frame rate, nothing added: a weak
+// graphics card) or "desktop" (the screen's own resolution, shape and refresh, 16x filtering, 4x MSAA).
+// False: no such preset.
+bool apply_preset(Settings& s, const std::string& name);
+// The picture's settings (the Display page) as a new file has them. Kept: the window's place, full screen,
+// the display, the graphics device, the menu's size and the texture dump.
+void default_picture(Settings& s);
 // The picture as the display takes it.
 qilin::host::Picture picture_of(const Settings& s);
 // The console's own picture shape: 16:9 with [console] widescreen, else 4:3.

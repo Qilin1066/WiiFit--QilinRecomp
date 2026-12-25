@@ -6,6 +6,8 @@
 // and 14-bit indices into a palette in TMEM; CMPR as 2x2 DXT1-like blocks
 // with the console's own blends.
 #include "texture.hpp"
+
+#include "pack_names.hpp"
 #include "recorder.hpp"
 
 #include <algorithm>
@@ -732,7 +734,9 @@ struct PackFile {
     uintmax_t size = 0;
     bool operator==(const PackFile&) const = default;
 };
-using PackFiles = std::unordered_map<PackId, PackFile, PackIdHash>;
+struct PackFiles : std::unordered_map<PackId, PackFile, PackIdHash> {
+    bool foreign = false;  // some have the names of pack_names.hpp: textures are looked for by those too
+};
 
 // A replacement made ready: every level, the largest first.
 struct Replacement {
@@ -989,7 +993,9 @@ private:
             }
             if (!it->is_regular_file(entry_error)) continue;
             PackId id;
-            if (!parse_pack_name(utf8(it->path().filename()), id)) {
+            if (const std::string name = utf8(it->path().filename()); parse_foreign_pack_name(name, id)) {
+                files->foreign = true;
+            } else if (!parse_pack_name(name, id)) {
                 ++others;
                 continue;
             }
@@ -1148,7 +1154,13 @@ bool pack_texture(Texture& t, PackId& id, unsigned format, uint32_t address, con
     g_pack_hash_ns.fetch_add(now_ns() - t0, std::memory_order_relaxed);
     if (!g_packs.dump.empty() && kFormatNames[format]) dump_texture(t, id, format, address);
     if (!g_packs.files) return false;
-    const auto file = g_packs.files->find(id);
+    auto file = g_packs.files->find(id);
+    if (file == g_packs.files->end() && g_packs.files->foreign) {  // a pack's with the other names (pack_names.hpp)
+        const PackId other = foreign_pack_id(format, t.width, t.height, data, texture_bytes(format, t.width, t.height), palette, palette_bytes);
+        file = g_packs.files->find(other);
+        if (file == g_packs.files->end()) file = g_packs.files->find(foreign_any_palette(other));
+        if (file != g_packs.files->end()) id = file->first;
+    }
     if (file == g_packs.files->end()) return false;
     if (const auto r = g_packs.ready.find(id); r != g_packs.ready.end()) {
         if (r->second.rgba.empty()) return false;  // (its file couldn't be read: the game's own)
@@ -1505,6 +1517,24 @@ static int32_t texture_lookup(const uint32_t*, unsigned, Frame& frame, uint32_t&
     return g_cache[key].id;
 }
 
+// The copies kept are bounded too: a game that copies to a new address every frame, and never over the old
+// ones, kept a picture on the graphics card for each, without end. Past kMaxCopies, the least recently drawn
+// of those not drawn in the last two frames go.
+static constexpr size_t kMaxCopies = 1024;
+static void bound_copies(Frame& frame, uint32_t keep) {
+    if (g_copies.size() <= kMaxCopies) return;
+    std::vector<std::pair<uint64_t, uint32_t>> old;  // when last drawn, and where
+    for (const auto& [at, copy] : g_copies)
+        if (at != keep && copy.used + 2 < g_frame) old.emplace_back(copy.used, at);
+    std::sort(old.begin(), old.end());
+    for (const auto& [used, at] : old) {
+        if (g_copies.size() <= kMaxCopies / 4 * 3) break;
+        const auto it = g_copies.find(at);
+        frame.released.push_back(it->second.id);
+        g_copies.erase(it);
+    }
+}
+
 int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t format, Frame& frame) {
     forget_memo();
     // On the console a copy writes its texels over whatever was there, older copies too: one made
@@ -1527,7 +1557,9 @@ int32_t texture_from_copy(uint32_t address, uint32_t w, uint32_t h, uint32_t for
     auto& e = g_copies[at];
     if (e.id) frame.released.push_back(e.id);
     e = {g_next_id++, w, h, copy_bits(format), ram_hash(address, w, h, copy_bits(format)), g_frame};
-    return e.id;
+    const int32_t id = e.id;
+    bound_copies(frame, at);
+    return id;
 }
 
 void textures_invalidated() {

@@ -21,8 +21,15 @@ struct ConsoleSettings {
 // Before the game starts (and the menu may change them while it runs).
 void set_console_settings(const ConsoleSettings& settings);
 const ConsoleSettings& console_settings();
+// The Wii Remote's settings a Wii keeps in its SYSCONF (the sensor bar's place, the IR sensitivity,
+// rumble, the speaker's volume): from <data folder>/wii-remote.txt, which the player may edit, over a
+// console's own SYSCONF in <data folder>/nand/shared2/sys, over the Wii Menu's defaults. Read once, by
+// set_console.
+void load_wii_remote_settings();
+// As they are now (console_settings()), written to wii-remote.txt.
+void save_wii_remote_settings();
 // WPADSaveConfig's (wpad.cpp): the remote's speaker volume (to 127) and rumble, as WPAD writes them
-// into SYSCONF; the other settings are left as they are.
+// into SYSCONF; kept in wii-remote.txt when they change, the other settings left as they are.
 void save_wpad_settings(uint8_t speaker_volume, bool rumble);
 
 // SYSCONF's MPLS.MOVIE (Wii Sports Resort): whether the MotionPlus

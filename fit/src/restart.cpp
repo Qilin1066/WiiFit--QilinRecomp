@@ -2,6 +2,7 @@
 // process with the original command line replaces this one. The game's state,
 // threads, window and sound go with the old process; saves are already on disk
 // (NAND writes are synchronous).
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -84,6 +85,39 @@ void restart_program() {
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     std::wstring line = GetCommandLineW();
+    // The program by its own file, not by the command line's first word: that is limited to MAX_PATH, so
+    // a game in a deep folder started (the launcher names it with \\?\) and its first reset failed.
+    std::wstring self(32768, L'\0');
+    const DWORD self_length = GetModuleFileNameW(nullptr, self.data(), DWORD(self.size()));
+    self.resize(self_length < self.size() ? self_length : 0);
+    if (self.size() >= MAX_PATH && !self.starts_with(L"\\\\?\\"))
+        self = self.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + self.substr(2) : L"\\\\?\\" + self;
+    // The same output as this process: the launcher keeps the game's in run.log, and everything after a
+    // reset, its last error too, was lost. Only those handles are passed on.
+    const HANDLE standard[3] = {GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)};
+    std::vector<HANDLE> pass_on;
+    for (const HANDLE h : standard)
+        if (h && h != INVALID_HANDLE_VALUE && std::find(pass_on.begin(), pass_on.end(), h) == pass_on.end() &&
+            SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
+            pass_on.push_back(h);
+    STARTUPINFOEXW with{};
+    with.StartupInfo.cb = sizeof with;
+    with.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    with.StartupInfo.hStdInput = standard[0], with.StartupInfo.hStdOutput = standard[1], with.StartupInfo.hStdError = standard[2];
+    std::vector<unsigned char> attributes;
+    if (!pass_on.empty()) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        attributes.resize(size);
+        auto* const list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if (size && InitializeProcThreadAttributeList(list, 1, 0, &size)) {
+            if (UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass_on.data(),
+                                          pass_on.size() * sizeof(HANDLE), nullptr, nullptr))
+                with.lpAttributeList = list;
+            else
+                DeleteProcThreadAttributeList(list);
+        }
+    }
     // The data folder's lock goes first: the new process starts before this one ends, and
     // waits for the lock (main.cpp).
     if (g_before_restart) g_before_restart();
@@ -91,7 +125,14 @@ void restart_program() {
     // among them, were lost (and the new copy renames that log to .old.log as it starts).
     qilin::rt::flush_log();
     std::fflush(nullptr);
-    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+    const wchar_t* const program = self.empty() ? nullptr : self.c_str();
+    std::wstring again = line;  // (CreateProcessW may write into the line it is given)
+    // (Without the output where it can't be passed on: a game that starts again and isn't logged is
+    // better than one that doesn't.)
+    const bool started = (with.lpAttributeList && CreateProcessW(program, line.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+                                                                 nullptr, nullptr, &with.StartupInfo, &pi)) ||
+                         CreateProcessW(program, again.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    if (!started)
         qilin::rt::fatal(nullptr, "reset: cannot start the program again (error %lu)", GetLastError());
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

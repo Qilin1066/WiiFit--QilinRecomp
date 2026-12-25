@@ -379,7 +379,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp
+                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp host/src/screen_watch.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
     target_include_directories(qilin_host PUBLIC host/include host/src/fsr3 PRIVATE runtime/include ${QILIN_POST_SOURCES})  # (qilin/path.hpp)
@@ -438,7 +438,7 @@ if(QILIN_HOST)
     # The game's renderer end to end, without the game: GX register writes through
     # the recorder and renderer, the frame read back (skipped without Vulkan 1.3).
     add_executable(fit_render_test fit/tests/render_test.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/texture.cpp
-                   fit/src/renderer.cpp fit/src/interp.cpp fit/src/priority.cpp)
+                   fit/src/pack_names.cpp fit/src/renderer.cpp fit/src/interp.cpp fit/src/priority.cpp)
     target_include_directories(fit_render_test PRIVATE fit/src)
     target_link_libraries(fit_render_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(fit_render_test)
@@ -671,7 +671,7 @@ add_test(NAME fit_settings_test COMMAND fit_settings_test)
 # (The recorder's texture packs read and write PNG files through the host layer.)
 if(TARGET qilin_host)
     add_executable(fit_enhance_test fit/tests/enhance_test.cpp fit/src/recorder.cpp fit/src/hud.cpp
-                   fit/src/enhance.cpp fit/src/texture.cpp fit/src/priority.cpp)
+                   fit/src/enhance.cpp fit/src/texture.cpp fit/src/pack_names.cpp fit/src/priority.cpp)
     target_include_directories(fit_enhance_test PRIVATE fit/src host/include)
     target_link_libraries(fit_enhance_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(fit_enhance_test)
@@ -759,7 +759,7 @@ endif()
 # links it with its own lifted code and fit_game_<exe>, the one small file
 # that says which game it is (fit/games/select.cpp, -DFIT_GAME=<name>).
 set(fit_runtime_sources fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/main.cpp fit/src/boot.cpp fit/src/os.cpp fit/src/nwc24.cpp fit/src/dvd.cpp fit/src/vi.cpp
-    fit/src/threads.cpp fit/src/sc.cpp fit/src/gpu.cpp fit/src/video.cpp fit/src/wpad.cpp fit/src/nand.cpp fit/src/hw.cpp fit/src/dsp.cpp
+    fit/src/threads.cpp fit/src/sc.cpp fit/src/remote_settings.cpp fit/src/pack_names.cpp fit/src/gpu.cpp fit/src/video.cpp fit/src/wpad.cpp fit/src/nand.cpp fit/src/hw.cpp fit/src/dsp.cpp
     fit/src/ax.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/enhance.cpp fit/src/interp.cpp fit/src/mtxtag.cpp fit/src/texture.cpp
     fit/src/renderer.cpp fit/src/settings.cpp fit/src/restart.cpp fit/src/profile.cpp fit/src/menu.cpp fit/src/mii_editor.cpp fit/src/priority.cpp
     fit/src/motion.cpp fit/src/controls.cpp fit/src/rom_font.cpp fit/src/exec.cpp fit/src/board.cpp fit/src/sdk_fit.cpp)
@@ -925,7 +925,20 @@ function(fit_game exe description id title lift_files dol_variable)
     endif()
     message(STATUS "${title}: ${exe} is built from ${dol}")
 endfunction()
-set(QILIN_MSVC_MP 6 CACHE STRING "Files of a game MSVC compiles at once (/MP<n>)")
+# At most 6, no more than the processor's threads, nor than the memory holds at 1 GB each beside about 3 GB
+# for Windows and Visual Studio: with a fixed 6 a computer with 8 GB ran out before the game was built.
+cmake_host_system_information(RESULT qilin_memory_mb QUERY TOTAL_PHYSICAL_MEMORY)
+cmake_host_system_information(RESULT qilin_threads QUERY NUMBER_OF_LOGICAL_CORES)
+math(EXPR qilin_mp "(${qilin_memory_mb} - 3000) / 1000")
+foreach(most IN ITEMS 6 ${qilin_threads})
+    if(qilin_mp GREATER most)
+        set(qilin_mp ${most})
+    endif()
+endforeach()
+if(qilin_mp LESS 1)
+    set(qilin_mp 1)
+endif()
+set(QILIN_MSVC_MP ${qilin_mp} CACHE STRING "Files of a game MSVC compiles at once (/MP<n>)")
 foreach(exe IN LISTS fit_games)
     fit_game(${exe} ${fit_game_${exe}_args})
     # With the player's main.dol: the SDK found by its shape there is the table's, exactly (qilin sdk).
@@ -985,6 +998,20 @@ add_test(NAME fit_nand_test COMMAND fit_nand_test)
 add_test(NAME fit_nand_test_sleeping COMMAND fit_nand_test sleep)
 add_test(NAME fit_nand_test_in_place COMMAND fit_nand_test)
 set_tests_properties(fit_nand_test_in_place PROPERTIES ENVIRONMENT "FIT_SAVE_THREAD=0")
+
+# The Wii Remote settings kept in wii-remote.txt, or read from a console's SYSCONF.
+add_executable(fit_remote_settings_test fit/tests/remote_settings_test.cpp fit/src/remote_settings.cpp)
+target_include_directories(fit_remote_settings_test PRIVATE fit/src)
+target_link_libraries(fit_remote_settings_test PRIVATE qilin_warnings)
+qilin_tool(fit_remote_settings_test)
+add_test(NAME fit_remote_settings_test COMMAND fit_remote_settings_test)
+
+# The names of texture packs made for Dolphin.
+add_executable(fit_pack_names_test fit/tests/pack_names_test.cpp fit/src/pack_names.cpp)
+target_include_directories(fit_pack_names_test PRIVATE fit/src host/include runtime/include)
+target_link_libraries(fit_pack_names_test PRIVATE qilin_warnings)
+qilin_tool(fit_pack_names_test)
+add_test(NAME fit_pack_names_test COMMAND fit_pack_names_test)
 
 # Which description a lifted build gets (fit/games/all.cpp, game.hpp's choose_game), and the regions.
 add_executable(fit_game_choice_test fit/tests/game_choice_test.cpp)

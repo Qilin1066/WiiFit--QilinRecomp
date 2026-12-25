@@ -80,6 +80,8 @@ public:
     bool in_background() const;
     void set_input_thresholds(unsigned stick, unsigned trigger, unsigned pointer);
     void set_rumble_strength(unsigned percent);
+    // Every controller shaken for half a second at that strength, now: the menu's "Try it".
+    void try_rumble(unsigned percent);
     uint32_t pad_buttons(int place) const;
     // That controller's right stick (as right_stick, which is whichever controller's is pushed furthest).
     void pad_right_stick(int place, float& x, float& y) const;

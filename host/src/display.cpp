@@ -2045,6 +2045,10 @@ void Display::set_rumble_strength(unsigned percent) {
     percent = std::min(percent, 100u);
     if (percent != impl_->rumble_strength) { rumble(false); impl_->rumble_strength = percent; }
 }
+void Display::try_rumble(unsigned percent) {
+    const auto strength = static_cast<Uint16>(65535u * std::min(percent, 100u) / 100u);
+    for (const auto& pad : impl_->pads) SDL_RumbleGamepad(pad.pad, strength, strength, 500);
+}
 uint32_t Display::pad_buttons(int place) const {
     const Impl::Pad* p = impl_->pad_at(place);
     return p ? p->buttons : 0;

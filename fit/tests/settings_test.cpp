@@ -38,6 +38,7 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.window_width != b.window_width || a.window_height != b.window_height ||
         a.window_x != b.window_x || a.window_y != b.window_y || a.window_maximized != b.window_maximized || a.pause_unfocused != b.pause_unfocused ||
         a.pause_on_disconnect != b.pause_on_disconnect || a.pause_asleep != b.pause_asleep || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
+        (a.frame_rate == fit::FrameRate::custom && a.frame_rate_hz != b.frame_rate_hz) || a.menu_size != b.menu_size ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
         a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace || a.board_preset != b.board_preset ||
         a.board_preset_auto != b.board_preset_auto)
@@ -328,7 +329,7 @@ int main() {
         s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = false;
         s.hud_placement = fit::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
         s.aspect_w = 64, s.aspect_h = 27, s.hud = fit::Hud::middle, s.frame_rate = fit::FrameRate::unlimited;
-        s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true;
+        s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true, s.menu_size = 140;
         s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
         s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190, s.board_preset = 6, s.board_preset_auto = false;
@@ -385,8 +386,32 @@ int main() {
         check(d.frame_rate == fit::FrameRate::original, "the game's own frame rate by default");
         check(fit::parse_settings("[display]\nframe_rate = display\n", s, e) && s.frame_rate == fit::FrameRate::display,
               "frame_rate display");
-        check(error_of("[display]\nframe_rate = 120\n").find("frame_rate is original, display or unlimited") != std::string::npos,
-              "a frame rate that isn't one");
+        fit::Settings back;
+        check(fit::parse_settings("[display]\nframe_rate = 144\n", s, e) && s.frame_rate == fit::FrameRate::custom && s.frame_rate_hz == 144 &&
+                  fit::parse_settings(fit::settings_text(s), back, e) && same(back, s),
+              "a frame rate of one's own, and it reads back");
+        check(fit::parse_settings("[display]\nframe_rate = 60\n", s, e) && s.frame_rate == fit::FrameRate::original, "60 is the game's own");
+        for (const char* bad : {"59", "1001", "fast", "-5", ""})
+            check(error_of(std::string("[display]\nframe_rate = ") + bad + "\n").find("frame_rate is original, display, unlimited or") != std::string::npos,
+                  "a frame rate that isn't one");
+        check(error_of("[display]\nmenu_size = 300\n").find("from 60 to 250") != std::string::npos, "a menu size out of range");
+    }
+    {
+        // The menu's presets, and its "Picture settings back to the defaults".
+        fit::Settings s = d;
+        s.scale = 4, s.msaa = 8, s.frame_rate = fit::FrameRate::unlimited, s.aspect_auto = true, s.volume = 30, s.gpu = "A card";
+        check(fit::apply_preset(s, "low-end") && s.scale == 1 && s.msaa == 1 && s.frame_rate == fit::FrameRate::original && !s.aspect_auto &&
+                  s.true_color && s.volume == 30,
+              "low-end: the console's picture, the rest left");
+        check(fit::apply_preset(s, "desktop") && s.scale == 0 && s.msaa == 4 && s.frame_rate == fit::FrameRate::display && s.aspect_auto,
+              "desktop: the screen's");
+        check(!fit::apply_preset(s, "none"), "no such preset");
+        s.menu_size = 150, s.fullscreen = true, s.window_x = 12, s.jog_pace = 200, s.language = 3, s.controls[fit::kCtlOne].clear();
+        fit::Settings kept = d;
+        kept.menu_size = 150, kept.fullscreen = true, kept.window_x = 12, kept.jog_pace = 200, kept.language = 3, kept.volume = 30, kept.gpu = "A card";
+        kept.controls[fit::kCtlOne].clear();
+        fit::default_picture(s);
+        check(same(s, kept), "the picture's settings back to the defaults, everything else kept");
     }
     {
         // SMAA and FSR 1 (from Billy Hatcher's): off by default and in the original preset, the display told.
@@ -650,6 +675,15 @@ int main() {
                   return fit::parse_settings(std::string(std::istreambuf_iterator<char>(in), {}), reread, e) && same(reread, kept);
               }(),
               "and wiifit.ini is written back clean");
+        // A file the power cut left empty or full of zeros: the last good start's settings are back.
+        for (const std::string& lost : {std::string{}, std::string(300, '\0')}) {
+            check(same(fit::load_settings(dir), kept) && std::filesystem::exists(dir / "wiifit.ini.last"), "a good start keeps a copy of the settings");
+            { std::ofstream(dir / "wiifit.ini", std::ios::binary) << lost; }
+            problems.clear();
+            check(same(fit::load_settings(dir, &problems), kept) && problems.size() == 1, "a damaged settings file: the last good one is back, and said");
+            check(same(fit::load_settings(dir), kept) && std::filesystem::exists(dir / "wiifit.ini.damaged") == !lost.empty(),
+                  "in the file too, the damaged one kept unless it was empty");
+        }
         // A folder nothing can be written in (here: "inside" a file): the defaults, and the game goes on.
         { std::ofstream(dir / "not-a-folder") << "x"; }
         problems.clear();

@@ -26,6 +26,7 @@
 #include "mii_editor.hpp"
 #include "os.hpp"
 #include "save_history.hpp"
+#include "sc.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/host/image.hpp"
@@ -99,18 +100,19 @@ float menu_scale(SDL_Window* window) {
 #endif
     return dpi;
 }// The style at that scale, made again from the start (ScaleAllSizes multiplies what is there).
-void scale_style(float dpi) {
+void scale_style(float dpi, unsigned percent) {
+    const float own = 1.25f * float(percent) / 100.0f;
     ImGuiStyle style;
     ImGui::StyleColorsDark(&style);
-    style.ScaleAllSizes(1.25f * dpi);
-    style.FontScaleMain = 1.25f;
+    style.ScaleAllSizes(own * dpi);
+    style.FontScaleMain = own;
     style.FontScaleDpi = dpi;
     ImGui::GetStyle() = style;
 }
 // Again when the window has moved to a display with another scale (the menu's own Display
 // choice, a drag), or its display's scale was changed: the menu was left at the first one's.
-void follow_scale(SDL_Window* window, float& dpi) {
-    if (const float now = menu_scale(window); now != dpi) dpi = now, scale_style(now);
+void follow_scale(SDL_Window* window, float& dpi, unsigned& size, unsigned wanted) {
+    if (const float now = menu_scale(window); now != dpi || size != wanted) dpi = now, size = wanted, scale_style(now, wanted);
 }
 
 // A binding as the menu shows it, a key as the keyboard's layout labels it: the settings keep SDL's
@@ -141,7 +143,8 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     dpi_ = menu_scale(window);
-    scale_style(dpi_);
+    size_ = s_.menu_size;
+    scale_style(dpi_, size_);
 
     sdl_backend_ = ImGui_ImplSDL3_InitForVulkan(window);
     // Every controller works the menu, not only the first one SDL lists
@@ -496,7 +499,7 @@ void Menu::tick() {
         }
     }
     if (open_) {
-        follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_);
+        follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_, size_, s_.menu_size);
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         if (!display_.focused() || peek_ || preview_input_.waiting())
@@ -519,7 +522,7 @@ void Menu::tick() {
     no_controls_ = display_.controllers().empty() && !SDL_HasKeyboard();
 #endif
     if (hint_ || banner || no_controls_ || s_.performance_overlay) {
-        follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_);
+        follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_, size_, s_.menu_size);
         ImGui_ImplVulkan_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         if (!display_.focused() || peek_ || preview_input_.waiting())
@@ -913,6 +916,8 @@ void Menu::controls_page() {
     percent("Trigger press threshold", s_.trigger_threshold, 5, 95);
     percent("Pointer dead zone", s_.pointer_deadzone, 0, 95);
     percent("Rumble strength", s_.rumble_strength, 0, 100);
+    ImGui::SameLine();
+    if (ImGui::Button("Try it")) display_.try_rumble(s_.rumble_strength);
     percent("Playback volume", s_.volume, 0, 100);
     ImGui::Checkbox("Mute when unfocused", &s_.mute_unfocused);
     ImGui::Checkbox("Pause when a playing controller is disconnected", &s_.pause_on_disconnect);
@@ -1102,12 +1107,14 @@ void Menu::controls_page() {
         ImGui::EndTable();
     }
     if (!note_.empty()) ImGui::TextUnformatted(note_.c_str());
-    if (ImGui::Button("Back to the defaults")) {
+    // Asked first: one press put every control back, with no way to undo it.
+    if (ImGui::Button("Back to the defaults")) ask_controls_ = true;
+    defaults_popup("Controls back to the defaults?", "Put every control back to its default inputs? The ones you set are lost.", ask_controls_, [&] {
         const Settings d = default_settings();
         for (unsigned c = 0; c < kControlCount; ++c) s_.controls[c] = d.controls[c];
         controls_changed_ = true;
         note_.clear();
-    }
+    });
     ImGui::TextDisabled("%s", s_.board == 1 ? "The right stick turns the Wii Remote (MotionPlus gyro); player one's left stick leans the simulated "
                                         "board (the other players' is the Nunchuk's). "
                                       : "The right stick turns the Wii Remote (MotionPlus gyro); the left stick is the Nunchuk's. ");
@@ -1125,6 +1132,21 @@ void Menu::controls_page() {
 #endif
 }
 
+void Menu::defaults_popup(const char* title, const char* question, bool& asked, const std::function<void()>& back) {
+    if (std::exchange(asked, false)) ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) return;
+    ImGui::TextUnformatted(question);
+    if (ImGui::Button("Keep mine")) ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();
+    ImGui::SameLine();
+    if (ImGui::Button("Back to the defaults##yes")) {
+        back();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void Menu::display_page() {
     bool original = bool(s_.enhanced_display);
     if (ImGui::Checkbox("Original", &original)) set_original_display(s_, original);
@@ -1136,6 +1158,13 @@ void Menu::display_page() {
             ImGui::TextDisabled("The internal resolution stays at %ux until the next start: Original's 1x is used from then.", running_scale_);
         return;
     }
+    ImGui::TextUnformatted("Presets:");
+    ImGui::SameLine();
+    if (ImGui::Button("Low-end")) apply_preset(s_, "low-end");
+    ImGui::SameLine();
+    if (ImGui::Button("Desktop")) apply_preset(s_, "desktop");
+    ImGui::TextDisabled("Low-end, for a weak graphics card: the console's resolution, shape and frame rate. Desktop: the screen's resolution, "
+                        "shape and refresh, 16x filtering, 4x MSAA.");
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the whole screen, always
     ImGui::SeparatorText("Window");
     bool full = display_.fullscreen();
@@ -1257,11 +1286,16 @@ void Menu::display_page() {
     ImGui::Checkbox("Vsync", &s_.vsync);
     {
         // Pictures between the game's frames (interp.hpp), as Mario Kart's menu has them.
-        static constexpr const char* kRates[] = {"60 (original)", "The display's refresh rate", "Unlimited"};
+        static constexpr const char* kRates[] = {"60 (original)", "The display's refresh rate", "Unlimited", "A number of my own"};
         const bool can = interp::supported();
         int rate = int(s_.frame_rate);
         ImGui::BeginDisabled(!can);
-        if (ImGui::Combo("Frame rate", &rate, kRates, 3)) s_.frame_rate = FrameRate(rate);
+        if (ImGui::Combo("Frame rate", &rate, kRates, 4)) s_.frame_rate = FrameRate(rate);
+        if (s_.frame_rate == FrameRate::custom) {
+            int hz = int(std::clamp(s_.frame_rate_hz, kFrameRateLeast, kFrameRateMost));
+            if (ImGui::SliderInt("Pictures a second", &hz, int(kFrameRateLeast), int(kFrameRateMost), "%d", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic))
+                s_.frame_rate_hz = unsigned(hz);
+        }
         ImGui::EndDisabled();
         // The game draws 60 frames a second whatever is chosen; more are pictures drawn between them.
         ImGui::TextDisabled("%s", !can ? "(not in this build: it needs the tagged matrix loader)"
@@ -1269,6 +1303,8 @@ void Menu::display_page() {
                                       ? "(pictures drawn between the game's 60 frames, one for each refresh of a faster display; one frame, 17 ms, later)"
                                   : s_.frame_rate == FrameRate::unlimited
                                       ? "(pictures between the game's 60 frames as fast as they draw, without vsync; one frame, 17 ms, later)"
+                                  : s_.frame_rate == FrameRate::custom
+                                      ? "(that many pictures a second between the game's 60 frames; with vsync no more than the display's; one frame, 17 ms, later)"
                                       : "(each of the game's frames as it comes, as on the console)");
     }
     // (Billy Hatcher's: with vsync the display keeps at most one frame queued behind the one shown.)
@@ -1280,6 +1316,13 @@ void Menu::display_page() {
         ImGui::TextDisabled("(this graphics device can't wait for a frame to reach the screen)");
     }
     ImGui::Checkbox("Frame times (F3)", &s_.performance_overlay);
+    {  // (Taken once the slider is let go: the menu growing under the finger moved it away.)
+        static int size = 0;
+        if (!size) size = int(s_.menu_size);
+        ImGui::SliderInt("Menu size", &size, int(kMenuSizeLeast), int(kMenuSizeMost), "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) s_.menu_size = unsigned(size);
+        else if (!ImGui::IsItemActive()) size = int(s_.menu_size);
+    }
 #if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)  // iPadOS and Android: the display's own refresh, no modes to choose
     ImGui::SeparatorText("Refresh rate");
     const bool was_match = s_.match_refresh, was_vrr = s_.variable_refresh;
@@ -1398,6 +1441,11 @@ void Menu::display_page() {
     ImGui::TextDisabled("Each texture the game draws saved once to textures/dump, named <hash>_<format>_<width>x<height>.png (C4, C8 and C14X2 add _<palette hash>).");
     ImGui::TextDisabled("Both take effect when the menu closes (loading switched on reads the folder again; Reload reads it again for");
     ImGui::TextDisabled("files added, edited or removed while the game runs).");
+    ImGui::Separator();
+    if (ImGui::Button("Picture settings back to the defaults")) ask_picture_ = true;
+    defaults_popup("Picture settings back to the defaults?",
+                   "Put this page's settings back to the defaults? The window, the display, the graphics device and the menu's size stay.",
+                   ask_picture_, [&] { default_picture(s_); });
 }
 
 void Menu::game_page() {
@@ -1473,6 +1521,19 @@ void Menu::game_page() {
     static constexpr const char* kSound[] = {"Mono", "Stereo"};
     int sound = std::clamp(int(s_.sound), 0, 1);
     if (ImGui::Combo("Sound", &sound, kSound, 2)) s_.sound = unsigned(sound);
+    {
+        // A real Wii Remote's, as the Wii Menu sets them (sc.hpp: wii-remote.txt).
+        ConsoleSettings console = console_settings();
+        static constexpr const char* kBar[] = {"Below the screen", "Above the screen"};
+        int bar = console.sensor_bar_top ? 1 : 0, ir = std::clamp(int(console.ir_sensitivity), 1, 5);
+        bool changed = false, kept = false;
+        if (ImGui::Combo("Sensor bar", &bar, kBar, 2)) console.sensor_bar_top = bar == 1, changed = kept = true;
+        if (ImGui::SliderInt("Sensor bar sensitivity", &ir, 1, 5, "%d", ImGuiSliderFlags_AlwaysClamp)) console.ir_sensitivity = uint8_t(ir), changed = true;
+        kept |= ImGui::IsItemDeactivatedAfterEdit();  // (written once the slider is let go)
+        ImGui::TextDisabled("For a real Wii Remote's pointer (kept in wii-remote.txt).");
+        if (changed) set_console_settings(console);
+        if (kept) save_wii_remote_settings();
+    }
 
     ImGui::SeparatorText("About");
     ImGui::TextWrapped("%s QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.",

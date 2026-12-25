@@ -24,7 +24,7 @@ final class SaveArchive {
     // What an export leaves out: logs, the pipeline cache (rebuilt by itself) and bug-report captures.
     static boolean kept(String name, boolean folder) {
         if (folder) return !name.equals("captures");
-        return !name.endsWith(".log") && !name.startsWith("pipelines.");
+        return !name.endsWith(".log") && !name.startsWith("pipelines.") && !name.startsWith("pipelines-");
     }
 
     static void write(File folder, OutputStream out) throws IOException {

@@ -8,6 +8,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+// The queue's target as a device of that period has it, with whatever the cushion added meanwhile (a busy
+// computer lets the queue run dry between two readings).
+static bool target_follows(const qilin::host::AudioOut& out, double period) {
+    const double base = qilin::host::audio_limits(qilin::host::AudioOut::kLeastLatencyMs, period).target_ms;
+    for (int more = 0; more <= qilin::host::AudioCushion::kMostMs; more += qilin::host::AudioCushion::kStepMs)
+        if (std::fabs(out.target_ms() - (base + more)) < 1e-9) return true;
+    return false;
+}
+
 int main() {
     using qilin::host::AudioOut;
     // The stats from now on, added up: over at least `least_ms`, then until the device has called back,
@@ -240,11 +249,10 @@ int main() {
         std::vector<int16_t> silence(160 * 2, 0);
         for (int i = 0; i < 40; ++i) out.push(silence.data(), 160, 32000), SDL_Delay(5);
         const double own = out.device_period_ms(), own_target = out.target_ms();
-        const int cushion = out.cushion_ms();  // (the dummy device plays fast: its queue may run dry)
         out.set_device_period_for_test(21.3);
-        const bool followed = out.device_period_ms() == 21.3 && out.target_ms() == qilin::host::audio_limits(10, 21.3).target_ms + cushion;
+        const bool followed = out.device_period_ms() == 21.3 && target_follows(out, 21.3);
         for (int i = 0; i < 150 && out.device_period_ms() != own; ++i) out.push(silence.data(), 160, 32000), SDL_Delay(5);
-        if (own <= 0 || own > 10 || !followed || out.device_period_ms() != own || out.target_ms() - out.cushion_ms() != own_target - cushion) {
+        if (own <= 0 || own > 10 || !followed || out.device_period_ms() != own || !target_follows(out, own)) {
             std::printf("FAIL the device's period isn't followed: %.1f ms (target %.1f), then %s, %.1f ms (target %.1f)\n", own, own_target,
                         followed ? "followed" : "not followed", out.device_period_ms(), out.target_ms());
             return 1;
