@@ -59,8 +59,8 @@ help has the details. The game's reset, and restoring a save, close the
 game and bring you back to the app's screen; tap Play to restart.
 
 THE BALANCE BOARD ON A PHONE
-A real Balance Board or Wii Remote over Bluetooth hasn't been tried on
-Android and isn't expected to work yet. The board is the desktop's
+A real Balance Board or Wii Remote over Bluetooth isn't supported on
+Android yet. The board is the desktop's
 simulated one, worked by touch. Drag on Lean (at the bottom
 in the middle) to move your centre of balance, up for forward; it goes
 back to the middle when the finger lifts. Hold Step off to step off the
