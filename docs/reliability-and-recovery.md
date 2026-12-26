@@ -80,7 +80,7 @@ graphics card. One copied every frame is back with the next frame. One made once
 made as a scene loads) is read back once, a second after it was made, and kept in the computer's memory
 (`gx::keep_copy`): the new renderer gets it from there. That costs one small copy on the graphics card for each such
 picture, and nothing for those made anew each frame. **Not brought back**: such a picture made in the last second or so
-before the loss, one over 16 MB (a whole picture at a high internal resolution), or any past 64 MB of them. Its place
+before the loss, one over 16 MB (a whole picture at a high internal resolution), or any past 64 MB of them (a quarter of both on phones and on graphics cards with under 2 GB). Its place
 shows what the game's memory holds there, blank as a rule, until the game makes it again, usually with the next scene.
 
 `FIT_TEST_DEVICE_LOST=<seconds of game time>[,<seconds>...]` takes the driver's answer to a frame then for a lost device.

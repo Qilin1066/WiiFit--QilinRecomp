@@ -1623,9 +1623,9 @@ std::unordered_map<int32_t, KeptCopy> g_kept;
 std::atomic<size_t> g_kept_bytes{0};
 std::vector<int32_t> g_to_bring;
 }  // namespace
-void keep_copy(int32_t id, uint32_t w, uint32_t h, std::vector<uint8_t> rgba) {
+void keep_copy(int32_t id, uint32_t w, uint32_t h, std::vector<uint8_t> rgba, size_t most) {
     std::lock_guard lock(g_kept_lock);
-    if (g_kept_bytes + rgba.size() > kKeptBytes) return;
+    if (g_kept_bytes + rgba.size() > most) return;
     if (const size_t bytes = rgba.size(); g_kept.try_emplace(id, KeptCopy{w, h, std::move(rgba)}).second) g_kept_bytes += bytes;
 }
 void copy_gone(int32_t id) {

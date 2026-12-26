@@ -2015,6 +2015,15 @@ struct Renderer::Impl {
     // a minute later): it is read back once, one copy a frame at the most, for the renderer made after a
     // lost device (gx::keep_copy). One made anew every frame is gone by then, and costs nothing here.
     static constexpr uint64_t kLasting = 60;
+    // How much of them is kept: a quarter on phones and on graphics cards with under 2 GB of their own.
+    size_t kept_most() const {
+#if !defined(QILIN_ANDROID) && !defined(QILIN_IOS)
+        for (uint32_t i = 0; i < gpu.memory.memoryHeapCount; ++i)
+            if ((gpu.memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && gpu.memory.memoryHeaps[i].size >= VkDeviceSize(1920) << 20)
+                return gx::kKeptBytes;  // (a 2 GB card's heap is a little under 2 GB)
+#endif
+        return gx::kKeptBytes / 4;
+    }
     std::deque<std::pair<int32_t, uint64_t>> copied;
     void keep_lasting(VkCommandBuffer cmd, Slot& s) {
         for (; !copied.empty() && frames - copied.front().second >= kLasting && s.lasting_id < 0; copied.pop_front()) {
@@ -2022,7 +2031,7 @@ struct Renderer::Impl {
             if (it == textures.end() || it->second.usage != kCopied) continue;
             const Image& im = it->second.image;
             const VkDeviceSize bytes = VkDeviceSize{im.width} * im.height * 4;
-            if (bytes > gx::kKeptBytes / 4) continue;
+            if (bytes > kept_most() / 4) continue;
             s.lasting = Buffer::host_visible(gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
             s.lasting_id = it->first, s.lasting_w = im.width, s.lasting_h = im.height;
             host::transition(cmd, im.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -2043,7 +2052,7 @@ struct Renderer::Impl {
         if (s.lasting_id < 0) return;
         const uint8_t* const at = static_cast<const uint8_t*>(s.lasting.mapped);
         if (textures.contains(s.lasting_id))  // (released meanwhile: of no more use)
-            gx::keep_copy(s.lasting_id, s.lasting_w, s.lasting_h, {at, at + size_t{s.lasting_w} * s.lasting_h * 4});
+            gx::keep_copy(s.lasting_id, s.lasting_w, s.lasting_h, {at, at + size_t{s.lasting_w} * s.lasting_h * 4}, kept_most());
         s.lasting.destroy(gpu);
         s.lasting_id = -1;
     }
