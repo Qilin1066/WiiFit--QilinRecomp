@@ -796,7 +796,14 @@ struct Renderer::Impl {
         }
         t.made = 0;
     }
-    static void make_ahead_hook(void* self, gx::Texture& t) { static_cast<Impl*>(self)->make_ahead(t); }
+    static void make_ahead_hook(void* self, gx::Texture& t) {
+        const bool before = host::throw_lost(true);
+        try {
+            static_cast<Impl*>(self)->make_ahead(t);
+        } catch (const host::DeviceLost&) {  // (the main thread says it, at its next call; this frame isn't drawn)
+        }
+        host::throw_lost(before);
+    }
     static void drop_ahead_hook(void* self, gx::Texture& t) { static_cast<Impl*>(self)->drop_ahead(t); }
     // A frame's garbage, its fence passed: spare now. Old spares go.
     void recycle(Slot& s) {
@@ -1024,6 +1031,7 @@ struct Renderer::Impl {
         submit(s);
     }
 
+    std::atomic<LoseAt> lose_at{LoseAt::never};  // (Renderer::lose_device)
     void submit(Slot& s) {
         VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = s.cmd;
@@ -1031,6 +1039,7 @@ struct Renderer::Impl {
         si.commandBufferInfoCount = 1;
         si.pCommandBufferInfos = &cbi;
         host::queue_submit(gpu, si, s.fence, [this] { give_back_spares(); });
+        if (lose_at.load(std::memory_order_relaxed) == LoseAt::submit) [[unlikely]] lose_at = LoseAt::never, check(VK_ERROR_DEVICE_LOST, "vkQueueSubmit2");
     }
 
     VkPipeline make_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout layout, bool vertices, VkPrimitiveTopology topology,
@@ -1196,6 +1205,7 @@ struct Renderer::Impl {
 
     // A GX pipeline: the ubershader's, or specialised to `shape`, drawing `n` samples a pixel (thread-safe).
     VkPipeline build_gx(const gx::PipelineKey& k, const gx::ShapeWords* shape, uint32_t n) {
+        if (lose_at.load(std::memory_order_relaxed) == LoseAt::pipeline) [[unlikely]] check(VK_ERROR_DEVICE_LOST, "vkCreateGraphicsPipelines");
         int logic;
         VkPipelineColorBlendAttachmentState b = blend_for(k, logic);
         if (gpu.dynamic_blend && gpu.dynamic_logic) logic = 0;  // logic op enable and op are dynamic: any value
@@ -1441,6 +1451,13 @@ struct Renderer::Impl {
     // A worker: compiles queued pipelines, in order.
     void compile_specialized() {
         set_this_thread_priority(Priority::background);  // the ubershaders cover it meanwhile
+        host::throw_lost(true);
+        try {
+            compile_queued();
+        } catch (const host::DeviceLost&) {  // (the drawing thread says it, at its next call)
+        }
+    }
+    void compile_queued() {
         for (;;) {
             Job job;
             {
@@ -2658,6 +2675,8 @@ struct Renderer::Impl {
         };
         for (size_t pi = 0; pi < f.packets.size(); ++pi) {
             const gx::Packet& pk = f.packets[pi];
+            if (pi == f.packets.size() / 2 && lose_at.load(std::memory_order_relaxed) == LoseAt::middle) [[unlikely]]
+                lose_at = LoseAt::never, check(VK_ERROR_DEVICE_LOST, "a frame's draws");
             if (probing && probe_i > 0) probe(probe_i);
             if (probing) ++probe_i;
             if (scene.on && pi == scene.begin) start_scene(cmd, s);
@@ -3740,6 +3759,7 @@ void Renderer::save_now() {
 }
 bool Renderer::kept_copied() const { return impl_->kept_local_vertices.size && impl_->kept_local_indices.size; }
 Renderer::~Renderer() { impl_->destroy(); }
+void Renderer::lose_device(LoseAt at) { impl_->lose_at = at; }
 void Renderer::render(gx::Frame& frame) {
     const uint64_t t0 = gx::now_ns();
     impl_->render(frame);

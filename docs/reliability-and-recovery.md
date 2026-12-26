@@ -63,6 +63,27 @@ for gameplay controls to be released before forwarding them again.
 
 **F9** captures the next four pictures shown (or, with the menu open, the paused one; with the game showing no new picture for a second after F9, the picture as it is, marked as stuck) as PNG, with the log so far, the settings and what the program knows of the machine, into one tar in `captures/` in the data folder; the place is shown on screen and logged (from Mario Kart: Double Dash!!'s and Ridge Racer 7's). The log alone is `<game>.log` there (`<game>.old.log`: the run before), `<game>` being `wiifit` or `wiifitplus`.
 
+## The graphics device lost
+
+The driver can stop or reset the GPU while the game runs (a driver's fault or its update, a graphics card overheating or
+overclocked too far, the PC woken from sleep): every Vulkan call then answers `VK_ERROR_DEVICE_LOST`. The game goes on
+where it was. `host::check` throws `host::DeviceLost` on a thread that asked for it (`throw_lost`), and the main loop
+takes it (`draw_again`, main.cpp): a save under way finishes, the game is parked at its next retrace, the window, the
+device, the renderer and the menu are made again, and the game's time goes on. The threads that compile pipelines or
+bring textures ahead end quietly on a lost device; the drawing thread says it. Lost three times within two minutes, or
+with no device to be had, the game ends with the reason, its saves kept.
+
+Everything is made anew from the game's memory: textures are decoded again (`textures_lost`; a frame recorded before
+carries the old `textures_age` and goes back undrawn), the kept vertices are sent again from the copy the processor
+keeps, and the pipelines come from the cache on the disk. **Not brought back**: a picture that was only on the graphics
+card, one the game copied from the EFB. One copied every frame is back with the next frame. One made once and shown much
+later (the Miis' faces, made as a scene loads) shows what the game's memory holds there, blank
+as a rule, until the game makes it again, usually with the next scene.
+
+`FIT_TEST_DEVICE_LOST=<seconds of game time>` takes the driver's answer to a frame then for a lost device.
+`fit_render_test --lost-device` loses it at a frame's end, in the middle of one and while pipelines are made, and compares
+the picture after it with that of a renderer that lost nothing.
+
 ## Updates and checks
 
 The source launchers remember a changed disc only after a successful build,

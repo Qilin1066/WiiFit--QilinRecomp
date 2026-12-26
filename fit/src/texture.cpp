@@ -1609,7 +1609,20 @@ void bound_cache(Frame& frame) {
     }
 }
 
+// textures_lost: how often it was asked, and how often the recorder's thread has done it.
+namespace {
+std::atomic<uint32_t> g_age_asked{0};
+uint32_t g_age = 0;
+}  // namespace
+uint32_t textures_age() { return g_age_asked.load(std::memory_order_acquire); }
+void textures_lost() { g_age_asked.fetch_add(1, std::memory_order_release); }
+
 void textures_end_frame(Frame& frame) {
+    frame.textures_age = g_age;
+    if (const uint32_t asked = textures_age(); asked != g_age) [[unlikely]] {
+        g_age = asked;
+        g_cache.clear(), g_copies.clear();
+    }
     packs_end_frame(frame);
     ++g_frame;
     if (!watching()) g_hashed.clear();
