@@ -386,7 +386,7 @@ int main(int argc, char** argv) {
         std::println(stderr, "seqtest_gen: {} psq instructions in the slice, not 8", g_psq_pool.size());
         return 1;
     }
-    unsigned single = 0, vector = 0, runs = 0;
+    unsigned single = 0, vector = 0, runs = 0, steady = 0;
     std::string fns, table;
     for (unsigned k = 0; k < count + fp_count + psq_count + pipe_count; ++k) {
         const unsigned pipe_from = count + fp_count + psq_count;
@@ -412,6 +412,8 @@ int main(int argc, char** argv) {
             return it == effects.end() ? nullptr : &it->second;
         };
         caller_in.callee_regs = regs;
+        // Half the calls through a register are said to go to the callee nearly always (they do in half the runs).
+        caller_in.steady_call = [callee](uint32_t at) { return at * 2654435761u >> 31 ? callee : 0u; };
         callee_in.callee_regs = regs;
         // SO and OV known, as the lifter has them for a game where nothing sets them (main.cpp), for half the
         // programs where that holds.
@@ -444,7 +446,7 @@ int main(int argc, char** argv) {
         }
         fns += l.code + "\n";
         single += l.code.contains("float f") || l.code.contains("ps::V q"), vector += l.code.contains("ps::V q");
-        runs += l.code.contains("pipe_at()");
+        runs += l.code.contains("pipe_at()"), steady += l.code.contains("[[likely]]");
         table += std::format("    {{0x{:08X}u, {}u, {}, {}u, {}, ::qilin::gen::{}, {}, {}}},\n", start, w.size(), words, cw.size(), cwords, fn_name(start),
                              callee ? "::qilin::gen::" + fn_name(callee) : "nullptr", sticky_zero);
     }
@@ -459,7 +461,7 @@ int main(int argc, char** argv) {
         std::println(stderr, "seqtest_gen: cannot write {}", argv[1]);
         return 1;
     }
-    std::println("seqtest_gen: {} programs; {} functions in single mode, {} of them with paired singles as vectors; {} with runs of stores to the pipe",
-                 count + fp_count + psq_count + pipe_count, single, vector, runs);
+    std::println("seqtest_gen: {} programs; {} functions in single mode, {} of them with paired singles as vectors; {} with runs of stores to the pipe, {} with a steady call",
+                 count + fp_count + psq_count + pipe_count, single, vector, runs, steady);
     return 0;
 }

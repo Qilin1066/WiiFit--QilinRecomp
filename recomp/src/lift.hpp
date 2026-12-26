@@ -58,6 +58,9 @@ struct LiftInput {
     // keeps, writes back or reads again a copy of either.
     bool xer_sticky_zero = false;
     bool pipe_runs = true;                              // stores known to be the write-gather pipe's go into it straight, a run of them at once (cpu.hpp, pipe_at)
+    // Where a call through a register at this address nearly always goes (steady_calls.hpp), or 0: that function is
+    // compared for and called by name.
+    std::function<uint32_t(uint32_t)> steady_call;
     std::function<bool(uint32_t)> is_function;          // a known function start (tail and call targets)
     // What a called function, with all it calls, may touch (close_over_calls); null, or a null
     // answer: everything, and every register goes back and forth around the call.

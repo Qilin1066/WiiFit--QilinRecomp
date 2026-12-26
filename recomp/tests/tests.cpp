@@ -2304,6 +2304,21 @@ void test_fp_single_mode() {
     CHECK(lift(apart).ok && !lift(apart).code.contains("pipe"));
     // stwu r5,-0x8000(r4); stw r0,0(r4): the base moved to the pipe's address itself, still known.
     CHECK(fn({0x3C80CC01u, 0x94A48000u, 0x90040000u, 0x4E800020u}).code.contains("pipe_put32(pipe, r5); r4 = ea; }\n    pipe_put32(pipe, r0);\n    pipe_end(c, pipe);"));
+    // mtctr r12; bctrl; blr, said to go to 80004000 nearly always (LiftInput::steady_call): that one by name, any other as before.
+    LiftInput steady;
+    steady.start = 0x80003000;
+    for (uint32_t a = steady.start; uint32_t w : {0x7D8903A6u, 0x4E800421u, 0x4E800020u}) steady.insns.emplace_back(a, ppc::decode(w)), a += 4;
+    steady.is_function = [](uint32_t a) { return a == 0x80004000u; };
+    CHECK(lift(steady).ok && !lift(steady).code.contains("fn_80004000"));
+    steady.steady_call = [](uint32_t a) { return a == 0x80003004u ? 0x80004000u : 0u; };
+    const std::string direct = lift(steady).code;
+    CHECK(direct.contains(" if ((ctr & ~3u) == 0x80004000u) [[likely]] fn_80004000(c); else c.hooks->call(c, ctr & ~3u); "));
+    // What it may touch known: only that goes back and forth for it, everything for the others.
+    RegSet r3;
+    r3.gpr = 1u << 3;
+    steady.callee_regs = [&r3](uint32_t) { return &r3; };
+    CHECK(lift(steady).code.contains(" if ((ctr & ~3u) == 0x80004000u) [[likely]] {  fn_80004000(c);  } else { c.lr = lr; c.ctr = ctr; "));
+    CHECK(summarize(steady).own.all);  // (it may still call anything)
     // lwz r3,8(r1); stw r3,12(r1); lwz r5,-16(r1); lwz r4,0(r3); lwzx r6,r1,r4; blr: the stack's
     // accesses go without the slow range's test; through any other register, or indexed, with it.
     const Lifted stack = fn({0x80610008u, 0x9061000Cu, 0x80A1FFF0u, 0x80830000u, 0x7CC1202Eu, 0x4E800020u});

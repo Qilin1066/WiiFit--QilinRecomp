@@ -1231,6 +1231,29 @@ private:
         return std::format("{{ {} c.hooks->idle(c); {} goto L_{:08X}; }}", sync_out(), sync_in(), target);
     }
 
+    // A call through a register, everything written back before it and read again after it. Where it
+    // nearly always goes to one function (LiftInput::steady_call), that one is compared for and
+    // called by name, and only what it may touch goes back and forth. (Single mode's floats all go
+    // back either way: what follows takes them as the Cpu's, whichever function it was.)
+    std::string indirect_call(const std::string& to, uint32_t pc, bool always) {
+        const std::string all = sync_out();
+        const std::string other = std::format("{} c.hooks->call(c, {}); {}", all, to, sync_in());
+        const uint32_t steady = f_.steady_call ? f_.steady_call(pc) : 0;
+        if (!steady || !f_.is_function || !f_.is_function(steady)) {
+            if (always) kind_[cur_] = kReadAll;
+            return other;
+        }
+        const std::string named = std::format("if (({}) == {}) [[likely]]", to, hex(steady));
+        if (!regs_of(steady)) {  // (it may touch everything itself: the same either way)
+            if (always) kind_[cur_] = kReadAll;
+            return std::format("{} {} {}(c); else c.hooks->call(c, {}); {}", all, named, fn_name(steady), to, sync_in());
+        }
+        if (always) kind_[cur_] = kCall, callee_[cur_] = steady;
+        std::string out = std::format("@OUT:{:08X}#{}@", steady, cur_);
+        out += all.substr(all.find('@', 1) + 1);
+        return std::format("{} {{ {} {}(c); @IN:{:08X}@ }} else {{ {} }}", named, out, fn_name(steady), steady, other);
+    }
+
     std::string call_to(uint32_t target) {
         callees_.insert(target);
         return std::format("{} {}(c); @IN:{:08X}@", sync_out(0, target), fn_name(target), target);
@@ -1825,9 +1848,8 @@ private:
             std::string pre;
             const std::string cond = condition(in, pre);
             if (in.lk()) {
-                line(std::format("{{ const uint32_t t = {0}; {1}{0} = {2}; if ({3}) {{ {4} c.hooks->call(c, t & ~3u); {5} }} }}", LR(), pre,
-                                 hex(pc + 4), cond, sync_out(), sync_in()));
-                if (cond == "true") kind_[cur_] = kReadAll;
+                line(std::format("{{ const uint32_t t = {0}; {1}{0} = {2}; if ({3}) {{ {4} }} }}", LR(), pre, hex(pc + 4), cond,
+                                 indirect_call("t & ~3u", pc, cond == "true")));
                 return true;
             }
             line(cond == "true" ? std::format("{}{} return;", pre, sync_out()) : std::format("{}if ({}) {{ {} return; }}", pre, cond, sync_out()));
@@ -1844,8 +1866,7 @@ private:
             std::string pre;
             const std::string cond = condition(in, pre);
             if (in.lk()) {
-                line(std::format("{}{} = {}; if ({}) {{ {} c.hooks->call(c, {} & ~3u); {} }}", pre, LR(), hex(pc + 4), cond, sync_out(), CTR(), sync_in()));
-                if (cond == "true") kind_[cur_] = kReadAll;
+                line(std::format("{}{} = {}; if ({}) {{ {} }}", pre, LR(), hex(pc + 4), cond, indirect_call(CTR() + " & ~3u", pc, cond == "true")));
                 return true;
             }
             line(std::format("{}if ({}) {{ {} c.hooks->call(c, {} & ~3u); return; }}", pre, cond, sync_out(), CTR()));
