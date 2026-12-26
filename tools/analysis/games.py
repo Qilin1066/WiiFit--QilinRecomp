@@ -57,6 +57,12 @@ GAMES = {
                                   "revolution/os: the launch code's two words from low memory (8000318C, 80003190)"),
                                  (0x80125670, 0x801256F8, "lift",
                                   "revolution/dvd: a disc ID made from its fields (memset, strncpy, two bytes)"))),
+    # Wii Fit (Korea), revision 0: the USA revision 1's program with NW4R and the game built a little differently
+    # (fit/games/RFNK01.cpp); its plan is the USA build's, carried over.
+    "fit_kor": dict(id="RFNK01", revision=0, title="Wii Fit (Korea)",
+                    sha256="688b7008c773d6102fba7757283bc242dfa1d07079015cb88c9c1b2ae111c2f6",
+                    decomp=None, like="fit", game="Game: Wii Fit",
+                    text_data=((0x80006420, 0x800064A4), (0x800064A4, 0x800064BC))),
 }
 for key, g in GAMES.items():
     g["key"] = key

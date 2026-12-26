@@ -18,6 +18,8 @@ constexpr KnownBuild kKnownBuilds[] = {
     // names; docs/dol-analysis.md has each build's layout.
     {"ba637709e823aef4aac5ee946d12c4a7784cf795cd06944e948609c825375acc", "RFNE01", 1, "Wii Fit (USA)"},
     {"5a03d9e473053fbe76a245ef163a6ae1ff1e5bfbf29c6a89358bbdff66a71365", "RFPE01", 0, "Wii Fit Plus (USA)"},
+    // Korea, revision 0 (Redump: "Wii Fit (Korea)"): its own plan and description.
+    {"688b7008c773d6102fba7757283bc242dfa1d07079015cb88c9c1b2ae111c2f6", "RFNK01", 0, "Wii Fit (Korea)"},
 };
 
 constexpr size_t kHeaderSize = 0x100;

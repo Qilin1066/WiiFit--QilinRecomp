@@ -189,6 +189,7 @@ const Game& game();
 namespace games {
 extern const Game wii_fit;       // RFNE01 revision 1
 extern const Game wii_fit_plus;  // RFPE01 revision 0
+extern const Game wii_fit_kor;   // RFNK01 revision 0 (Korea)
 }  // namespace games
 std::span<const Game* const> all_games();
 

@@ -35,9 +35,11 @@ DESCRIBED: there is no decompilation of a Wii Fit build, so there are none.
 
   python tools/analysis/sdk_fingerprints.py --qilin <qilin> \\
       --dol RFNE01=<disc>/sys/main.dol --dol RFPE01=<disc>/sys/main.dol \\
-      [-o recomp/src/sdk_fingerprints.inc]
+      --dol RFNK01=<disc>/sys/main.dol [-o recomp/src/sdk_fingerprints.inc]
 
-Each main.dol must be its supported build (the SHA-256 in tools/analysis/games.py).
+Each main.dol must be its supported build (the SHA-256 in tools/analysis/games.py). The builds pinned
+beside the table's columns (PINNED: the Korean Wii Fit) are pinned where the columns' shapes find their
+SDK (`qilin sdk`).
 """
 import argparse
 import bisect
@@ -62,6 +64,13 @@ BUILDS = [games_py.GAMES["fit"], games_py.GAMES["fitplus"]]
 # the Wii Fit games (no decompilation of either). Each would be (disc ID, revision, main.dol's
 # SHA-1, the source to name, {row name: address}).
 DESCRIBED = []
+# Builds supported from their own disc beside the table's columns: played here, then pinned by their main.dol's
+# SHA-256 (games.py key, the source to name). Their pins are where the columns' shapes find each function and
+# variable in that main.dol (`qilin sdk`, all of the game's rows, none astray), checked by playing the game; they
+# add no shapes, so what the shapes find in every other build is unchanged.
+PINNED = [
+    ("fit_kor", "Wii Fit (Korea) revision 0: its SDK by the shapes, played"),
+]
 # The supported builds' descriptions, for their fit_sdk addresses (the rows after the table's).
 DESCRIPTIONS = {"RFNE01": ROOT / "fit/games/RFNE01.cpp", "RFPE01": ROOT / "fit/games/RFPE01.cpp"}
 HASH_BASE = 0x100000001B3  # the polynomial hash's base (sdk_match.cpp's kBase)
@@ -163,6 +172,12 @@ def main():
                    % (i, g["id"], g["revision"], g["sha256"], i, g["id"]))
     for j, (gid, rev, sha1, source, pins) in enumerate(DESCRIBED):
         out.append('SDK_BUILD(%d, "%s", %d, "", "%s", false, "%s")' % (len(BUILDS) + j, gid, rev, sha1, source))
+    pinned_builds = []
+    for k, (key, source) in enumerate(PINNED):
+        g = games_py.GAMES[key]
+        index = len(BUILDS) + len(DESCRIBED) + k
+        pinned_builds.append((index, g, source))
+        out.append('SDK_BUILD(%d, "%s", %d, "%s", "", true, "%s")' % (index, g["id"], g["revision"], g["sha256"], source))
     for name, cols in rows:
         out.append('SDK_ROW("%s", %s)' % (name, "true" if name in variables else "false"))
     for i, g in enumerate(BUILDS):
@@ -173,6 +188,21 @@ def main():
         for name, cols in rows:
             if pins.get(name):
                 out.append('SDK_PIN(%d, "%s", 0x%08Xu)' % (len(BUILDS) + j, name, pins[name]))
+    # The pinned builds: what `qilin sdk` finds in their main.dol by the columns' shapes, every row the game has.
+    for index, g, source in pinned_builds:
+        dol_path = paths.get(g["id"])
+        if not dol_path:
+            raise SystemExit(f"--dol {g['id']}=<main.dol> is needed")
+        sha = hashlib.sha256(pathlib.Path(dol_path).read_bytes()).hexdigest()
+        if sha != g["sha256"]:
+            raise SystemExit(f"{dol_path} isn't {g['title']}'s supported build (SHA-256 {sha})")
+        r = subprocess.run([args.qilin, "sdk", dol_path, "--game", g["id"]], capture_output=True, text=True)
+        found = dict((n, int(a, 16)) for n, a in re.findall(r'\{"([\w.]+)", 0x([0-9A-F]{8})u\},', r.stdout))
+        if r.returncode != 0 or len(found) != len(rows):
+            raise SystemExit(f"qilin sdk on {dol_path}: {r.stderr.strip()}")
+        for name, cols in rows:
+            if found[name]:
+                out.append('SDK_PIN(%d, "%s", 0x%08Xu)' % (index, name, found[name]))
     for i, g in enumerate(BUILDS):
         dol_path = paths.get(g["id"])
         if not dol_path:

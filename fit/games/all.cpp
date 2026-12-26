@@ -13,7 +13,7 @@
 namespace fit {
 
 namespace {
-constexpr const Game* kAll[] = {&games::wii_fit, &games::wii_fit_plus};
+constexpr const Game* kAll[] = {&games::wii_fit, &games::wii_fit_plus, &games::wii_fit_kor};
 
 constexpr uint8_t kJapan[] = {0};
 constexpr uint8_t kUsa[] = {1, 3, 4};               // English, French, Spanish
