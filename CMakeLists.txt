@@ -655,7 +655,7 @@ set_tests_properties(fit_threads_test_restart PROPERTIES TIMEOUT 300 ENVIRONMENT
 # The same with the 2009 OS (Wii Fit Plus, as Wii Sports Resort), which replaces OSDisableScheduler too.
 add_executable(fit_threads_test_plus fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp
                fit/src/priority.cpp fit/src/rom_font.cpp)
-target_include_directories(fit_threads_test_plus PRIVATE fit/src)
+target_include_directories(fit_threads_test_plus PRIVATE fit/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(fit_threads_test_plus PRIVATE fit_test_game_plus qilin_rt qilin_warnings)
 qilin_tool(fit_threads_test_plus)
 add_test(NAME fit_threads_test_plus COMMAND fit_threads_test_plus)
