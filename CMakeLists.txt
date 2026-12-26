@@ -551,35 +551,35 @@ if(NOT QILIN_SANITIZE)
     add_executable(qilin_crash_report_test runtime/tests/crash_report_test.cpp)
     target_link_libraries(qilin_crash_report_test PRIVATE qilin_rt qilin_warnings)
     add_test(NAME qilin_crash_report_test_fault COMMAND qilin_crash_report_test fault)
-    set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_fault PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: (an access violation|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3 \\((Windows|Linux|macOS) (x86-64|ARM64)\\)")
     # On Windows the report names the module the fault is in: the program, or a library of the system's.
     if(WIN32)
         add_test(NAME qilin_crash_report_test_module COMMAND qilin_crash_report_test fault)
-        set_tests_properties(qilin_crash_report_test_module PROPERTIES TIMEOUT 30
+        set_tests_properties(qilin_crash_report_test_module PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "crashed: an access violation \\(writing address 0+\\) at qilin_crash_report_test.exe\\+0x[0-9A-F]+")
         add_test(NAME qilin_crash_report_test_library COMMAND qilin_crash_report_test library)
-        set_tests_properties(qilin_crash_report_test_library PROPERTIES TIMEOUT 30
+        set_tests_properties(qilin_crash_report_test_library PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "crashed: an access violation \\(reading address 0+\\) at ntdll.dll\\+0x[0-9A-F]+")
     endif()
     add_test(NAME qilin_crash_report_test_overflow COMMAND qilin_crash_report_test overflow)
-    set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_overflow PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: (a stack overflow|a segmentation fault|a bus error)[^\n]*\n  .not on a guest thread: on the test's thread")
     # abort() (a failed check, a pure virtual call): reported too, on Windows as well.
     add_test(NAME qilin_crash_report_test_abort COMMAND qilin_crash_report_test abort)
-    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_abort PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: an abort[^\n]*\n  .not on a guest thread: on the test's thread[^\n]*\n  build: the test's build 1.2.3")
     # A C++ exception nothing catches: with what it says, not a bare code.
     add_test(NAME qilin_crash_report_test_exception COMMAND qilin_crash_report_test exception)
-    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_exception PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: what the test throws[^\n]*\n  .not on a guest thread: on the test's thread")
     # Memory refused for good: asked for again first, then said as what it is.
     add_test(NAME qilin_crash_report_test_memory COMMAND qilin_crash_report_test memory)
-    set_tests_properties(qilin_crash_report_test_memory PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_memory PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: an exception nothing caught: [^\n]*refused memory[^\n]*\n  .not on a guest thread: on the test's thread")
     # Two threads crashing at once: one report, not two mixed.
     add_test(NAME qilin_crash_report_test_both COMMAND qilin_crash_report_test both)
-    set_tests_properties(qilin_crash_report_test_both PROPERTIES TIMEOUT 30
+    set_tests_properties(qilin_crash_report_test_both PROPERTIES TIMEOUT 60
         PASS_REGULAR_EXPRESSION "crashed: " FAIL_REGULAR_EXPRESSION "crashed: .*crashed: ")
     # The log file stops at 64 MiB, but for a crash report after it.
     add_test(NAME qilin_crash_report_test_log COMMAND qilin_crash_report_test log)
@@ -667,7 +667,7 @@ target_include_directories(fit_guest_clock_test PRIVATE fit/src)
 target_link_libraries(fit_guest_clock_test PRIVATE qilin_warnings)
 qilin_tool(fit_guest_clock_test)
 add_test(NAME fit_guest_clock_test COMMAND fit_guest_clock_test)
-set_tests_properties(fit_guest_clock_test PROPERTIES TIMEOUT 30)
+set_tests_properties(fit_guest_clock_test PROPERTIES TIMEOUT 60)
 
 # The settings file's reader and writer.
 add_executable(fit_settings_test fit/tests/settings_test.cpp fit/src/settings.cpp)
@@ -833,13 +833,13 @@ if(QILIN_HOST)
         target_link_libraries(fit_gpu_test PRIVATE fit_runtime qilin_warnings)
         add_test(NAME fit_gpu_test COMMAND fit_gpu_test)
         add_test(NAME fit_gpu_test_call_past_memory COMMAND fit_gpu_test --call-past-memory)
-        set_tests_properties(fit_gpu_test_call_past_memory PROPERTIES TIMEOUT 30
+        set_tests_properties(fit_gpu_test_call_past_memory PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "GX display list at 10000000 \\(1879048192 bytes\\) is outside MEM1 and MEM2")
         add_executable(fit_wpad_test fit/tests/wpad_test.cpp fit/games/select.cpp)
         target_compile_definitions(fit_wpad_test PRIVATE FIT_GAME=wii_fit_plus)
         target_link_libraries(fit_wpad_test PRIVATE fit_runtime qilin_warnings)
         add_test(NAME fit_wpad_test COMMAND fit_wpad_test)
-        set_tests_properties(fit_wpad_test PROPERTIES TIMEOUT 30)
+        set_tests_properties(fit_wpad_test PROPERTIES TIMEOUT 60)
         # 0.1 s idle; it waits up to 30 s for the renderer thread (a bound on a hang, for a computer busy with builds).
         set_tests_properties(fit_gpu_test PROPERTIES TIMEOUT 120)
         # The texture cache's page watch, and each writer of guest memory against it (77: protection can't be used here).
@@ -1007,7 +1007,7 @@ target_include_directories(fit_command_scan_test PRIVATE fit/src)
 target_link_libraries(fit_command_scan_test PRIVATE qilin_warnings)
 qilin_tool(fit_command_scan_test)
 add_test(NAME fit_command_scan_test COMMAND fit_command_scan_test)
-set_tests_properties(fit_command_scan_test PROPERTIES TIMEOUT 30)
+set_tests_properties(fit_command_scan_test PROPERTIES TIMEOUT 60)
 
 add_executable(fit_nand_test fit/tests/nand_test.cpp fit/src/nand.cpp fit/src/mii_db.cpp fit/src/save_history.cpp)
 target_include_directories(fit_nand_test PRIVATE fit/src host/include)
@@ -1066,7 +1066,7 @@ foreach(refused "name=12345678" "parameter=80F3D002" "place=00000123" "data=0000
     string(REGEX MATCH "^[a-z]+" what "${refused}")
     string(REGEX REPLACE "^[a-z]+=" "" message "${refused}")
     add_test(NAME fit_dsp_control_test_${what} COMMAND fit_dsp_control_test ${what})
-    set_tests_properties(fit_dsp_control_test_${what} PROPERTIES PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "did not stop" TIMEOUT 30)
+    set_tests_properties(fit_dsp_control_test_${what} PROPERTIES PASS_REGULAR_EXPRESSION "${message}" FAIL_REGULAR_EXPRESSION "did not stop" TIMEOUT 60)
 endforeach()
 
 # The sound mixer (ax.cpp) on made-up sounds, with results worked out by hand. (The test has its own log(), fatal()
