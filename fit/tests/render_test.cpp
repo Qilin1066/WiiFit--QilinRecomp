@@ -3155,6 +3155,7 @@ void early_depth(Target& t, Gx& g) {
     }
     // The test's edge along a slope of alpha, on black: the same picture wherever Z is, smoothed with multisampling and
     // hard without. With red behind it, none shows through where Z came first: the dropped samples kept their depth.
+    // (Hard with it too, so unlike, where Renderer::early_cover says no: Metal.)
     for (const unsigned samples : {1u, 2u, 4u, 8u}) {
         t.renderer.set_msaa(samples);
         if (t.renderer.msaa() != samples) continue;
@@ -3173,7 +3174,8 @@ void early_depth(Target& t, Gx& g) {
                 differ += std::memcmp(at(late, x, y), at(first, x, y), 3) != 0;
                 red += at(over, x, y)[0] > 0;
             }
-        check((samples > 1 ? mixed >= 100 && mixed <= 1500 : mixed == 0) && differ == 0 && red == 0,
+        const bool smooth = samples > 1 && fit::Renderer::early_cover();
+        check((smooth ? mixed >= 100 && mixed <= 1500 : mixed <= (samples > 1 ? 10 : 0)) && (differ == 0 || (samples > 1 && !smooth)) && red == 0,
               "a cut-out's edge with Z before the TEV, " + std::to_string(samples) + "x: " + std::to_string(mixed) + " pixels mixed, " + std::to_string(differ) +
                   " unlike Z after it, " + std::to_string(red) + " with red from behind");
     }
