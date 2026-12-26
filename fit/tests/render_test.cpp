@@ -3229,8 +3229,8 @@ void coordinates_across(Target& t, Stream& st, bool wide) {
 // The device lost (Renderer::lose_device stands in for the driver): at a frame's end, in the middle of one, and
 // while pipelines are being made. It is thrown to a caller that asked for it, the renderer is taken down, the frames
 // recorded with its textures are dropped, and one made after it draws the same picture: the textures decoded again and
-// the kept vertices sent again. A picture copied from the EFB is what isn't: its place shows what memory holds until
-// the game copies again.
+// the kept vertices sent again. A picture copied from the EFB just before is what isn't: its place shows what memory
+// holds until the game copies again. One copied a while before, once, is kept (gx::keep_copy) and is there at once.
 void lost_device(host::Gpu& gpu) {
     constexpr uint32_t kPlaces = 0x006A0000u, kPicture = 0x006B0000u, kCopied = 0x006C0000u;
     const auto put = [](uint32_t at_, float v) {
@@ -3336,6 +3336,19 @@ void lost_device(host::Gpu& gpu) {
         scene(g, true);
         check(t.finish(g, false) == beside, "with the copy made again the picture is that of a renderer that lost nothing" + said);
         textures_gone(g);  // (this renderer's too)
+    }
+    std::vector<uint8_t> shown;
+    for (int time = 0; time < 3; ++time) {  // (twice lost, the second time soon: what was handed over is still kept)
+        Target t(gpu);
+        if (time == 0) {
+            scene(g, true), t.finish(g, false);
+            for (int i = 0; i < 70; ++i) scene(g, false), shown = t.finish(g, false);
+            check(near(at(shown, 400, 300), 200, 200, 200), "a copy made once is shown for long");
+        } else {
+            scene(g, false);
+            check(t.finish(g, false) == shown, "and by a renderer made after a lost device, at once");
+        }
+        textures_gone(g);
     }
 }
 

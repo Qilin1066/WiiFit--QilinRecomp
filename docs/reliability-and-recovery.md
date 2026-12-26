@@ -75,14 +75,17 @@ with no device to be had, the game ends with the reason, its saves kept.
 
 Everything is made anew from the game's memory: textures are decoded again (`textures_lost`; a frame recorded before
 carries the old `textures_age` and goes back undrawn), the kept vertices are sent again from the copy the processor
-keeps, and the pipelines come from the cache on the disk. **Not brought back**: a picture that was only on the graphics
-card, one the game copied from the EFB. One copied every frame is back with the next frame. One made once and shown much
-later (the Miis' faces, made as a scene loads) shows what the game's memory holds there, blank
-as a rule, until the game makes it again, usually with the next scene.
+keeps, and the pipelines come from the cache on the disk. A picture the game copies from the EFB is only on the
+graphics card. One copied every frame is back with the next frame. One made once and shown for long (the Miis' faces,
+made as a scene loads) is read back once, a second after it was made, and kept in the computer's memory
+(`gx::keep_copy`): the new renderer gets it from there. That costs one small copy on the graphics card for each such
+picture, and nothing for those made anew each frame. **Not brought back**: such a picture made in the last second or so
+before the loss, one over 16 MB (a whole picture at a high internal resolution), or any past 64 MB of them. Its place
+shows what the game's memory holds there, blank as a rule, until the game makes it again, usually with the next scene.
 
-`FIT_TEST_DEVICE_LOST=<seconds of game time>` takes the driver's answer to a frame then for a lost device.
+`FIT_TEST_DEVICE_LOST=<seconds of game time>[,<seconds>...]` takes the driver's answer to a frame then for a lost device.
 `fit_render_test --lost-device` loses it at a frame's end, in the middle of one and while pipelines are made, and compares
-the picture after it with that of a renderer that lost nothing.
+the picture after it with that of a renderer that lost nothing; and one copied once long before.
 
 ## Updates and checks
 

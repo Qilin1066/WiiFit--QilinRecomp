@@ -2255,6 +2255,7 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
         g_stats.frames.fetch_add(1, std::memory_order_relaxed);
         submit(std::move(g_frame));
         g_frame = spare_frame();
+        textures_begin_frame(*g_frame);
         g_held_format = 0xFFu;
         g_dirty = true;
         g_join.valid = false;

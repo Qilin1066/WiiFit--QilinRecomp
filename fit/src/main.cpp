@@ -1128,10 +1128,11 @@ int main(int argc, char** argv) {
     // host::DeviceLost on this thread, which ends the loop's pass; here a save under way is let finish,
     // the game is parked at its next retrace, everything that drew is made again on a new device, and
     // the game goes on. Its textures are decoded again and the kept vertices sent again, both from
-    // memory. What was only on the graphics card is gone: pictures the game had copied from the EFB
-    // (the Miis' faces among them) are missing until it copies them again, which for those made once,
-    // as a scene loads, is at the next scene. Lost again and again (kLosses in two minutes), or no
-    // device to be had: the player is told, and the program ends. (Billy Hatcher QilinRecomp's.)
+    // memory, and so are the pictures the game copied from the EFB once, to show for long (the Miis' faces):
+    // the renderer keeps those in the computer's memory (gx::keep_copy). What was only on the graphics card is
+    // gone: such a picture made in the last second or so, or a very large one, is missing until the game copies
+    // it again. Lost again and again (kLosses in two minutes), or no device to be had: the player is told, and
+    // the program ends. (Billy Hatcher QilinRecomp's.)
     constexpr size_t kLosses = 3;
     std::vector<std::chrono::steady_clock::time_point> losses;
     uint32_t drawing_again_at = 0;  // the retrace it went on at
@@ -1211,13 +1212,20 @@ int main(int argc, char** argv) {
         rt::log("drawing again after the lost device, %.1f s later", std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count());
         qilin::host::throw_lost(true);
     };
-    // FIT_TEST_DEVICE_LOST=<seconds of game time> (tests): there, the driver's answer to a frame is taken for a lost device.
-    double lose_at = rt::env_finite_real("FIT_TEST_DEVICE_LOST").value_or(-1.0);
+    // FIT_TEST_DEVICE_LOST=<seconds of game time>[,<seconds>...] (tests): there, the driver's answer to a frame is
+    // taken for a lost device.
+    std::deque<double> lose_at;
+    if (const char* at = std::getenv("FIT_TEST_DEVICE_LOST"))
+        for (char* end = nullptr; *at; at = *end == ',' ? end + 1 : end) {
+            const double seconds = std::strtod(at, &end);
+            if (end == at) break;
+            lose_at.push_back(seconds);
+        }
     if (display) qilin::host::throw_lost(true);
     for (;;) try {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         main_doing("the window's events, input and settings");
-        if (lose_at >= 0 && renderer && fit::frame_count() / 60.0 >= lose_at) lose_at = -1.0, renderer->lose_device();
+        if (!lose_at.empty() && renderer && fit::frame_count() / 60.0 >= lose_at.front()) lose_at.pop_front(), renderer->lose_device();
         if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
         const auto keep_window = [&] {
             // (By the file worker, after any save the menu asked for first, which it would otherwise overwrite.)
