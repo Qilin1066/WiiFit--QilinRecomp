@@ -168,6 +168,10 @@ struct Buffer {
     void* mapped = nullptr;
     VkDeviceSize size = 0;
     static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
+    // The same in the GPU's own memory where the CPU can write there and there is room, else as host_visible: for
+    // a small buffer written once, in order, and read by many shaders. (Slow to read back, and a graphics card
+    // may have only 256 MB of such memory: nothing large.)
+    static Buffer host_visible_local(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     // One in the GPU's own memory, not mapped; empty where there is no room for it (tests: refused as Image::try_create's are).
     static Buffer try_local(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroy(const Gpu& gpu);
