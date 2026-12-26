@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "same_bytes.hpp"
+
 namespace fit::gx {
 
 // One vertex, every attribute GX can send, decoded to floats (the formats
@@ -395,7 +397,7 @@ public:
         for (size_t b = 0; b < kBlocks; ++b) {
             const size_t bytes = b + 1 < kBlocks ? kBlock : sizeof(State) - b * kBlock;
             if (!first) {
-                if (!((changed >> b) & 1) || std::memcmp(blocks_[before[b]].bytes, from + b * kBlock, bytes) == 0) {
+                if (!((changed >> b) & 1) || same_bytes(blocks_[before[b]].bytes, from + b * kBlock, bytes)) {
                     at[b] = before[b];
                     continue;
                 }

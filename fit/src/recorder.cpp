@@ -31,6 +31,7 @@
 #include "hud.hpp"
 #include "qilin/rt/fine_condition.hpp"
 #include "qilin/rt/system.hpp"
+#include "same_bytes.hpp"
 #include "texture.hpp"
 
 namespace fit::gx {
@@ -1647,6 +1648,17 @@ static void add_triangles(PodBuffer<uint32_t>& ix, unsigned kind, uint32_t base,
 
 QILIN_RECORDER_OUT_OF_LINE static void new_draw(const Registers& r, Frame& f, unsigned type, uint32_t first, uint32_t count,
                                                 uint32_t has, bool small, uint32_t row);
+constexpr unsigned kRunDraw = 8;  // new_draw's `type` for a kept run: `first` and `count` are its indices, already in the frame
+
+// The draw before, if triangles of these vertices drawn now may join it (record_primitive_timed); else null.
+QILIN_RECORDER_INLINE static Draw* draw_to_join(Frame& f, uint32_t has, bool small, uint32_t row) {
+    if (!g_join_on || g_dirty || !g_join.valid || g_join.has != has || g_join.small != small || g_join.row != row || g_dff_use ||
+        f.packets.empty() || f.packets.back().kind != Packet::kDraw || f.packets.back().index != g_join.draw)
+        return nullptr;
+    Draw& d = f.draws[g_join.draw];
+    // (A kept run drawn again in the frame names the indices of its first time: nothing can be added to those.)
+    return d.direct || size_t{d.first_index} + d.index_count == f.indices.size() ? &d : nullptr;
+}
 
 // (Forced inline into record_primitive: the two calls a primitive, and their frames, were 3% of recording a
 // frame of 20,000 primitives in Wii Sports QilinRecomp.)
@@ -1696,10 +1708,9 @@ QILIN_RECORDER_INLINE static void record_primitive_timed(const Registers& r, uin
     // (Not while FIT_DFF captures, which numbers draws by primitive; FIT_JOIN=0 gives every
     // primitive its own draw.)
     const uint32_t row = r.cp[0x30] & 63;
-    if (g_join_on && type <= 4 && !g_dirty && g_join.valid && g_join.has == has && g_join.small == small && g_join.row == row &&
-        !g_dff_use && !f.packets.empty() && f.packets.back().kind == Packet::kDraw && f.packets.back().index == g_join.draw) {
+    if (Draw* const joined = type <= 4 ? draw_to_join(f, has, small, row) : nullptr) {
         // (The indices written inline, the room made once: as calls, 4.6% of recording Wii Sports' Baseball.)
-        Draw& d = f.draws[g_join.draw];
+        Draw& d = *joined;
         const size_t added = triangle_indices(type, count);
         if (d.direct) [[unlikely]] {  // the first to join it: its own vertices as indices
             const uint32_t v0 = d.first_index, n = d.index_count;
@@ -1733,6 +1744,261 @@ void record_primitive(const Registers& r, uint8_t opcode, const uint8_t* data, u
     record_primitive_timed(r, opcode, data, count, known);
     g_last_decoder = count ? &g_decoders[opcode & 7] : nullptr;  // (none is looked up for no vertices)
 }
+
+// ---- runs of primitives kept decoded
+//
+// Nearly every vertex these games draw is in a display list made when a model was loaded: a Step
+// Class frame reads 100,000 vertices from them, the same ones each frame, and a crowd's figure
+// twenty times in one. A run (the primitives of one vertex format that follow each other in a
+// list; a skinned model's lists load matrices between theirs) is decoded once, with the
+// triangles its primitives make, and kept with the bytes it was made from: the commands, and what
+// they name of the vertex arrays. Drawn again, those bytes are checked against memory (a few
+// percent of the decoding they save), and the vertices go into the frame as they are; drawn a
+// second time in one frame, the draw names those already there. A run is kept from its second
+// time on; one whose bytes changed is decoded as before and waits longer each time to be kept
+// again. The draws and their pictures are the same either way. FIT_KEEP_LISTS=0 keeps none.
+namespace {
+const bool g_keep_runs = [] { const char* e = std::getenv("FIT_KEEP_LISTS"); return !(e && *e == '0') && !g_force_full; }();
+constexpr uint32_t kFewestKept = 12;             // vertices; fewer are decoded sooner than looked up
+constexpr size_t kMostKeptBytes = 96u << 20;     // all runs; past it no more are kept until some go
+constexpr size_t kMostRuns = 16384;
+constexpr uint64_t kRunFrames = 600;             // kept this long unused
+struct KeptRun {
+    // What it was decoded under: its place in memory, the format, the matrix indices the vertices take
+    // where they have none, and base and stride of each array it reads.
+    std::array<uint32_t, 32> key{};
+    uint32_t keys = 0;
+    bool kept = false, never = false;
+    uint8_t failed = 0;        // times its bytes had changed
+    uint64_t retry = 0;        // the frame from which it may be kept (again)
+    uint64_t used = 0;         // the last frame it was asked for in
+    std::vector<uint8_t> commands, elements;  // the bytes it was made from
+    struct Span {
+        const uint8_t* at;
+        uint32_t bytes;
+        uint64_t mark;         // the write watch's (texture.hpp), while `watched`
+    } spans[12] = {};          // the arrays' elements, in memory, in `elements`' order
+    bool watched = false;
+    uint8_t false_alarms = 0;  // times a page of them was written and they weren't: watched again later each time
+    uint64_t watch_from = 0;   // (the frame)
+    uint64_t writes_seen = 0;  // guest_writes_seen when they were last known unwritten
+    unsigned span_count = 0;
+    PodBuffer<SmallVertex> vertices;
+    PodBuffer<uint32_t> indices;  // from the run's first vertex
+    float last_normal[3] = {};
+    uint32_t primitives = 0, last_count = 0;
+    uint8_t last_op = 0;
+    uint64_t placed = 0;       // the frame its vertices and indices are in, and where
+    uint32_t first_vertex = 0, first_index = 0;
+    size_t bytes() const { return commands.size() + elements.size() + vertices.size() * sizeof(SmallVertex) + indices.size() * 4; }
+};
+std::unordered_map<uint64_t, KeptRun>& g_runs = *new std::unordered_map<uint64_t, KeptRun>;  // by the key's hash
+uint64_t g_run_frame = 1;
+size_t g_run_bytes = 0;
+
+void drop_run(KeptRun& k) {
+    g_run_bytes -= k.bytes();
+    k.kept = k.watched = false, k.placed = 0, k.span_count = 0;
+    k.commands = {}, k.elements = {}, k.vertices = PodBuffer<SmallVertex>(), k.indices = PodBuffer<uint32_t>();
+}
+void runs_end_frame() {
+    ++g_run_frame;
+    if (g_run_frame % 128) return;
+    for (auto it = g_runs.begin(); it != g_runs.end();) {
+        if (it->second.used + kRunFrames >= g_run_frame) {
+            ++it;
+            continue;
+        }
+        if (it->second.kept) drop_run(it->second);
+        it = g_runs.erase(it);
+    }
+}
+// Whether the run's bytes are still those it was made from. The commands are compared (they are read
+// from the copy made as the list was called). The arrays' elements needn't be read while the watch over
+// guest memory has seen no write to their pages: a trainer's model is a thousand runs that each name
+// elements all over the same arrays, and comparing them took as long as decoding.
+bool run_unchanged(KeptRun& k, const uint8_t* p, size_t left) {
+    if (k.commands.size() > left || !same_bytes(p, k.commands.data(), k.commands.size())) return false;
+    const uint64_t seen = guest_writes_seen();  // (before the pages are asked for)
+    if (k.watched) {
+        if (seen == k.writes_seen) return true;
+        bool written = false;
+        for (unsigned i = 0; i < k.span_count && !written; ++i) written = guest_written_since(k.spans[i].at, k.spans[i].bytes, k.spans[i].mark);
+        if (!written) {
+            k.writes_seen = seen;
+            return true;
+        }
+        k.watched = false;
+        k.false_alarms = uint8_t(std::min(k.false_alarms + 1, 10));
+        k.watch_from = g_run_frame + (uint64_t{1} << k.false_alarms);
+    }
+    const bool watch = g_run_frame >= k.watch_from && texture_watch_on();
+    if (watch)  // (before they are compared: a write from now on is seen)
+        for (unsigned i = 0; i < k.span_count; ++i) k.spans[i].mark = watch_guest(k.spans[i].at, k.spans[i].bytes);
+    const uint8_t* e = k.elements.data();
+    for (unsigned i = 0; i < k.span_count; e += k.spans[i++].bytes)
+        if (!same_bytes(k.spans[i].at, e, k.spans[i].bytes)) return false;
+    k.watched = watch, k.writes_seen = seen;
+    return true;
+}
+// Decode the run at p and keep it. False: it stays as it was (never: it isn't worth it).
+bool keep_run(const Registers& r, KeptRun& k, const VertexDecoder& decoder, const uint8_t* p, size_t left) {
+    const Format& fmt = decoder.format;
+    const Plan& plan = decoder.plan;
+    // Its primitives.
+    struct Primitive {
+        uint32_t at, first, count;
+        uint8_t type;
+    };
+    std::vector<Primitive> primitives;
+    unsigned stride = 0;
+    for (unsigned s = 0; s < plan.count; ++s) {
+        const Step& st = plan.steps[s];
+        const bool matrix = st.kind == Step::kPosMtx || st.kind == Step::kTexMtx;
+        const unsigned direct = st.kind == Step::kNormal ? 3u * st.n * st.cs : st.kind == Step::kColor ? st.cs : unsigned{st.n} * st.cs;
+        stride += matrix ? 1u : st.how == 1 ? direct : st.how - 1u;
+    }
+    size_t used = 0, triangles = 0;
+    uint32_t vertices = 0;
+    const unsigned vat = p[0] & 7;
+    while (left - used >= 3) {
+        const uint8_t op = p[used];
+        if (op < 0x80 || op > 0xA7 || (op & 7u) != vat) break;
+        const uint32_t count = be16(p + used + 1);
+        if (left - used < 3 + size_t{count} * stride || vertices + count > (1u << 20)) break;
+        const uint8_t type = (op >> 3) & 7;
+        if (count) primitives.push_back({uint32_t(used + 3), vertices, count, type});
+        vertices += count, triangles += triangle_indices(type, count);
+        used += 3 + size_t{count} * stride;
+        k.last_op = op, k.last_count = count;
+    }
+    if (vertices < kFewestKept || triangles == 0) {
+        k.never = true;
+        return false;
+    }
+    if (g_run_bytes + size_t{vertices} * (sizeof(SmallVertex) + 16) > kMostKeptBytes) return false;
+    k.vertices.resize(vertices);
+    // Once to see which elements it reads (as a capture does), then those copied, then again: what is
+    // kept is made from what the copy holds if memory still holds it at the end.
+    std::fill(std::begin(g_use_lo), std::end(g_use_lo), ~0u), std::fill(std::begin(g_use_hi), std::end(g_use_hi), 0u);
+    float before[3];
+    std::memcpy(before, g_last_normal, 12);
+    g_dff_use = true;
+    for (const Primitive& x : primitives) decode_best(r, fmt, plan, p + x.at, x.count, k.vertices.data() + x.first);
+    g_dff_use = false;
+    k.commands.assign(p, p + used);
+    k.elements.clear(), k.span_count = 0;
+    for (unsigned a = 0; a < 12; ++a) {
+        if (g_use_lo[a] >= g_use_hi[a]) continue;
+        const uint8_t* at = fmt.arrays[a].host + g_use_lo[a];
+        const uint32_t bytes = g_use_hi[a] - g_use_lo[a];
+        k.spans[k.span_count++] = {at, bytes, 0};
+        k.elements.insert(k.elements.end(), at, at + bytes);
+    }
+    for (const Primitive& x : primitives) decode_best(r, fmt, plan, p + x.at, x.count, k.vertices.data() + x.first);
+    std::memcpy(k.last_normal, g_last_normal, 12);
+    std::memcpy(g_last_normal, before, 12);
+    k.indices.resize(triangles);
+    uint32_t* o = k.indices.data();
+    for (const Primitive& x : primitives) write_triangles(o, x.type, x.first, x.count), o += triangle_indices(x.type, x.count);
+    k.primitives = uint32_t(primitives.size());
+    g_run_bytes += k.bytes();
+    k.kept = true, k.placed = 0;
+    const bool same = run_unchanged(k, p, left);
+    if (!same) drop_run(k);  // (written meanwhile)
+    return same;
+}
+// FIT_CHECK_DECODE: a kept run's vertices are what decoding it now gives.
+QILIN_RECORDER_OUT_OF_LINE void check_run(const Registers& r, const KeptRun& k, const VertexDecoder& decoder, const uint8_t* p) {
+    float before[3];
+    std::memcpy(before, g_last_normal, 12);
+    std::vector<SmallVertex> now;
+    size_t used = 0, first = 0;
+    while (used < k.commands.size()) {
+        const uint32_t count = be16(p + used + 1);
+        now.resize(count);
+        used += 3;
+        if (count) used += decode_checked(r, decoder.format, decoder.plan, p + used, count, now.data());
+        if (first + count > k.vertices.size() || (count && std::memcmp(now.data(), k.vertices.data() + first, count * sizeof(SmallVertex)) != 0))
+            rt::fatal(nullptr, "FIT_CHECK_DECODE: a kept run of %u primitives differs from its display list", k.primitives);
+        first += count;
+    }
+    if (std::memcmp(k.last_normal, g_last_normal, 12) != 0) rt::fatal(nullptr, "FIT_CHECK_DECODE: a kept run's last normal differs");
+    std::memcpy(g_last_normal, before, 12);
+}
+}  // namespace
+
+bool record_kept_run(const Registers& r, const uint8_t* p, size_t left, uint32_t address, uint32_t serial, bool cp_unchanged, RunDrawn& drawn) {
+    if (!g_keep_runs || g_dff_use || ((p[0] >> 3) & 7) > 4) return false;
+    const unsigned vat = p[0] & 7;
+    const VertexDecoder& decoder = cp_unchanged && g_last_decoder == &g_decoders[vat] ? *g_last_decoder : vertex_decoder(r, vat);
+    const Plan& plan = decoder.plan;
+    // The compact layout's vertices with normals of their own: what a run gives then hangs on nothing before it.
+    if (!plan.usable || !(plan.has & kHasNormal) || (plan.has & kBig) || std::memcmp(g_last_tangent, kZero3, 12) != 0 ||
+        std::memcmp(g_last_binormal, kZero3, 12) != 0)
+        return false;
+    std::array<uint32_t, 32> key;
+    uint32_t keys = 0;
+    const Format& fmt = decoder.format;
+    for (const uint32_t w : {address, vat, fmt.vcd_lo, fmt.vcd_hi, fmt.a, fmt.b, fmt.c, decoder.matrix_a, decoder.matrix_b}) key[keys++] = w;
+    for (unsigned a = 0; a < 12; ++a)
+        if (fmt.arrays[a].any) key[keys++] = decoder.bases[a], key[keys++] = decoder.strides[a];
+    if (keys > key.size() - 2) return false;
+    uint64_t hash = keys;
+    for (uint32_t i = 0; i < keys; ++i) hash = (hash ^ key[i]) * 0x9E3779B97F4A7C15ull, hash ^= hash >> 29;
+    const auto found = g_runs.find(hash);
+    if (found == g_runs.end()) {  // its first time: only remembered
+        if (g_runs.size() >= kMostRuns) return false;
+        KeptRun& k = g_runs[hash];
+        k.key = key, k.keys = keys, k.used = g_run_frame;
+        return false;
+    }
+    KeptRun& k = found->second;
+    if (k.keys != keys || std::memcmp(k.key.data(), key.data(), keys * sizeof key[0]) != 0) return false;  // (another's hash)
+    k.used = g_run_frame;
+    if (k.never) return false;
+    if (!k.kept) {
+        if (g_run_frame < k.retry || !keep_run(r, k, decoder, p, left)) return false;
+    } else if (!run_unchanged(k, p, left)) {
+        drop_run(k);
+        k.failed = uint8_t(std::min(k.failed + 1, 9));
+        k.retry = g_run_frame + (uint64_t{1} << k.failed);
+        return false;
+    }
+    if (g_check_decode) [[unlikely]] check_run(r, k, decoder, p);
+
+    Frame& f = *g_frame;
+    g_primitive_serial = serial;
+    const uint32_t row = r.cp[0x30] & 63, n = uint32_t(k.indices.size());
+    Draw* const d = draw_to_join(f, plan.has, true, row);
+    if (d && d->direct) {  // the draw it joins: its own vertices as indices first
+        const uint32_t v0 = d->first_index, count = d->index_count;
+        const unsigned kind = d->direct == 2 ? 3 : 2;
+        d->first_index = uint32_t(f.indices.size());
+        write_triangles(f.indices.grow(triangle_indices(kind, count)), kind, v0, count);
+        d->direct = 0;
+    }
+    const bool placed = k.placed == g_run_frame;
+    if (!placed) {
+        k.placed = g_run_frame;
+        k.first_vertex = uint32_t(f.small.size());
+        f.small.append(k.vertices.data(), k.vertices.size());
+    }
+    if (!placed || d) {
+        k.first_index = uint32_t(f.indices.size());
+        uint32_t* o = f.indices.grow(n);
+        const uint32_t* from = k.indices.data();
+        const uint32_t base = k.first_vertex;
+        for (uint32_t i = 0; i < n; ++i) o[i] = from[i] + base;
+    }
+    if (d) d->index_count = uint32_t(f.indices.size()) - d->first_index;
+    else new_draw(r, f, kRunDraw, k.first_index, n, plan.has, true, row);
+    std::memcpy(g_last_normal, k.last_normal, 12);
+    g_last_decoder = &g_decoders[vat];
+    drawn = {k.commands.size(), k.primitives, uint32_t(k.vertices.size()), k.last_count, k.last_op};
+    return true;
+}
+
 // A primitive that begins a draw of its own (the state built again first where it changed).
 static void new_draw(const Registers& r, Frame& f, unsigned type, uint32_t first, uint32_t count, uint32_t has, bool small, uint32_t row) {
     auto& ix = f.indices;
@@ -1777,9 +2043,10 @@ static void new_draw(const Registers& r, Frame& f, unsigned type, uint32_t first
         case 4: add_triangles(ix, type, first, count); break;  // fan
         case 5: d.direct = 1, d.first_index = first, d.index_count = count / 2 * 2; break;            // lines
         case 6: d.direct = 2, d.first_index = first, d.index_count = count >= 2 ? count : 0; break;  // line strip
+        case kRunDraw: d.first_index = first, d.index_count = count; break;
         default: d.direct = 1, d.first_index = first, d.index_count = count; break;                  // points
     }
-    if (!d.direct) d.index_count = uint32_t(ix.size()) - d.first_index;
+    if (!d.direct && type != kRunDraw) d.index_count = uint32_t(ix.size()) - d.first_index;
     if (d.index_count == 0) {  // nothing to draw; but the state may be new (g_dirty, above), so nothing joins the draw before it
         g_join.valid = false;
         return;
@@ -1789,7 +2056,8 @@ static void new_draw(const Registers& r, Frame& f, unsigned type, uint32_t first
     d.pipeline.small_vertices = small;
     d.shape = shape_id(r.bp);
     f.alpha_target = alpha_target;
-    d.pipeline.topology = type <= 4 ? 0 : type <= 6 ? 1 : 2;
+    const bool triangles = type <= 4 || type == kRunDraw;
+    d.pipeline.topology = triangles ? 0 : type <= 6 ? 1 : 2;
     d.line_width = uint8_t(r.bp[0x22] & 255);         // in sixths of a pixel
     d.point_size = uint8_t((r.bp[0x22] >> 8) & 255);
     if (d.pipeline.topology == 2) {
@@ -1829,7 +2097,7 @@ static void new_draw(const Registers& r, Frame& f, unsigned type, uint32_t first
     if (row % 3 == 0 && row / 3 < kMatrixSlots && g_slot_load[row / 3] != kNoLoad)
         d.tag = f.loads[g_slot_load[row / 3]].tag, d.context = f.loads[g_slot_load[row / 3]].context;
     f.packets.push_back({Packet::kDraw, uint32_t(f.draws.size())});
-    g_join = {type <= 4, uint32_t(f.draws.size()), has, small, row};
+    g_join = {triangles, uint32_t(f.draws.size()), has, small, row};
     f.draws.push_back(d);
 }
 
@@ -1997,6 +2265,7 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
         g_dirty = true;
         g_join.valid = false;
         std::fill(std::begin(g_slot_load), std::end(g_slot_load), kNoLoad);  // loads don't outlive their frame
+        runs_end_frame();
         g_view = kNoView;
     }
 }
