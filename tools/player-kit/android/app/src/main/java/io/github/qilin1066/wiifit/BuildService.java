@@ -468,7 +468,7 @@ public final class BuildService extends Service {
 
     private static void copyImage(Context context, ContentResolver resolver, Uri uri, File image, String shown, long total,
                                   DeviceBuild.Progress progress) throws IOException {
-        try (InputStream input = resolver.openInputStream(uri)) {
+        try (InputStream input = DiscStart.checked(resolver.openInputStream(uri), DeviceRecipe.names(), "RFN", "RFP")) {
             if (input == null) throw new IOException("Cannot open " + shown + ".");
             byte[] buffer = new byte[1 << 20];
             int got = 0;
