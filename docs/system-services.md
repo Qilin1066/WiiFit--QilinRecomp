@@ -30,10 +30,15 @@ data read, and the room check before a save) are four more rows,
 `fit_sdk.*`, from each description's `fit_sdk`. `qilin lift` (and `qilin sdk
 <main.dol>`, which prints the result) finds each in the main.dol by them, the
 game's own builds' first: a shape found exactly once is that function; one
-next to a found function is checked where the distance says; the variables
+next to a found function is checked where the distance says; one whose code
+loads one other number (a line of its source file, for `OSPanic`) is taken only
+where the nearest found functions on both sides of it agree it is; the variables
 come from the functions that use them, as above. A supported build (by
 SHA-256) must come out exactly as the table and its description say; any
-other build of the game is taken unchecked. Lifting stops naming every
+other build of the game is taken unchecked: it needs the functions all the
+game's supported builds have, and those only some have, or only another game's,
+are found where they are there (the Korean Wii Fit uses `OSTryLockMutex`, the
+USA one doesn't). Lifting stops naming every
 function and variable the game needs that wasn't found. On the two USA discs
 the lift's table is the committed one, all 313 rows of each column (239 of
 them in Wii Fit, 234 in Wii Fit Plus, variables included), and the four

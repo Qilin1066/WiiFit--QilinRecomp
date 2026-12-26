@@ -523,7 +523,7 @@ add_test(NAME qilin_disc_fuzz_test COMMAND qilin_disc_fuzz_test)
 set_tests_properties(qilin_disc_fuzz_test PROPERTIES TIMEOUT 300)
 # The SDK matcher (recomp/src/sdk_match.hpp): its shapes against the table the runtime has
 # (fit/src/sdk_symbols.inc) and the descriptions' fit_sdk, and matching on a made-up program. No game files.
-add_executable(qilin_sdk_match_test recomp/tests/sdk_match_test.cpp fit/games/RFNE01.cpp fit/games/RFPE01.cpp)
+add_executable(qilin_sdk_match_test recomp/tests/sdk_match_test.cpp fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/RFNK01.cpp)
 target_include_directories(qilin_sdk_match_test PRIVATE fit/src runtime/include)
 target_link_libraries(qilin_sdk_match_test PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_sdk_match_test)
@@ -813,7 +813,7 @@ if(ANDROID)
     list(APPEND fit_runtime_sources fit/src/android_touch.cpp)  # the app's touch controls and their JNI natives
 endif()
 # The games' descriptions (game.hpp): data only, in the runtime and in the tests.
-set(fit_game_descriptions fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/all.cpp)
+set(fit_game_descriptions fit/games/RFNE01.cpp fit/games/RFPE01.cpp fit/games/RFNK01.cpp fit/games/all.cpp)
 # The games: program name, the name of its description in fit::games, its
 # disc ID, its title, how many files its lifted code is split into (by its
 # size: Wii Fit Plus's main.dol is about half as large again as Wii Fit's), and the

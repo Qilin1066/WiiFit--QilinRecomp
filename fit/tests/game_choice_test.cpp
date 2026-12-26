@@ -50,6 +50,10 @@ void test_supported() {
     const Game& plus = games::wii_fit_plus;
     c = choose_game(plus, lifted(plus.main_program().sha256, "", "RFPE01", 0, plus.main_program().boot, plus.main_program().fit_sdk));
     CHECK(c.game == &plus && c.problem.empty());
+    // The Korean Wii Fit, a supported build of the same game: its own description from the USA game's program.
+    const Game& kor = games::wii_fit_kor;
+    c = choose_game(base, lifted(kor.main_program().sha256, "", "RFNK01", 0, kor.main_program().boot, kor.main_program().fit_sdk));
+    CHECK(c.game == &kor && c.problem.empty() && same(kor.region, "Korea") && kor.languages.size() == 1 && kor.languages[0] == 9);
     c = choose_game(plus, lifted(p.sha256, "", "RFNE01", 1));
     CHECK(c.game != &base && c.game->family == Family::wii_fit_plus && c.game->standing == Standing::unchecked);
 }
@@ -88,7 +92,8 @@ void test_regions() {
     CHECK(area_of("RFPK01") == Area::korea && area_of("RFPD01") == Area::europe && area_of("RFPU01") == Area::europe);
     CHECK(area_languages(Area::usa).size() == 3 && area_languages(Area::europe).size() == 6);
     // Every description: the supported builds, distinct, each with its own build's addresses.
-    CHECK(all_games().size() == 2 && all_games()[0] == &games::wii_fit && all_games()[1] == &games::wii_fit_plus);
+    CHECK(all_games().size() == 3 && all_games()[0] == &games::wii_fit && all_games()[1] == &games::wii_fit_plus &&
+          all_games()[2] == &games::wii_fit_kor);
     for (const Game* g : all_games()) {
         const Program& p = g->main_program();
         CHECK(!g->languages.empty() && g->programs.size() >= 1 && g->standing == Standing::supported && p.boot.known());

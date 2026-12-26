@@ -25,7 +25,8 @@ Another revision of a supported disc ID can use the existing build if its `main.
 |---|---|---|---|---|---|
 | Wii Fit | USA | `RFNE01` | 1 | `ba637709e823aef4aac5ee946d12c4a7784cf795cd06944e948609c825375acc` | supported: played and checked here |
 | Wii Fit Plus | USA | `RFPE01` | 0 | `5a03d9e473053fbe76a245ef163a6ae1ff1e5bfbf29c6a89358bbdff66a71365` | supported |
-| Wii Fit or Wii Fit Plus | Europe, Japan, Korea (`RFNP01`, `RFPJ01`, ...), or a revision with a different executable | | any | | not officially supported, and not buildable yet: each needs a library plan of its own; please report yours with its SHA-256 |
+| Wii Fit | Korea | `RFNK01` | 0 | `688b7008c773d6102fba7757283bc242dfa1d07079015cb88c9c1b2ae111c2f6` | supported, less tried than the USA disc: its first start, its set-up and the Body Test up to the weight and BMI were played here (on a Mac), in Korean; its own plan (`data/RFNK01`) |
+| Wii Fit or Wii Fit Plus | Europe, Japan (`RFNP01`, `RFPJ01`, ...), Wii Fit Plus from Korea (`RFPK01`), or a revision with a different executable | | any | | not officially supported, and not buildable yet: each needs a library plan of its own; please report yours with its SHA-256 |
 
 No Wii Fit build is described from a decompilation.
 
