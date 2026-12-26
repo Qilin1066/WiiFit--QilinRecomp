@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiifit/TouchLayout.java'),
                     str(root/'tools/tests/android/TouchLayoutTest.java'),
                     str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiifit/SaveArchive.java'),
+                    str(root/'tools/player-kit/android/app/src/main/java/io/github/qilin1066/wiifit/WholeZip.java'),
                     str(root/'tools/tests/android/SaveArchiveTest.java')],check=True)
     subprocess.run([a.java,'-cp',tmp,'io.github.qilin1066.wiifit.TouchLayoutTest'],check=True)
     # The saves zip: exported, imported over other saves, and foreign or unsafe zips refused (SaveArchive.java).
