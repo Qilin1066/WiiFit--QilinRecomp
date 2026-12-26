@@ -41,7 +41,7 @@ public:
                 const uint32_t room = std::min(kMost[r], std::max({d.wanted, d.room * 2, kLeast[r]}));
                 try {
                     // (The room for all there can ever be at the first: memory nobody writes costs nothing, and growing
-                    // copied what there was with the renderer kept out, up to 7 MB in the middle of a race.)
+                    // would copy what there is with the renderer kept out.)
                     if (d.room == 0) d.bytes.reserve(size_t{kMost[r]} * kBytes[r]);
                     d.bytes.resize(size_t(room) * kBytes[r]);
                     give(d, d.room, room - d.room);
@@ -114,7 +114,6 @@ public:
         };
         if (held.serial < log_from_) std::fill(std::begin(held.room), std::end(held.room), 0u);
         // What was written since to the room it knows; and of a row's new room all that has been written.
-        // (It was everything again, the room nobody had written to as well, whenever one row grew.)
         uint32_t known[kRows];
         for (unsigned r = 0; r < kRows; ++r) known[r] = std::min(held.room[r], room[r]);
         if (known[kSmall] | known[kIndices])
