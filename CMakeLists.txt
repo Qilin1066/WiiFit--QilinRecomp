@@ -678,6 +678,26 @@ target_link_libraries(fit_settings_test PRIVATE fit_test_game qilin_rt qilin_war
 target_compile_definitions(fit_settings_test PRIVATE FIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")  # recomplauncher.json's keys
 qilin_tool(fit_settings_test)
 add_test(NAME fit_settings_test COMMAND fit_settings_test)
+# The settings menu in its languages: every text has its phrase (menu_text.hpp), and every page fits a
+# computer's window and, drawn as a phone or tablet has it, theirs. No window and no graphics card.
+if(TARGET qilin_host AND NOT QILIN_IOS AND NOT ANDROID)
+    add_executable(fit_menu_text_test fit/tests/menu_text_test.cpp)
+    target_include_directories(fit_menu_text_test PRIVATE fit/src)
+    target_link_libraries(fit_menu_text_test PRIVATE qilin_imgui qilin_warnings)
+    qilin_tool(fit_menu_text_test)
+    add_test(NAME fit_menu_text_test COMMAND fit_menu_text_test ${CMAKE_SOURCE_DIR}/fit/src ${CMAKE_SOURCE_DIR}/host ${CMAKE_SOURCE_DIR}/runtime)
+    foreach(test fit_menu_layout_test fit_menu_layout_phone_test)
+        add_executable(${test} fit/tests/menu_layout_test.cpp fit/src/settings.cpp fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/board.cpp)
+        target_include_directories(${test} PRIVATE fit/src)
+        target_link_libraries(${test} PRIVATE qilin_host qilin_imgui qilin_dol qilin_rt SDL3::SDL3-static qilin_warnings)
+        qilin_tool(${test})
+        add_test(NAME ${test} COMMAND ${test})
+    endforeach()
+    target_compile_definitions(fit_menu_layout_phone_test PRIVATE QILIN_MENU_HANDHELD=1)
+    if(NOT MSVC)  # menu.cpp's Vulkan structures, {sType} with the rest zeroed
+        set_source_files_properties(fit/tests/menu_layout_test.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
+    endif()
+endif()
 # The app sent to the background: a save under way let finish, then the game parked.
 add_executable(fit_background_test fit/tests/background_test.cpp)
 target_include_directories(fit_background_test PRIVATE fit/src)

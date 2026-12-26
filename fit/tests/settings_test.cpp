@@ -38,7 +38,7 @@ bool same(const fit::Settings& a, const fit::Settings& b) {
         a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h || a.aspect_auto != b.aspect_auto || a.hud != b.hud || a.sound_device != b.sound_device || a.sound_latency_ms != b.sound_latency_ms || a.window_width != b.window_width || a.window_height != b.window_height ||
         a.window_x != b.window_x || a.window_y != b.window_y || a.window_maximized != b.window_maximized || a.pause_unfocused != b.pause_unfocused ||
         a.pause_on_disconnect != b.pause_on_disconnect || a.pause_asleep != b.pause_asleep || a.hud_placement != b.hud_placement || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y || a.frame_rate != b.frame_rate ||
-        (a.frame_rate == fit::FrameRate::custom && a.frame_rate_hz != b.frame_rate_hz) || a.menu_size != b.menu_size ||
+        (a.frame_rate == fit::FrameRate::custom && a.frame_rate_hz != b.frame_rate_hz) || a.menu_size != b.menu_size || a.menu_language != b.menu_language ||
         a.texture_dump != b.texture_dump || a.texture_load != b.texture_load || a.board != b.board ||
         a.board_weight != b.board_weight || a.board_motion != b.board_motion || a.jog_pace != b.jog_pace || a.board_preset != b.board_preset ||
         a.board_preset_auto != b.board_preset_auto)
@@ -252,6 +252,7 @@ int main() {
         check(!fit::parse_settings("[display]\npreset = huge\n", s, e) && e.find("presets are") != std::string::npos,
               "an unknown preset");
         check(error_of("[display]\nanisotropy = 3\n").find("1, 2, 4, 8 or 16") != std::string::npos, "anisotropy is a power of two");
+        check(!error_of("[display]\nmenu_language = klingon\n").empty(), "a language the menu doesn't have");
         check(s.msaa == 4 && fit::Settings{}.msaa == 1, "multisampling: off by default, 4x in the desktop preset");
         {
             fit::Settings o, l;
@@ -329,7 +330,7 @@ int main() {
         s.pause_unfocused = true, s.pause_on_disconnect = true, s.pause_asleep = false;
         s.hud_placement = fit::HudPlacement::custom, s.hud_inset_x = 5, s.hud_inset_y = 25;
         s.aspect_w = 64, s.aspect_h = 27, s.hud = fit::Hud::middle, s.frame_rate = fit::FrameRate::unlimited;
-        s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true, s.menu_size = 140;
+        s.low_latency = false, s.match_refresh = false, s.variable_refresh = true, s.performance_overlay = true, s.menu_size = 140, s.menu_language = 3;
         s.texture_dump = true, s.texture_load = false, s.draw_distance = 16, s.lod_bias = -3, s.true_color = false;
         s.controller3 = "guid:n:70616433:0", s.controller4 = "guid:n:70616434:0", s.nunchuk = 2, s.motion_controls = false;
         s.board = 0, s.board_weight = 75, s.board_motion = true, s.jog_pace = 190, s.board_preset = 6, s.board_preset_auto = false;
@@ -406,9 +407,9 @@ int main() {
         check(fit::apply_preset(s, "desktop") && s.scale == 0 && s.msaa == 4 && s.frame_rate == fit::FrameRate::display && s.aspect_auto,
               "desktop: the screen's");
         check(!fit::apply_preset(s, "none"), "no such preset");
-        s.menu_size = 150, s.fullscreen = true, s.window_x = 12, s.jog_pace = 200, s.language = 3, s.controls[fit::kCtlOne].clear();
+        s.menu_size = 150, s.menu_language = 3, s.fullscreen = true, s.window_x = 12, s.jog_pace = 200, s.language = 3, s.controls[fit::kCtlOne].clear();
         fit::Settings kept = d;
-        kept.menu_size = 150, kept.fullscreen = true, kept.window_x = 12, kept.jog_pace = 200, kept.language = 3, kept.volume = 30, kept.gpu = "A card";
+        kept.menu_size = 150, kept.menu_language = 3, kept.fullscreen = true, kept.window_x = 12, kept.jog_pace = 200, kept.language = 3, kept.volume = 30, kept.gpu = "A card";
         kept.controls[fit::kCtlOne].clear();
         fit::default_picture(s);
         check(same(s, kept), "the picture's settings back to the defaults, everything else kept");

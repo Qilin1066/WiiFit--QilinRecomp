@@ -326,7 +326,7 @@ void default_picture(Settings& s) {
     s = d;
     // Everything that isn't the picture's, as it was.
     s.enhanced_display = now.enhanced_display;
-    s.fullscreen = now.fullscreen, s.monitor = now.monitor, s.gpu = now.gpu, s.menu_size = now.menu_size, s.texture_dump = now.texture_dump;
+    s.fullscreen = now.fullscreen, s.monitor = now.monitor, s.gpu = now.gpu, s.menu_size = now.menu_size, s.menu_language = now.menu_language, s.texture_dump = now.texture_dump;
     s.window_width = now.window_width, s.window_height = now.window_height, s.window_x = now.window_x, s.window_y = now.window_y;
     s.window_maximized = now.window_maximized, s.pause_unfocused = now.pause_unfocused;
     s.controller1 = now.controller1, s.controller2 = now.controller2, s.controller3 = now.controller3, s.controller4 = now.controller4;
@@ -629,6 +629,12 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 s.gpu = value;
             } else if (name == "performance_overlay") {
                 if (!boolean(s.performance_overlay)) return false;
+            } else if (name == "menu_language") {
+                bool known = v == "system";
+                if (known) s.menu_language = 0;
+                for (unsigned i = 0; i < std::size(kMenuLanguages); ++i)
+                    if (v == kMenuLanguages[i]) s.menu_language = i + 1, known = true;
+                if (!known) return fail("menu_language is system, english, german, french, spanish or italian");
             } else if (name == "menu_size") {
                 if (!number(s.menu_size, kMenuSizeLeast, kMenuSizeMost)) return false;
             } else if (name == "match_refresh") {
@@ -665,7 +671,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (fullscreen monitor aspect hud hud_placement hud_inset_x hud_inset_y scaling smooth smaa fsr sharpness look scanlines mask internal_scale anisotropy msaa fsr3 fsr3_frame_generation draw_distance texture_lod_bias true_color vsync low_latency frame_rate gpu "
-                            "performance_overlay menu_size match_refresh variable_refresh texture_dump texture_load "
+                            "performance_overlay menu_size menu_language match_refresh variable_refresh texture_dump texture_load "
                             "window_width window_height window_x window_y window_maximized pause_unfocused)");
             }
             return true;
@@ -927,6 +933,8 @@ std::string settings_text(const Settings& s) {
         "performance_overlay = " + b(s.performance_overlay) + "\n"
         "# The settings menu's size, in percent (60 to 250).\n"
         "menu_size = " + std::to_string(s.menu_size) + "\n"
+        "# The menu's own language: system, english, german, french, spanish or italian.\n"
+        "menu_language = " + std::string(s.menu_language >= 1 && s.menu_language <= std::size(kMenuLanguages) ? kMenuLanguages[s.menu_language - 1] : "system") + "\n"
         "# Fullscreen on a display whose refresh isn't a multiple of 60 Hz (75, 144, 165 Hz): switch to the\n"
         "# highest refresh at the same resolution that is (120 Hz on a 144 Hz monitor), so frames are even.\n"
         "match_refresh = " + b(s.match_refresh) + "\n"
