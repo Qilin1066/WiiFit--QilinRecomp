@@ -635,7 +635,7 @@ add_test(NAME fit_rom_font_test COMMAND fit_rom_font_test)
 # functions written in C++: no game files needed.
 add_executable(fit_threads_test fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp fit/src/priority.cpp
                fit/src/rom_font.cpp)
-target_include_directories(fit_threads_test PRIVATE fit/src)
+target_include_directories(fit_threads_test PRIVATE fit/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(fit_threads_test PRIVATE fit_test_game qilin_rt qilin_warnings)
 qilin_tool(fit_threads_test)
 add_test(NAME fit_threads_test COMMAND fit_threads_test)
