@@ -464,6 +464,9 @@ if(QILIN_HOST)
     # And with every renderer multisampled 4x (the menu's setting), as players may have it.
     add_test(NAME fit_render_test_msaa COMMAND fit_render_test)
     set_tests_properties(fit_render_test_msaa PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 ENVIRONMENT "FIT_MSAA=4")
+    # What reads the depth and the constant alpha, as on a GPU without dual-source blending (many phones).
+    add_test(NAME fit_no_dual_source_test COMMAND fit_render_test --no-dual-source-test)
+    set_tests_properties(fit_no_dual_source_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "FIT_MSAA=4")
     add_test(NAME fit_pack_test COMMAND fit_render_test --pack-test)  # (texture packs: names, PNG files, dumps, replacements; no GPU)
     set_tests_properties(fit_pack_test PROPERTIES TIMEOUT 300)  # (24 large PNG dumps and 200 1 MB textures: 80 s on a loaded machine)
 
@@ -473,7 +476,7 @@ if(QILIN_HOST)
     set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
     if(QILIN_GRAPHICS_TEST_ENV)
         set_property(TEST qilin_vktest qilin_padtest fit_render_test fit_render_test_ubershader
-                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_render_test_scaled_copy fit_render_test_lost_device fit_render_test_fsr3 APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+                     fit_render_test_specialized fit_render_test_full_vertices fit_render_test_msaa fit_no_dual_source_test fit_render_test_scaled_copy fit_render_test_lost_device fit_render_test_fsr3 APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
     endif()
 
     # The downloads' launcher, `Play <game>` (Windows: .exe; macOS: the
