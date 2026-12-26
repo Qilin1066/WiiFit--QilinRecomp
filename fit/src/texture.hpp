@@ -49,10 +49,10 @@ void textures_lost();
 uint32_t textures_age();
 // A copy of the EFB the game made once and goes on showing (a Mii's face, made as a scene loads), read
 // back by the renderer once it has lasted a while: w * h * 4 bytes. Kept until copy_gone (the renderer
-// was told that the copy is released), up to kKeptBytes of them together, no more than a quarter of
+// was told that the copy is released), up to `most` bytes of them together, no more than a quarter of
 // that each. The drawing thread.
 inline constexpr size_t kKeptBytes = size_t(64) << 20;
-void keep_copy(int32_t id, uint32_t w, uint32_t h, std::vector<uint8_t> rgba);
+void keep_copy(int32_t id, uint32_t w, uint32_t h, std::vector<uint8_t> rgba, size_t most = kKeptBytes);
 void copy_gone(int32_t id);
 // A new frame is being recorded: it brings the kept copies, the first after textures_lost.
 void textures_begin_frame(Frame& frame);
