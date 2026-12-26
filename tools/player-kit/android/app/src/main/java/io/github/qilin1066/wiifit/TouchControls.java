@@ -146,7 +146,11 @@ final class TouchControls extends View {
     @Override public boolean performClick() { super.performClick(); return true; }
     // A colour of the overlay's, its alpha as at the usual opacity.
     private int shade(int alpha, int r, int g, int b) { return Color.argb(alpha*opacity/100,r,g,b); }
-    private void button(Canvas canvas, TouchLayout.Button b, String label, boolean pressed) {
+    // The buttons' labels in the player's language, looked up once each.
+    private final java.util.Map<String, String> words = new java.util.HashMap<>();
+    private String word(String label) { return words.computeIfAbsent(label, text -> Say.it(getContext(), text)); }
+    private void button(Canvas canvas, TouchLayout.Button b, String english, boolean pressed) {
+        String label = word(english);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(pressed ? shade(215,70,145,110)
             : b.code == TouchLayout.A ? shade(185,35,48,65) : shade(145,24,28,35));
@@ -177,7 +181,7 @@ final class TouchControls extends View {
         canvas.drawCircle(layout.lean.x+layout.leanX/100f*layout.lean.radius*.6f,
                           layout.lean.y-layout.leanY/100f*layout.lean.radius*.6f,22*layout.scale,paint);
         paint.setColor(shade(150,240,240,245)); paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(13*layout.scale);
-        canvas.drawText("Lean",layout.lean.x,layout.lean.y-layout.lean.radius*.72f,paint);
+        canvas.drawText(word("Lean"),layout.lean.x,layout.lean.y-layout.lean.radius*.72f,paint);
         for (TouchLayout.Button b : layout.buttons)
             if (layout.shown(b)) button(canvas,b,b.label,(layout.held & b.code) != 0 || (layout.more & b.more) != 0);
     }

@@ -80,7 +80,6 @@ All enhancements live behind a settings file with presets, e.g.:
 Looked at on 25 December 2026 and left, with what each takes:
 - **A graphics card that is lost** (a driver reset): the game ends with what can be done. To go on, the device, the renderer and the window's images are made anew, as in AV-Flipper QilinRecomp's main loop, and images made ahead given up; it needs a way to lose a device on purpose to be tried.
 - **Touch controls placed by finger** (Android), and touch controls on an iPad (iOS has none): a page to drag each button, the places kept per game; on the iPad also the pointer and the motion.
-- **The menu and the Android app in the player's language:** the menu's 125 to 140 labels through a phrase table, the app's words into `strings.xml`.
 - **At most 30 pictures a second while a phone is hot:** the system's thermal state read, and the pictures between frames held back; to be tried on a phone.
 - **Brightness, contrast, gamma, saturation, a colour-blindness aid:** a term in the last pass (`host/src/display.cpp`) and its shaders.
 - **Night mode and balance:** a stage before the sound's queue (mono is the console's own setting already).
