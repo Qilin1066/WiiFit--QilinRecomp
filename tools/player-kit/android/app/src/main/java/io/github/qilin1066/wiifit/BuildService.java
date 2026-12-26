@@ -368,7 +368,9 @@ public final class BuildService extends Service {
                     }
                     // Room for it, said before the copy rather than as "no space" gigabytes into it
                     // (with 1 GB to spare: the build needs its own room after, which it checks).
-                    long needed = DocumentTree.size(resolver, uri, discFiles.id), free = DeviceBuild.roomIn(context, temporary);
+                    long needed = DocumentTree.size(resolver, uri, discFiles.id);
+                    DeviceBuild.clearKept(context, temporary, needed + (1L << 30), null);
+                    long free = DeviceBuild.roomIn(context, temporary);
                     if (needed + (1L << 30) > free)
                         throw new IOException(String.format(Locale.ROOT,
                             "The disc's files need %.1f GB free on this device and %.1f GB are free. Free some space, then add the disc again.",
@@ -475,7 +477,9 @@ public final class BuildService extends Service {
             if (problem != null) throw new IOException(problem);
             // Room for the image's copy and for what it unpacks to beside it (the build checks its own).
             File folder = image.getParentFile();
-            long free = folder != null ? DeviceBuild.roomIn(context, folder) : 0, needed = 2 * total + (1L << 30);
+            long needed = 2 * total + (1L << 30);
+            if (total > 0) DeviceBuild.clearKept(context, folder, needed, null);
+            long free = folder != null ? DeviceBuild.roomIn(context, folder) : 0;
             if (total > 0 && free > 0) {
                 if (needed > free)
                     throw new IOException(String.format(Locale.ROOT,
