@@ -14,7 +14,7 @@
 // fit_gpu_test --bench-dff <file.dff> [times]: wiiplay --bench-record without the game (the
 // recorder's cost on a captured frame; FIT_PROFILE=<file> samples it as in the game).
 // fit_gpu_test --render-dff <file.dff> <out.ppm> [loops]: wiiplay --render-dff without the game
-// (main.cpp's steps), for checking that a recorder change leaves the pictures as they were.
+// (main.cpp's steps), for checking that a recorder change leaves the pictures as they were; FIT_SCALE, FIT_MSAA as set.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -384,6 +384,7 @@ int render_dff(const char* path, const char* out, unsigned loops) {
     unsigned scale = 1;
     if (const char* e = std::getenv("FIT_SCALE")) scale = static_cast<unsigned>(std::clamp(std::atoi(e), 1, 8));
     fit::Renderer renderer(display.gpu(), scale, 1);
+    if (const char* e = std::getenv("FIT_MSAA")) renderer.set_msaa(static_cast<unsigned>(std::clamp(std::atoi(e), 1, 8)));
     renderer.set_true_color(std::getenv("FIT_TRUE_COLOR") != nullptr);
     uint32_t shown_w = 0, shown_h = 0;
     fit::replay_dff(path, loops, [&](fit::gx::Frame& f) {

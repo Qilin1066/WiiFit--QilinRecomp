@@ -260,6 +260,24 @@ std::vector<uint32_t> with_centroid(const uint32_t* code, size_t bytes) {
     return spv;
 }
 
+// The same pixel shader with its depth test and write before it runs (SPIR-V's EarlyFragmentTests,
+// gx.frag's EARLY_Z), for PipelineKey::depth_out 2: one execution mode beside the module's others,
+// rather than another copy of each cover module in shaders.inc (Wii Sports QilinRecomp's).
+std::vector<uint32_t> with_early_tests(std::vector<uint32_t> spv) {
+    uint32_t entry = 0;
+    size_t at = 0;
+    for (size_t i = 5; i < spv.size() && (spv[i] >> 16);) {
+        const uint32_t op = spv[i] & 0xFFFFu, words = spv[i] >> 16;
+        if (op == 15 && words >= 3 && !entry) entry = spv[i + 2];  // OpEntryPoint: its function
+        if (op == 16 && !at) at = i;                                // the first OpExecutionMode
+        i += words;
+    }
+    if (!entry || !at) rt::fatal(nullptr, "render: a pixel shader with no entry point or execution mode to put early tests beside");
+    const uint32_t mode[3] = {(3u << 16) | 16u, entry, 9u};  // OpExecutionMode %entry EarlyFragmentTests
+    spv.insert(spv.begin() + long(at), mode, mode + 3);
+    return spv;
+}
+
 VkShaderModule module(VkDevice dev, const uint32_t* code, size_t bytes) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = bytes;
@@ -490,6 +508,7 @@ struct Renderer::Impl {
     // (more: the ubershader's, specialised by its constants).
     static constexpr unsigned kCoverStages = 4;
     VkShaderModule gx_frag_cover, gx_frag_cover_stages[kCoverStages];
+    VkShaderModule gx_frag_cover_early, gx_frag_cover_stages_early[kCoverStages];  // depth_out 2 (with_early_tests)
     // The plain modules with centroid inputs (with_centroid), for multisampled draws: the same kinds.
     VkShaderModule gx_frag_ms, gx_frag_depth_ms, gx_frag_early_ms, gx_frag_stages_ms[16];
     VkDescriptorSetLayout states_layout, textures_layout, copy_set_layout;
@@ -889,6 +908,12 @@ struct Renderer::Impl {
         } kCover[kCoverStages] = {{kGxFragCoverStages1, sizeof kGxFragCoverStages1}, {kGxFragCoverStages2, sizeof kGxFragCoverStages2},
                                   {kGxFragCoverStages3, sizeof kGxFragCoverStages3}, {kGxFragCoverStages4, sizeof kGxFragCoverStages4}};
         for (unsigned i = 0; i < kCoverStages; ++i) gx_frag_cover_stages[i] = centroid(kCover[i].code, kCover[i].bytes);
+        const auto early = [&](const uint32_t* code, size_t bytes) {
+            const std::vector<uint32_t> spv = with_early_tests(with_centroid(code, bytes));
+            return module(gpu.device, spv.data(), spv.size() * 4);
+        };
+        gx_frag_cover_early = early(kGxFragCoverage, sizeof kGxFragCoverage);
+        for (unsigned i = 0; i < kCoverStages; ++i) gx_frag_cover_stages_early[i] = early(kCover[i].code, kCover[i].bytes);
         fs_vert = module(gpu.device, kFullscreenVert, sizeof kFullscreenVert);
         clear_frag = module(gpu.device, kClearFrag, sizeof kClearFrag);
         copy_frag = module(gpu.device, kCopyFrag, sizeof kCopyFrag);
@@ -1148,7 +1173,8 @@ struct Renderer::Impl {
         }
         // Multisampled, a draw whose alpha test can fail (by its shape; the ubershader's, any) makes
         // the test for each sample (gx.frag's COVERAGE): a cut-out's edges smoothed as a polygon's,
-        // the TEV still run once a pixel. Z-texture depth writers (rare) keep the plain test.
+        // the TEV still run once a pixel; the samples it drops have their depth all the same where that is
+        // written first (depth_out 2). Z-texture depth writers (rare) keep the plain test.
         const auto test_passes = [](uint32_t f3) {  // BP 0xF3 bits 16-23 (the shape's last word)
             const uint32_t a = f3 & 7, c = (f3 >> 3) & 7;  // 7 always, 0 never
             switch ((f3 >> 6) & 3) {
@@ -1158,18 +1184,20 @@ struct Renderer::Impl {
                 default: return (a == 7 && c == 7) || (a == 0 && c == 0);
             }
         };
-        const bool cover = n > 1 && !k.depth_out && (!shape || !test_passes((*shape)[gx::kShapeWords - 1]));
+        const bool cover = n > 1 && k.depth_out != 1 && (!shape || !test_passes((*shape)[gx::kShapeWords - 1]));
         if (cover) {
             values[kCount] = n;
             entries[kCount] = {73, uint32_t(kCount * sizeof(uint32_t)), sizeof(uint32_t)};
             info = shape ? VkSpecializationInfo{kCount + 1, entries, sizeof values, values} : VkSpecializationInfo{1, entries + kCount, sizeof values, values};
         }
         const unsigned stages = shape ? (((*shape)[0] >> 10) & 15) : 0;  // (less one)
-        // Depth written by the shader, or tested before it (k.depth_out): those modules have no
+        // Depth written by the shader, or tested before it (k.depth_out): those plain modules have no
         // per-stage-count copies, so a shape specialises them through their switch (constant 0,
         // values[0] = 1 above) instead of the unrolled modules, which have neither.
         const VkShaderModule depth_fs = n > 1 ? k.depth_out == 2 ? gx_frag_early_ms : gx_frag_depth_ms : k.depth_out == 2 ? gx_frag_early : gx_frag_depth;
-        const VkShaderModule fs = cover ? shape && stages < kCoverStages ? gx_frag_cover_stages[stages] : gx_frag_cover
+        const bool early = k.depth_out == 2;
+        const VkShaderModule fs = cover ? shape && stages < kCoverStages ? (early ? gx_frag_cover_stages_early : gx_frag_cover_stages)[stages]
+                                                                         : early ? gx_frag_cover_early : gx_frag_cover
                                   : k.depth_out ? depth_fs
                                   : n > 1 ? shape ? gx_frag_stages_ms[stages] : gx_frag_ms
                                   : shape ? gx_frag_stages[stages] : gx_frag;
@@ -3562,7 +3590,8 @@ struct Renderer::Impl {
         for (VkDescriptorSetLayout l : {states_layout, textures_layout, copy_set_layout}) vkDestroyDescriptorSetLayout(gpu.device, l, nullptr);
         for (VkShaderModule m : {gx_vert, gx_frag, gx_frag_depth, gx_frag_early, fs_vert, clear_frag, copy_frag}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
-        vkDestroyShaderModule(gpu.device, gx_frag_cover, nullptr);
+        for (VkShaderModule m : {gx_frag_cover, gx_frag_cover_early}) vkDestroyShaderModule(gpu.device, m, nullptr);
+        for (VkShaderModule m : gx_frag_cover_stages_early) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_cover_stages) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : {gx_frag_ms, gx_frag_depth_ms, gx_frag_early_ms}) vkDestroyShaderModule(gpu.device, m, nullptr);
         for (VkShaderModule m : gx_frag_stages_ms) vkDestroyShaderModule(gpu.device, m, nullptr);
