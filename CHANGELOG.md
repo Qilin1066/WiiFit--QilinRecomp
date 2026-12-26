@@ -29,6 +29,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Windows: a file with half a character in its name (rare) no longer ends the program when it lies beside a disc.
 - Linux: building the game takes less time and much less room.
 - Mac: textures seen from far away have the detail the game asks for, and the texture LOD bias setting works. Metal ignored both.
+- A picture the game draws first and then lays over the scene, such as a shadow, can no longer go missing on an NVIDIA graphics card.
 - Android: a phone that goes off just after copying or building no longer leaves half a game that counts as ready. A game that isn't whole is built again, and the old copy goes only once the new one is safely stored.
 - Android: when memory is short and Android ends a part of the build, that part is started again, up to twice, instead of the whole build stopping. After that the app says that memory ran out.
 - Android: in split screen or an upright window the touch buttons are as wide as a thumb, at the size you chose. They had shrunk to half of that. Tilt, Tap, Thrust, Flick, Shake, Sideways and Recentre are behind a More button there, the board's own buttons behind a second tap on it.
