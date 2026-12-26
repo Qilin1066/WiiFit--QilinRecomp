@@ -124,6 +124,7 @@
 #endif
 
 #include "qilin/host/screen_watch.hpp"
+#include "qilin/host/thread_priority.hpp"
 #include "qilin/host/sleep_watch.hpp"  // (last: Windows' header)
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -527,6 +528,7 @@ int main(int argc, char** argv) {
     timeBeginPeriod(1);
 #endif
     fit::tune_process();  // Windows: above-normal priority; no throttling when the window is hidden or covered
+    qilin::host::raise_through_desktop();  // (Linux: where the player has no right to one)
     // The main loop presents frames: ahead of shader compiles and cache saves.
     fit::set_this_thread_priority(fit::Priority::high);
     bool headless = false, offscreen = false;
