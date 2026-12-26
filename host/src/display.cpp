@@ -428,6 +428,21 @@ struct Display::Impl {
     std::array<std::string, 4> selected;
     std::vector<std::string> joined;   // in the order each first had a button pressed
     ControllerPaths last_paths;
+    // The controllers from a display to the one made in its place (Display::leave_pads).
+    struct KeptPads {
+        std::vector<Pad> pads;
+        std::vector<std::string> joined;
+        ControllerPaths last_paths;
+        decltype(Impl::selected) selected;
+        std::vector<SDL_JoystickID> spare_boards;
+        SDL_Gamepad* board = nullptr;
+        SDL_JoystickID board_id = 0;
+    };
+    static std::optional<KeptPads>& kept_pads() {
+        static std::optional<KeptPads> kept;
+        return kept;
+    }
+    bool pads_left = false;  // left for the next display: SDL's gamepads aren't stopped with this one
     bool controller_history_warned = false;
     bool log_input = false;    // FIT_INPUT_LOG: every change of the buttons
     uint32_t logged = 0;
@@ -807,6 +822,7 @@ struct Display::Impl {
         if (!present_fences || n == 0) return false;
         const VkResult r = vkWaitForFences(gpu.device, n, fences, VK_TRUE, 1'000'000'000);
         if (r == VK_SUCCESS) return true;
+        if (r == VK_ERROR_DEVICE_LOST) return false;  // (no present will end; the next call that draws says it)
         if (r != VK_TIMEOUT) check(r, "vkWaitForFences");
         present_fences = false;
         say("display: a present's fence never came: presents are no longer fenced");
@@ -1331,6 +1347,13 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
         d.log_input = std::getenv("FIT_INPUT_LOG") != nullptr;
         list_controllers();
         d.last_paths = load_controller_paths(options.controller_history);
+        if (auto kept = std::exchange(Impl::kept_pads(), std::nullopt)) {
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);  // (counted twice now: once is this display's)
+            d.pads = std::move(kept->pads), d.joined = std::move(kept->joined), d.last_paths = std::move(kept->last_paths);
+            d.selected = std::move(kept->selected);
+            d.spare_boards = std::move(kept->spare_boards), d.board = kept->board, d.board_id = kept->board_id;
+            d.pad_topology_changed = true;  // (the players' lights and places)
+        }
         d.open_all_pads();  // those already connected (not only the ones SDL announces later)
         const SDL_DisplayID on = display_named(options.monitor);
         // Where it was last left, if a display still shows that corner and the window's middle, and
@@ -1424,6 +1447,7 @@ Display::Display(const Options& options) : impl_(std::make_unique<Impl>()) {
 Display::~Display() {
     Impl& d = *impl_;
     if (d.app_watched) SDL_RemoveEventWatch(Impl::app_event_watch, &d);
+    if (d.live_watch) SDL_RemoveEventWatch(d.live_watch, &d);
     if (d.gpu.device) {
         vkDeviceWaitIdle(d.gpu.device);
         d.staging.destroy(d.gpu);
@@ -1458,7 +1482,7 @@ Display::~Display() {
         SDL_DestroyWindow(d.window);
         // Only what this display started: SDL_Quit would also end the sound
         // output's audio subsystem, which it owns and quits itself.
-        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+        SDL_QuitSubSystem(d.pads_left ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
     }
 }
 
@@ -2026,6 +2050,17 @@ float Display::take_wheel() {
     const float w = impl_->wheel;
     impl_->wheel = 0;
     return w;
+}
+void Display::leave_pads() {
+    Impl& d = *impl_;
+    if (!d.window || d.pads_left) return;
+    rumble(false);
+    Impl::KeptPads kept;
+    kept.pads = std::exchange(d.pads, {}), kept.joined = std::exchange(d.joined, {}), kept.last_paths = d.last_paths;
+    kept.selected = d.selected;
+    kept.spare_boards = d.spare_boards, kept.board = std::exchange(d.board, nullptr), kept.board_id = std::exchange(d.board_id, 0);
+    Impl::kept_pads() = std::move(kept);
+    d.pads_left = true;
 }
 void Display::reset_player_order() {
     rumble(false);
