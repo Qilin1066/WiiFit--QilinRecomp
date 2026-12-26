@@ -377,7 +377,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp host/src/screen_watch.cpp
+                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp host/src/screen_watch.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
     target_include_directories(qilin_host PUBLIC host/include host/src/fsr3 PRIVATE runtime/include ${QILIN_POST_SOURCES})  # (qilin/path.hpp)
@@ -436,7 +436,7 @@ if(QILIN_HOST)
     # The game's renderer end to end, without the game: GX register writes through
     # the recorder and renderer, the frame read back (skipped without Vulkan 1.3).
     add_executable(fit_render_test fit/tests/render_test.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/texture.cpp
-                   fit/src/pack_names.cpp fit/src/renderer.cpp fit/src/interp.cpp fit/src/priority.cpp)
+                   fit/src/pack_names.cpp fit/src/renderer.cpp fit/src/interp.cpp fit/src/priority.cpp host/src/thread_priority.cpp)
     target_include_directories(fit_render_test PRIVATE fit/src)
     target_link_libraries(fit_render_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(fit_render_test)
@@ -638,7 +638,7 @@ add_test(NAME fit_rom_font_test COMMAND fit_rom_font_test)
 
 # The thread model (the game's scheduler and interrupt layer) with guest
 # functions written in C++: no game files needed.
-add_executable(fit_threads_test fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp fit/src/priority.cpp
+add_executable(fit_threads_test fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp fit/src/priority.cpp host/src/thread_priority.cpp
                fit/src/rom_font.cpp)
 target_include_directories(fit_threads_test PRIVATE fit/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(fit_threads_test PRIVATE fit_test_game qilin_rt qilin_warnings)
@@ -659,7 +659,7 @@ set_tests_properties(fit_threads_test_restart PROPERTIES TIMEOUT 300 ENVIRONMENT
                      PASS_REGULAR_EXPRESSION "OSRestart started the program again(.|\n)*all passed")
 # The same with the 2009 OS (Wii Fit Plus, as Wii Sports Resort), which replaces OSDisableScheduler too.
 add_executable(fit_threads_test_plus fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp
-               fit/src/priority.cpp fit/src/rom_font.cpp)
+               fit/src/priority.cpp host/src/thread_priority.cpp fit/src/rom_font.cpp)
 target_include_directories(fit_threads_test_plus PRIVATE fit/src host/include)  # (priority.cpp: phone_cores.hpp)
 target_link_libraries(fit_threads_test_plus PRIVATE fit_test_game_plus qilin_rt qilin_warnings)
 qilin_tool(fit_threads_test_plus)
@@ -713,7 +713,7 @@ add_test(NAME fit_background_test COMMAND fit_background_test)
 # (The recorder's texture packs read and write PNG files through the host layer.)
 if(TARGET qilin_host)
     add_executable(fit_enhance_test fit/tests/enhance_test.cpp fit/src/recorder.cpp fit/src/hud.cpp
-                   fit/src/enhance.cpp fit/src/texture.cpp fit/src/pack_names.cpp fit/src/priority.cpp)
+                   fit/src/enhance.cpp fit/src/texture.cpp fit/src/pack_names.cpp fit/src/priority.cpp host/src/thread_priority.cpp)
     target_include_directories(fit_enhance_test PRIVATE fit/src host/include)
     target_link_libraries(fit_enhance_test PRIVATE qilin_host qilin_rt qilin_warnings)
     qilin_tool(fit_enhance_test)
@@ -807,7 +807,7 @@ endif()
 set(fit_runtime_sources fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/main.cpp fit/src/boot.cpp fit/src/os.cpp fit/src/nwc24.cpp fit/src/dvd.cpp fit/src/vi.cpp
     fit/src/threads.cpp fit/src/sc.cpp fit/src/remote_settings.cpp fit/src/pack_names.cpp fit/src/gpu.cpp fit/src/video.cpp fit/src/wpad.cpp fit/src/nand.cpp fit/src/hw.cpp fit/src/dsp.cpp
     fit/src/ax.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/enhance.cpp fit/src/interp.cpp fit/src/mtxtag.cpp fit/src/texture.cpp
-    fit/src/renderer.cpp fit/src/settings.cpp fit/src/restart.cpp fit/src/profile.cpp fit/src/menu.cpp fit/src/mii_editor.cpp fit/src/priority.cpp
+    fit/src/renderer.cpp fit/src/settings.cpp fit/src/restart.cpp fit/src/profile.cpp fit/src/menu.cpp fit/src/mii_editor.cpp fit/src/priority.cpp host/src/thread_priority.cpp
     fit/src/motion.cpp fit/src/controls.cpp fit/src/rom_font.cpp fit/src/exec.cpp fit/src/board.cpp fit/src/sdk_fit.cpp)
 if(ANDROID)
     list(APPEND fit_runtime_sources fit/src/android_touch.cpp)  # the app's touch controls and their JNI natives
@@ -1242,3 +1242,11 @@ target_include_directories(qilin_dvd_fst_test PRIVATE fit/src runtime/include ho
 target_link_libraries(qilin_dvd_fst_test PRIVATE qilin_warnings)
 qilin_tool(qilin_dvd_fst_test)
 add_test(NAME qilin_dvd_fst_test COMMAND qilin_dvd_fst_test "${CMAKE_CURRENT_BINARY_DIR}/dvd-fst-check-$<CONFIG>")
+
+# The threads a picture waits for, ahead of the rest (thread_priority.hpp).
+add_executable(qilin_thread_priority_test host/tests/thread_priority_test.cpp host/src/thread_priority.cpp)
+target_include_directories(qilin_thread_priority_test PRIVATE host/include)
+target_link_libraries(qilin_thread_priority_test PRIVATE qilin_warnings Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME qilin_thread_priority_test COMMAND qilin_thread_priority_test)
+add_test(NAME qilin_thread_priority_off_test COMMAND qilin_thread_priority_test off)
+set_tests_properties(qilin_thread_priority_off_test PROPERTIES ENVIRONMENT "QILIN_PRIORITY=normal")
