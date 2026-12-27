@@ -174,6 +174,7 @@ Menu::Menu(host::Display& display, Settings& settings, std::filesystem::path fol
     ii.Device = gpu.device;
     ii.QueueFamily = gpu.family;
     ii.Queue = gpu.queue;
+    ii.PipelineCache = display.pipeline_cache();
     ii.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
     ii.MinImageCount = std::max(2u, display.swap_image_count());
     ii.ImageCount = ii.MinImageCount;
@@ -272,6 +273,8 @@ bool Menu::handle(const void* event) {
     const SDL_Event& e = *static_cast<const SDL_Event*>(event);
     if (e.type == SDL_EVENT_LOCALE_CHANGED && s_.menu_language == 0) qilin::text::choose_language(0);
     if (!ok_) return false;
+    if (e.type != SDL_EVENT_fitPAD_SENSOR_UPDATE && e.type != SDL_EVENT_JOYSTICK_UPDATE_COMPLETE && e.type != SDL_EVENT_fitPAD_UPDATE_COMPLETE)
+        active_ms_ = SDL_GetTicks();
     const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
                             e.type == SDL_EVENT_DID_ENTER_BACKGROUND;
     if (lost_focus) {
@@ -473,6 +476,7 @@ void Menu::tick() {
     }
     if (opening_ && game_parked()) {
         opening_ = false, open_ = true, hint_ = false;
+        active_ms_ = SDL_GetTicks();
         focus_next_ = true;  // (see draw: the window is focused at each visit's first frame)
         ImGui::GetIO().ClearEventsQueue();
         ImGui::GetIO().ClearInputKeys();
@@ -511,6 +515,7 @@ void Menu::tick() {
         }
     }
     if (open_) {
+        if (display_.buttons_for_menu() != 0) active_ms_ = SDL_GetTicks();  // (a direction held moves on by itself)
         follow_scale(static_cast<SDL_Window*>(display_.sdl_window()), dpi_, size_, s_.menu_size);
         qilin::text::name_buttons();
         ImGui_ImplVulkan_NewFrame();
@@ -549,6 +554,11 @@ void Menu::tick() {
         return;
     }
     drawn_ = false;
+}
+
+bool Menu::resting() const {
+    return open_ && !peek_ && capture_ < 0 && !wait_release_ && !frames_wanted_ && !close_asked_ && !quit_ &&
+           SDL_GetTicks() - active_ms_ > 1000;
 }
 
 bool Menu::frame_times_shown() const { return s_.performance_overlay; }
@@ -645,9 +655,6 @@ void Menu::screenshot() {
         notify("No picture to take a screenshot of yet.", 4000);
         return;
     }
-    const std::filesystem::path dir = folder_ / "screenshots";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
     const std::time_t now = std::time(nullptr);
     std::tm local{};
 #if defined(_WIN32)
@@ -657,18 +664,23 @@ void Menu::screenshot() {
 #endif
     char stamp[32] = "unknown time";
     if (converted) std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &local);
-    std::string error;
-    for (unsigned n = 1; n <= 99; ++n) {
-        const std::string name = std::string(game().title) + " " + stamp + (n > 1 ? " (" + std::to_string(n) + ")" : std::string()) + ".png";
-        const std::filesystem::path file = dir / qilin::native_path(name);
-        const host::NewPng result = host::save_new_png(file, w, h, rgba.data(), error);
-        if (result == host::NewPng::kept) continue;  // (one already so named)
-        if (result == host::NewPng::written) notify("Screenshot: " + qilin::utf8_path(file), 6000);
-        else notify("The screenshot couldn't be written: " + error, 10000);
-        qilin::rt::log("%s", banner_.c_str());
-        return;
-    }
-    notify("The screenshot couldn't be written: too many in one second.", 6000);
+    qilin::rt::file_worker().post([box = mailbox_, dir = folder_ / "screenshots", base = std::string(game().title) + " " + stamp,
+                                   pixels = std::move(rgba), w, h] {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::string error;
+        for (unsigned n = 1; n <= 99; ++n) {
+            const std::filesystem::path file = dir / qilin::native_path(base + (n > 1 ? " (" + std::to_string(n) + ")" : std::string()) + ".png");
+            const host::NewPng result = host::save_new_png(file, w, h, pixels.data(), error);
+            if (result == host::NewPng::kept) continue;  // (one already so named)
+            const std::string said = result == host::NewPng::written ? "Screenshot: " + qilin::utf8_path(file)
+                                                                      : "The screenshot couldn't be written: " + error;
+            qilin::rt::log("%s", said.c_str());
+            box->post(said, result == host::NewPng::written ? 6000 : 10000);
+            return;
+        }
+        box->post("The screenshot couldn't be written: too many in one second.", 6000);
+    });
 }
 
 // F3: how evenly frames reach the screen, top left. The lows are the frame
@@ -865,6 +877,47 @@ void Menu::board_view() {
     ImGui::Dummy(ImVec2(side * 1.6f, side));
 }
 
+// What each player's controller sends now: its buttons, sticks, triggers and battery.
+void Menu::test_controllers() {
+    if (!ImGui::TreeNode("Test the controllers")) return;
+    static constexpr const char* kPlaces[] = {"Player one controller", "Player two controller", "Player three controller", "Player four controller"};
+    bool any = false;
+    for (int p = 0; p < 4; ++p) {
+        if (!display_.pad_connected(p)) continue;
+        any = true;
+        const host::PadState pad = display_.pad_state(p);
+        int charge = -1;
+        SDL_PowerState power = SDL_POWERSTATE_UNKNOWN;
+        if (SDL_Gamepad* g = SDL_GetGamepadFromID(display_.player_controller_instance(p))) power = SDL_GetGamepadPowerInfo(g, &charge);
+        ::ImGui::TextUnformatted((qilin::text::say(kPlaces[p]) + ": " + display_.player_controller_name(p)).c_str());
+        if (charge >= 0 && power != SDL_POWERSTATE_NO_BATTERY) {
+            if (power == SDL_POWERSTATE_ON_BATTERY) ImGui::TextDisabled("battery %d%%", charge);
+            else ImGui::TextDisabled("battery %d%%, charging", charge);
+        }
+        std::string pressed;
+        for (uint32_t bit = 1; bit; bit <<= 1)
+            if (const char* name = pad.buttons & bit ? pad_button_name(bit) : nullptr) pressed += std::string(pressed.empty() ? "" : ", ") + name;
+        ::ImGui::TextUnformatted(pressed.empty() ? "-" : pressed.c_str());
+        // The sticks as the game gets them (their middle taken out), the triggers as bars.
+        const float r = ImGui::GetFontSize() * 2.0f;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        const ImU32 rim = ImGui::GetColorU32(ImGuiCol_TextDisabled), mark = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        const float xs[] = {pad.left_x, pad.right_x}, ys[] = {pad.left_y, pad.right_y}, ts[] = {pad.left_trigger, pad.right_trigger};
+        for (int i = 0; i < 2; ++i) {
+            const ImVec2 centre(at.x + r + float(i) * r * 2.5f, at.y + r);
+            list->AddCircle(centre, r, rim);
+            list->AddCircleFilled(ImVec2(centre.x + xs[i] * r, centre.y - ys[i] * r), r * 0.12f, mark);
+            const ImVec2 low(at.x + r * 5.2f + float(i) * r * 0.7f, at.y + 2 * r);
+            list->AddRectFilled(ImVec2(low.x, low.y - 2 * r * ts[i]), ImVec2(low.x + r * 0.45f, low.y), mark);
+            list->AddRect(ImVec2(low.x, at.y), ImVec2(low.x + r * 0.45f, low.y), rim);
+        }
+        ImGui::Dummy(ImVec2(r * 7.0f, 2 * r));
+    }
+    if (!any) ImGui::TextDisabled("Press a button on a controller to see it here.");
+    ImGui::TreePop();
+}
+
 void Menu::controls_page() {
     ImGui::SeparatorText("Controllers");
     int n = 0;
@@ -924,6 +977,7 @@ void Menu::controls_page() {
         if (board_in_use)
             ImGui::TextDisabled("Player four has no Wii Remote while a Balance Board is in use: the board takes the fourth remote's place.");
     }
+    test_controllers();
     if (ImGui::Button("Reset automatic player order")) display_.reset_player_order();
     ImGui::TextDisabled("Automatic slots stay reserved while unplugged. Explicit choices are remembered.");
     const auto percent = [](const char* label, unsigned& value, int lo, int hi) {
@@ -937,6 +991,11 @@ void Menu::controls_page() {
     ImGui::SameLine();
     if (ImGui::Button("Try it")) display_.try_rumble(s_.rumble_strength);
     percent("Playback volume", s_.volume, 0, 100);
+    ImGui::Checkbox("Sound off", &s_.muted);  // (the volume stays as it is)
+    ImGui::Checkbox("One channel for both ears (mono)", &s_.mono);
+    int balance = s_.balance;
+    if (ImGui::SliderInt("Balance, left to right", &balance, -100, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.balance = balance;
+    ImGui::Checkbox("Night mode (loud sounds softer, quiet ones louder)", &s_.night_mode);
 #if !defined(QILIN_MENU_HANDHELD)
     ImGui::Checkbox("Mute when another window has the keyboard", &s_.mute_unfocused);
 #endif
@@ -1181,11 +1240,14 @@ void Menu::display_page() {
     }
     ImGui::TextUnformatted("Presets:");
     ImGui::SameLine();
-    if (ImGui::Button("Low-end")) apply_preset(s_, "low-end");
+    if (ImGui::Button("Light")) apply_preset(s_, "low-end");
     ImGui::SameLine();
-    if (ImGui::Button("Desktop")) apply_preset(s_, "desktop");
-    ImGui::TextDisabled("Low-end, for a weak graphics card: the console's resolution, shape and frame rate. Desktop: the screen's resolution, "
-                        "shape and refresh, 16x filtering, 4x MSAA.");
+    if (ImGui::Button("Balanced")) apply_preset(s_, "balanced");
+    ImGui::SameLine();
+    if (ImGui::Button("Best")) apply_preset(s_, "desktop");
+    ImGui::TextDisabled("Light, for a weak graphics card: the console's resolution, shape and frame rate. "
+                        "Balanced: 2x, 4x filtering, 4x MSAA, the screen's shape. "
+                        "Best: the screen's resolution, shape and refresh, 16x filtering, 4x MSAA.");
 #if !defined(QILIN_MENU_HANDHELD)  // iPadOS and Android: the whole screen, always
     ImGui::SeparatorText("Window");
     bool full = display_.fullscreen();
@@ -1291,6 +1353,25 @@ void Menu::display_page() {
         int sharp = int(s_.sharpness);
         if (ImGui::SliderInt("FSR sharpness", &sharp, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.sharpness = unsigned(sharp);
     }
+    if (ImGui::TreeNode("Colours")) {
+        const auto percent = [](const char* name, unsigned& value, int least, int most) {
+            int v = int(value);
+            if (ImGui::SliderInt(name, &v, least, most, "%d%%", ImGuiSliderFlags_AlwaysClamp)) value = unsigned(v);
+        };
+        percent("Brightness", s_.brightness, 50, 150);
+        percent("Contrast", s_.contrast, 50, 150);
+        percent("Gamma (higher: lighter shadows)", s_.gamma, 50, 200);
+        percent("Saturation", s_.saturation, 0, 200);
+        static constexpr const char* kAids[] = {"Off", "Weak red (protan)", "Weak green (deutan)", "Weak blue (tritan)"};
+        int aid = int(std::min(s_.colour_aid, 3u));
+        if (ImGui::Combo("Colour blindness aid", &aid, kAids, 4)) s_.colour_aid = unsigned(aid);
+        if (s_.colour_aid) percent("The aid's strength", s_.colour_aid_strength, 0, 100);
+        if (ImGui::Button("The game's own colours")) {
+            s_.brightness = s_.contrast = s_.gamma = s_.saturation = s_.colour_aid_strength = 100;
+            s_.colour_aid = 0;
+        }
+        ImGui::TreePop();
+    }
     int look = int(s_.look);
     ImGui::RadioButton("Plain", &look, int(host::Look::plain));
     ImGui::SameLine();
@@ -1307,6 +1388,10 @@ void Menu::display_page() {
     }
     [[maybe_unused]] const bool was_vsync = s_.vsync;  // (fullscreen modes: not on iPadOS and Android)
     ImGui::Checkbox("Vsync", &s_.vsync);
+    ImGui::SameLine();
+    if (ImGui::Button("Least delay")) least_delay(s_);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("No vsync (may tear), the game's own frame rate, and never more than one frame waiting for the display.");
     {
         // Pictures between the game's frames (interp.hpp), as Mario Kart's menu has them.
         static constexpr const char* kRates[] = {"60 (original)", "The display's refresh rate", "Unlimited", "A number of my own"};

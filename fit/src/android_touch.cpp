@@ -5,6 +5,8 @@
 #include <cstdint>
 #if defined(QILIN_ANDROID)
 #include <jni.h>
+
+#include "phone.hpp"
 #endif
 
 namespace fit::android_touch {
@@ -83,6 +85,9 @@ JNIEXPORT jint JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeUiStat
 }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeSettings(JNIEnv*, jclass) {
     fit::android_touch::request_menu();
+}
+JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeSaving(JNIEnv*, jclass, jboolean saving) {
+    fit::phone::set_saving(saving);
 }
 }
 #endif

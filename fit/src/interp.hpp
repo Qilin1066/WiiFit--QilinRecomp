@@ -65,6 +65,10 @@ bool custom();
 // n of the game's, phases are the n even steps k/n.
 double phase(uint64_t arrived_ns, uint64_t now_ns);
 
+// The same for between_clock.hpp: the n above, or 0 where the display's rate isn't a whole multiple.
+unsigned steps();
+inline constexpr double kGameTickNs = 1e9 / 60.0;  // the retrace's 60 a second
+
 // ---- blending (renderer.cpp)
 
 // Whether a view's field of view or depth range jumps between two frames as only a cut does.

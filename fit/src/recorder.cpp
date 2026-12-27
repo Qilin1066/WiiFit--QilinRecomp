@@ -2268,6 +2268,7 @@ static void record_copy_timed(const Registers& r, uint32_t command) {
         g_capture_next = false;
         textures_end_frame(f);
         f.serial = g_stats.frames.load(std::memory_order_relaxed) + 1;
+        f.ended_ns = now_ns();
         f.retrace = g_retraces_seen.load(std::memory_order_relaxed);
         indexed_loads_take_view(f);
         hud::place(f);  // a wider picture: the frame's shape, its cameras and its flat parts (hud.hpp)

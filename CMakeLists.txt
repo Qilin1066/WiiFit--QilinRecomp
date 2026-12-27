@@ -377,7 +377,7 @@ if(QILIN_HOST)
         qilin_fetch_file(${pin_url} "${QILIN_POST_SOURCES}/${pin_path}" ${pin_hash})
     endforeach()
     add_library(qilin_host STATIC host/src/vulkan.cpp host/src/display.cpp host/src/post.cpp host/src/fsr_constants.cpp
-                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp host/src/screen_watch.cpp
+                host/src/audio.cpp host/src/thread_priority_desktop.cpp host/src/paths.cpp host/src/image.cpp host/src/png_read.cpp host/src/png_write.cpp host/src/capture.cpp host/src/cache_file.cpp host/src/quit_request.cpp host/src/screen_watch.cpp
                 host/src/fsr3/fsr3_upscale.cpp host/src/fsr3/fsr3_fg.cpp host/src/fsr3/fsr3_inputs.cpp)
     # (host/src/fsr3: AMD FSR 3's upscaler, frame generation and inputs, which the renderer runs.)
     target_include_directories(qilin_host PUBLIC host/include host/src/fsr3 PRIVATE runtime/include ${QILIN_POST_SOURCES})  # (qilin/path.hpp)
@@ -385,6 +385,12 @@ if(QILIN_HOST)
     if(QILIN_IOS)
         target_sources(qilin_host PRIVATE host/src/ios.cpp host/src/moltenvk.cpp)
     endif()
+    # The PNG reader and writer, against SDL's.
+    add_executable(qilin_image_test host/tests/image_test.cpp)
+    target_link_libraries(qilin_image_test PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
+    qilin_tool(qilin_image_test)
+    add_test(NAME qilin_image_test COMMAND qilin_image_test)
+    set_tests_properties(qilin_image_test PROPERTIES TIMEOUT 60)
     # Vulkan structures are written {sType} with the rest zeroed: that's the idiom, not a mistake.
     # (On the sources, so it comes after -Wextra on the command line.)
     if(NOT MSVC)
@@ -602,7 +608,7 @@ add_test(NAME qilin_fine_condition_test COMMAND qilin_fine_condition_test)
 set_tests_properties(qilin_fine_condition_test PROPERTIES TIMEOUT 60)
 # A capture's files, the PNG and tar writers (capture.cpp), read back by an independent reading of
 # each format (from Ridge Racer 7's and Mario Kart: Double Dash!!'s).
-add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp)
+add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp host/src/png_write.cpp)
 target_include_directories(qilin_capture_test PRIVATE host/include)
 target_link_libraries(qilin_capture_test PRIVATE qilin_warnings)
 qilin_tool(qilin_capture_test)
@@ -806,7 +812,7 @@ endif()
 # that says which game it is (fit/games/select.cpp, -DFIT_GAME=<name>).
 set(fit_runtime_sources fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/main.cpp fit/src/boot.cpp fit/src/os.cpp fit/src/nwc24.cpp fit/src/dvd.cpp fit/src/vi.cpp
     fit/src/threads.cpp fit/src/sc.cpp fit/src/remote_settings.cpp fit/src/pack_names.cpp fit/src/gpu.cpp fit/src/video.cpp fit/src/wpad.cpp fit/src/nand.cpp fit/src/hw.cpp fit/src/dsp.cpp
-    fit/src/ax.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/enhance.cpp fit/src/interp.cpp fit/src/mtxtag.cpp fit/src/texture.cpp
+    fit/src/ax.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/enhance.cpp fit/src/interp.cpp fit/src/mtxtag.cpp fit/src/phone.cpp fit/src/texture.cpp
     fit/src/renderer.cpp fit/src/settings.cpp fit/src/restart.cpp fit/src/profile.cpp fit/src/menu.cpp fit/src/mii_editor.cpp fit/src/priority.cpp host/src/thread_priority.cpp
     fit/src/motion.cpp fit/src/controls.cpp fit/src/rom_font.cpp fit/src/exec.cpp fit/src/board.cpp fit/src/sdk_fit.cpp)
 if(ANDROID)

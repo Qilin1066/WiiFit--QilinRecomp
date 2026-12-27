@@ -1246,6 +1246,12 @@ void replay_changes(Target& t, Gx& g) {
     check(t.between(0.5f).empty(), "resuming interpolation never blends across a gap in history");
     frame(0.8f, true);
     check(!t.between(0.5f).empty(), "the next consecutive frame resumes interpolation");
+    // Pictures between turned off for ten seconds of frames: their memory is given back, and asked for again.
+    const auto before = t.between(0.5f);
+    for (int i = 0; i < 601; ++i) frame(0.8f, false);
+    check(!t.renderer.between_holding(), "no pictures between frames for 600 frames: their GPU memory given back");
+    frame(0.6f, true), frame(0.8f, true);
+    check(!before.empty() && t.between(0.5f) == before && t.renderer.between_holding(), "a picture between is the same after its images went and came back");
     t.renderer.discard_held();
     check(!t.renderer.held() && t.between(0.5f).empty(), "a mode change clears replay before a new frame arrives");
     frame(1.0f, true), frame(1.2f, true);

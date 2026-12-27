@@ -46,6 +46,10 @@
 #include "audio.hpp"
 #include "enhance.hpp"
 #include "interp.hpp"
+#include "between_clock.hpp"
+#include "gpu_load.hpp"
+#include "phone.hpp"
+#include "tuning.hpp"
 #include "hw.hpp"
 #include "gx.hpp"
 #include "gpu.hpp"
@@ -360,7 +364,42 @@ private:
 
 
 // The F3 readout's details (each second) and the timing log (each 5 s).
-static void report_timing(qilin::host::Display* display, fit::Menu* menu, qilin::host::AudioOut* audio) {
+// The window is gone at once when the player ends the game: what is still to be written (the save's last bytes, the
+// pipelines, a report's pictures) is written behind it.
+static void put_window_away(qilin::host::Display* display) {
+#if !defined(QILIN_IOS) && !defined(QILIN_ANDROID)
+    if (display && display->sdl_window()) SDL_HideWindow(static_cast<SDL_Window*>(display->sdl_window()));
+#else
+    (void)display;
+#endif
+}
+
+// Pictures between frames that the graphics card can't keep up with (gpu_load.hpp), with a window (what is drawn
+// offscreen is compared: FIT_GPU_LOAD=1 turns it on there too). On the main thread, once a second.
+static fit::GpuLoad g_gpu_load;
+static void watch_gpu_load(const fit::Settings& s, double display_hz, unsigned frames, double gpu_ms, unsigned pictures, double picture_ms, bool window) {
+    using Change = fit::GpuLoad::Change;
+    static const std::string_view option = [] { const char* e = std::getenv("FIT_GPU_LOAD"); return std::string_view(e ? e : ""); }();
+    static std::pair<fit::FrameRate, unsigned> chosen{s.frame_rate, s.frame_rate_hz};
+    if (const std::pair now{s.frame_rate, s.frame_rate_hz}; now != chosen) chosen = now, g_gpu_load.reset();
+    if (option == "0" || !(window || option == "1") || s.frame_rate == fit::FrameRate::original) return;
+    fit::GpuLoad::Second second;
+    second.frames = frames, second.gpu_ms = gpu_ms, second.pictures = pictures, second.picture_ms = picture_ms;
+    // (Unlimited is as many as the card can draw: there is no telling how many it would be; taken as twice.)
+    second.picture_hz = s.frame_rate == fit::FrameRate::display ? std::max(display_hz, 60.0)
+                        : s.frame_rate == fit::FrameRate::custom ? double(s.frame_rate_hz) : 120.0;
+    second.between = !g_gpu_load.off() && !(s.fsr3_frame_generation && s.fsr3 != fit::Fsr3::off) && fit::interp::between_frames();
+    const Change c = g_gpu_load.second(second);
+    if (c == Change::none) return;
+    qilin::rt::log("GPU load: %u frames and %u pictures in the last second, %.1f ms of GPU a frame, %.1f of them a picture between: %s, for now; the settings file is not changed",
+                   frames, pictures, gpu_ms, picture_ms,
+                   c == Change::drop      ? "no pictures between frames"
+                   : c == Change::restore ? "pictures between frames again"
+                   : c == Change::fewer   ? "fewer pictures between frames" : "more pictures between frames again");
+}
+
+static void report_timing(qilin::host::Display* display, fit::Menu* menu, qilin::host::AudioOut* audio,
+                          const fit::Renderer* renderer = nullptr, const fit::Settings* settings = nullptr) {
     namespace rt = qilin::rt;
     using clock = std::chrono::steady_clock;
     static auto next = clock::now() + std::chrono::seconds(1);
@@ -381,11 +420,25 @@ static void report_timing(qilin::host::Display* display, fit::Menu* menu, qilin:
     const double record = per(now.record, last.record, now.frames - last.frames);
     const double draw = per(now.render, last.render, now.rendered - last.rendered);
     const double gpu_ms = per(now.gpu_ns, last.gpu_ns, now.gpu_timed - last.gpu_timed);
+    const unsigned frames = unsigned(now.rendered - last.rendered);
     last = now;
+    static uint64_t between_ns = 0, between_timed = 0;
+    double picture_ms = 0, all_gpu_ms = gpu_ms;  // one picture between, and a frame with those after it
+    if (renderer) {
+        uint64_t ns = 0, timed = 0;
+        renderer->between_gpu(ns, timed);
+        if (ns < between_ns || timed < between_timed) between_ns = between_timed = 0;  // (another renderer, after a lost device)
+        picture_ms = per(ns, between_ns, timed - between_timed);
+        if (frames) all_gpu_ms += double(ns - between_ns) / 1e6 / double(frames);
+        between_ns = ns, between_timed = timed;
+    }
     double present_wait = 0.0;
     if (display) {
         const auto ps = display->take_present_stats();
         present_wait = ps.presents ? ps.wait_ms / ps.presents : 0.0;
+        if (settings)
+            watch_gpu_load(*settings, fit::g_display_hz.load(std::memory_order_relaxed), frames, all_gpu_ms, unsigned(ps.presents), picture_ms,
+                           display->sdl_window() != nullptr);
     }
     // Sound: kept over the 5 s for the log.
     static qilin::host::AudioOut::Stats sound{};
@@ -413,7 +466,10 @@ static void report_timing(qilin::host::Display* display, fit::Menu* menu, qilin:
         char a[96], b[96];
         std::snprintf(a, sizeof a, "game %.1f ms  draw %.1f ms  GPU %.1f ms", record, draw, gpu_ms);
         std::snprintf(b, sizeof b, "present wait %.1f ms  sound %.0f ms queued", present_wait, sound_now);
-        menu->set_frame_details({a, b});
+        std::vector<std::string> lines{a, b};
+        if (const auto limit = fit::what_limits(frames, 60.0, all_gpu_ms, record, draw); limit != fit::Limit::none)
+            lines.emplace_back(fit::limit_text(limit));  // (the menu says it in its language)
+        menu->set_frame_details(std::move(lines));
     }
     if (++seconds % 5) return;
     const auto ft = display ? display->frame_times().summary() : qilin::host::FrameTimes::Summary{};
@@ -900,6 +956,7 @@ int main(int argc, char** argv) {
         scale = renderer->scale();  // (less where the graphics card hadn't the memory for it)
         renderer->set_fsr3(settings.fsr3, settings.fsr3_frame_generation, float(settings.sharpness) / 100.0f);
         pipelines_of = renderer.get();
+        display->set_pipeline_cache(renderer->pipeline_cache());  // (the window's own pipelines are saved with the game's)
         // The game leaving (its menu, a reset) ends the program without SDL running again: a pad
         // rumbling then was never told to stop, and some (XInput, HIDAPI) kept buzzing. Stopped
         // first, through SDL's own lock (this runs on a game thread).
@@ -1016,7 +1073,9 @@ int main(int argc, char** argv) {
     const auto clock_ns = [] {
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     };
-    uint64_t arrived_ns = 0, next_present_ns = 0;
+    uint64_t next_present_ns = 0;
+    fit::interp::BetweenClock beat;  // the moment of the game each picture between shows
+    fit::interp::SeenAt seen_at;
     uint32_t vi_xfb = 0, vi_h = 0;
     bool was_between = false, was_unlimited = false;
     double shown_phase = 1.0;
@@ -1086,8 +1145,8 @@ int main(int argc, char** argv) {
                     if (live_copy.to_xfb)
                         xfb_widening[live_copy.dest & 0x1FFFFFFFu] = live->widening;
                 if (was_between) {
+                    beat.frame(live->ended_ns, fit::interp::kGameTickNs);
                     renderer->render_held(std::move(live));
-                    arrived_ns = clock_ns();
                 } else {
                     renderer->render(*live);
                     renderer->finished(std::move(live));
@@ -1174,6 +1233,7 @@ int main(int argc, char** argv) {
         pipelines_of = nullptr;
         shown_image = nullptr;
         menu.reset();
+        if (display) display->set_pipeline_cache(VK_NULL_HANDLE);
         renderer.reset();
         // The driver may be away for a while (being updated): the window waits for it, and can be closed.
         if (display && losses.size() < kLosses) {
@@ -1226,7 +1286,7 @@ int main(int argc, char** argv) {
         xfb_widening.clear();
         vi_xfb = 0;
         was_between = was_unlimited = false;
-        arrived_ns = next_present_ns = 0;
+        beat.forget(), seen_at.forget(), next_present_ns = 0;
         drawing_again_at = fit::frame_count();
         if (audio && !focus_paused) audio->set_paused(false);
         fit::request_background_pause(false);
@@ -1249,7 +1309,16 @@ int main(int argc, char** argv) {
         g_main_passes.fetch_add(1, std::memory_order_relaxed);
         main_doing("the window's events, input and settings");
         if (!lose_at.empty() && renderer && fit::frame_count() / 60.0 >= lose_at.front()) lose_at.pop_front(), renderer->lose_device();
-        if (audio) audio->set_volume(settings.volume, settings.mute_unfocused && display && display->sdl_window() && !display->focused());
+        if (fit::g_mute_request.exchange(false, std::memory_order_relaxed)) {  // the player's own key or button for it
+            settings.muted = !settings.muted;
+            if (menu) menu->notify(settings.muted ? "Sound off." : "Sound on.", 2000);
+            if (settings.save_allowed)
+                qilin::rt::file_worker().post([settings_folder = data, settings_copy = settings] {
+                    if (!fit::save_settings(settings_folder, settings_copy)) qilin::rt::log("the settings can't be saved");
+                });
+        }
+        if (audio) audio->set_shape({settings.mono, settings.night_mode, settings.balance});
+        if (audio) audio->set_volume(settings.volume, settings.muted || (settings.mute_unfocused && display && display->sdl_window() && !display->focused()));
         const auto keep_window = [&] {
             // (By the file worker, after any save the menu asked for first, which it would otherwise overwrite.)
             if (follow_window())
@@ -1284,6 +1353,7 @@ int main(int argc, char** argv) {
             power_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         } else if (asked || closing || power_timed_out) {
             keep_window();
+            put_window_away(display.get());
             rt::log(asked ? "asked to end (Ctrl+C, the console or the session closing)" : power_timed_out ? "window closed (the game didn't power off in 3 s)" : "window closed");
             if (audio) audio->set_paused(true);  // (fades out rather than stopping in the middle of a waveform)
             if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
@@ -1374,12 +1444,18 @@ int main(int argc, char** argv) {
             menu->tick();
             // A save that couldn't be written (nand.cpp): on screen, with what to do about it.
             if (const std::string warning = fit::take_save_warning(); !warning.empty()) menu->notify(warning, 30000);
+            if (static bool away = false; fit::disc_folder_away() != away) {
+                away = !away;
+                if (away) menu->notify("The game's files can't be reached (a drive or network that went away?). The game waits for them.", 24u * 3600 * 1000);
+                else menu->notify("The game's files are back.", 3000);
+            }
 #if defined(QILIN_ANDROID)
             // The open menu has every touch: the overlay hides, and holds nothing for the game.
             fit::android_touch::update_ui(menu->is_active(), menu->is_active());
 #endif
             if (menu->quit_requested()) {
                 keep_window();
+                put_window_away(display.get());
                 rt::log("quit from the settings menu");
                 if (audio) audio->set_paused(true);  // (faded out)
                 if (menu) menu->finish_pending_capture();
@@ -1391,10 +1467,13 @@ int main(int argc, char** argv) {
             if (menu->take_controls_changed()) controls.look_up(settings, display.get());
             if (menu->take_reload_textures()) apply_texture_packs(true);  // (read now; drawn from once the menu closes)
             qilin::host::rest_screen(menu->is_open() || focus_paused);  // (the game and its sound wait: the screen may go off)
+            // (New shaders are written out as the menu opens: the game waits then, and nothing in play has to.)
+            if (static bool open = false; std::exchange(open, menu->is_open()) != menu->is_open() && menu->is_open()) renderer->save_soon();
             if (menu->is_open()) {  // the game is parked: the last picture, with the menu over it
                 controls.release_all(display.get());
                 display->present_again();
-                if (!settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
+                if (menu->resting()) display->rest(120);
+                else if (!settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
                 continue;
             }
         }
@@ -1414,7 +1493,7 @@ int main(int argc, char** argv) {
                 controls.release_all(display.get());
                 if (!menu || !menu->is_open()) {
                     display->present_again();
-                    SDL_Delay(16);
+                    display->rest(250);  // (a still picture: at once when something comes)
                     continue;
                 }
             }
@@ -1456,17 +1535,20 @@ int main(int argc, char** argv) {
         // than the display's, whose refresh the presents then wait for, so the phases step by that.
         const bool vsync_now = display->sdl_window() && display->picture().vsync;
         const double own_hz = double(settings.frame_rate_hz);
-        const double present_hz = settings.frame_rate != fit::FrameRate::custom ? display_hz
-                                  : vsync_now && display_hz > 0 && own_hz > display_hz + 0.5 ? display_hz : own_hz;
+        // (Less what the graphics card can't do: one in so many of them, gpu_load.hpp.)
+        const unsigned share = g_gpu_load.share();
+        const double present_hz = (settings.frame_rate != fit::FrameRate::custom ? display_hz
+                                  : vsync_now && display_hz > 0 && own_hz > display_hz + 0.5 ? display_hz : own_hz) / share;
+        const bool spared = g_gpu_load.off() || fit::phone::fewer_pictures(fit::phone::hot(), fit::phone::saving(), present_hz, 60.0);
         // (Below the display's: the present waits for the clock as well as for the display.)
-        const bool by_clock = settings.frame_rate == fit::FrameRate::custom && !(display_hz > 0 && present_hz > display_hz - 0.5);
+        const bool by_clock = (settings.frame_rate == fit::FrameRate::custom || (settings.frame_rate == fit::FrameRate::display && share > 1)) && !(display_hz > 0 && present_hz > display_hz - 0.5);
         if (fit::interp::supported()) fit::interp::set_frame_rate(settings.frame_rate, present_hz);
         // (At the display's rate on a display no faster than the game there is nothing to put
         // between: the frames as they come, with no tick of latency added.)
-        const bool between = !fit::replay() && fit::interp::between_frames() && (fit::interp::unlimited() || present_hz > 60.5);
+        const bool between = !fit::replay() && !spared && fit::interp::between_frames() && (fit::interp::unlimited() || present_hz > 60.5);
         if (between != was_between) {
             renderer->discard_held();
-            arrived_ns = next_present_ns = 0;
+            beat.forget(), seen_at.forget(), next_present_ns = 0;
             rt::log(between ? "frame rate: pictures between the game's frames (%s)" : "frame rate: the game's own%s",
                     !between ? "" : fit::interp::unlimited() ? "unlimited, no vsync"
                               : fit::interp::custom()  ? "a number of the player's own"
@@ -1483,6 +1565,7 @@ int main(int argc, char** argv) {
             was_unlimited = false;
         }
         bool frame_came = false;
+        const uint64_t looked_ns = clock_ns();
         // Draw what the guest recorded, then show what VI shows.
         main_doing("drawing a frame of the game (the graphics card, or a pipeline new to this run)");
         for (int i = 0; i < 2; ++i)  // what's queued (two at most), then on to showing
@@ -1492,8 +1575,9 @@ int main(int argc, char** argv) {
                     if (c.to_xfb) xfb_widening[c.dest & 0x1FFFFFFFu] = f->widening;
                 if (between) {  // drawn as ever, and kept: the pictures until the next one are blended towards it
                     if (f->captured) rt::log("FIT_DFF: no picture of the captured frame while pictures between frames are on (frame_rate)");
+                    beat.frame(f->ended_ns, fit::interp::kGameTickNs);
                     renderer->render_held(std::move(f));
-                    arrived_ns = clock_ns(), frame_came = true;
+                    frame_came = true;
                     continue;
                 }
                 renderer->render(*f);
@@ -1536,8 +1620,14 @@ int main(int argc, char** argv) {
         // Every second: the retrace rate follows the display (it may have moved, or changed mode).
         if (display) {
             static auto next_match = std::chrono::steady_clock::time_point{};
+            static bool spared = false;  // (a hot phone, or its battery mode)
             if (const auto t = std::chrono::steady_clock::now(); t >= next_match) {
                 next_match = t + std::chrono::seconds(1);
+                (void)fit::phone::look();
+                if (const bool now_spared = fit::phone::hot() || fit::phone::saving(); now_spared != spared) {
+                    spared = now_spared;
+                    rt::log("the device %s", spared ? "is hot or saves its battery: fewer pictures between the game's frames, for now" : "has cooled down");
+                }
 #if defined(QILIN_ANDROID)
                 wish_refresh(settings.frame_rate != fit::FrameRate::original,
                              settings.frame_rate == fit::FrameRate::custom ? double(settings.frame_rate_hz) : 0.0, 60);
@@ -1547,7 +1637,7 @@ int main(int argc, char** argv) {
         }
         // Every second: where a frame's time goes, for the F3 readout; every
         // 5 s, the log has it with how evenly frames reached the screen.
-        if (display) report_timing(display.get(), menu.get(), audio.get());
+        if (display) report_timing(display.get(), menu.get(), audio.get(), renderer.get(), &settings);
         uint32_t xfb, w, h;
         const bool vi_new = fit::take_xfb(&sequence, 0, xfb, w, h);
         if (vi_new) vi_xfb = xfb, vi_h = h;
@@ -1569,7 +1659,7 @@ int main(int argc, char** argv) {
                 // The first vblank from now: DWM's may be one still ahead (priority.cpp), which is that one
                 // itself, not a refresh after it (that put every picture's phase a whole refresh late).
                 if (window_vblank(vblank, period))
-                    seen = now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period;
+                    seen = seen_at(now >= vblank ? vblank + ((now - vblank) / period + 1) * period : vblank - (vblank - now) / period * period, period);
             } else {
                 // No vsync, no window, or fewer than the display's: a clock at that rate (60 if it isn't known).
                 const uint64_t period = static_cast<uint64_t>(1e9 / (present_hz > 0 ? present_hz : 60.0));
@@ -1581,8 +1671,15 @@ int main(int argc, char** argv) {
                 if (now < next_present_ns) qilin::rt::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(next_present_ns)));
                 seen = next_present_ns;
                 next_present_ns += period;
+                // (With vsync, a clocked present is seen at the vblank after it.)
+                uint64_t vblank = 0, refresh = 0;
+                if (vsynced && fit::display_vblank(vblank, refresh) && refresh) {
+                    seen = seen >= vblank ? vblank + ((seen - vblank) / refresh + 1) * refresh : vblank - (vblank - seen) / refresh * refresh;
+                    if (fit::interp::whole_refreshes(fit::g_display_hz.load(std::memory_order_relaxed), present_hz))
+                        next_present_ns = fit::interp::off_the_vblank(next_present_ns, vblank, refresh);
+                }
             }
-            const double phase = fit::interp::phase(arrived_ns, seen);
+            const double phase = std::max(beat.phase(std::min(looked_ns, seen), seen, fit::interp::kGameTickNs, fit::interp::steps()), 1.0 / 64.0);
             const qilin::host::Image* x = phase < 1.0 ? renderer->render_between(float(phase)) : nullptr;
             float picture_aspect = console_shape * newest->widening;
             if (!x) {  // the newest frame itself (its phase has come, or it can't be blended): its own picture

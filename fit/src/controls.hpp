@@ -107,6 +107,7 @@ private:
     std::vector<Point> stick_;  // FIT_STICK: player one's left stick, scripted
     bool scripted_second_ = false;
     bool wait_release_ = false;
+    std::optional<std::chrono::steady_clock::time_point> waiting_since_;  // ... since something has been held on
     bool focused_ = true;  // the window had the input focus at the last update
     int scene_ = -1;       // the game's scene at the last update (logged as it changes)
     std::array<Player, 4> players_;

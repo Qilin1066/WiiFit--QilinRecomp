@@ -50,6 +50,7 @@ enum Control : unsigned {
     // Both arms flapped (Bird's-Eye Bull's-Eye, which the board feels): raised while held, flapped down when
     // let go, the remote and the Nunchuk with them.
     kCtlFlap,
+    kCtlMute,  // the sound off or on
     kControlCount
 };
 const char* control_name(Control c);   // as the file names it: "one"
@@ -129,6 +130,9 @@ struct Settings {
     qilin::host::Look look = qilin::host::Look::plain;
     unsigned scanlines = 60;          // CRT: the gaps between raster lines, 0-100 (percent dark)
     unsigned mask = 30;               // CRT: the phosphor stripes, 0-100
+    // The picture's colours, percent (100: the game's own), and an aid for eyes that tell colours apart less well.
+    unsigned brightness = 100, contrast = 100, gamma = 100, saturation = 100;
+    unsigned colour_aid = 0, colour_aid_strength = 100;  // qilin::host::ColourAid: 0 off, 1 protan, 2 deutan, 3 tritan
     unsigned scale = 1;               // internal_scale: the EFB at 1-8x the console's 640x528; 0: auto (main.cpp)
     unsigned anisotropy = 1;          // texture filtering: 1 (the console's), 2, 4, 8 or 16
     unsigned msaa = 1;                // multisampling, samples a pixel: 1 (off, the console's), 2, 4 or 8
@@ -163,6 +167,10 @@ struct Settings {
     std::string controller1, controller2, controller3, controller4;  // device identity; empty: automatic assignment
     unsigned stick_threshold = 50, trigger_threshold = 50, pointer_deadzone = 25, rumble_strength = 100;
     unsigned volume = 100;
+    bool muted = false;               // no sound, the volume kept (a control of the player's own switches it)
+    bool mono = false;                // both sides mixed for both ears
+    int balance = 0;                  // -100 (left only) to 100 (right only)
+    bool night_mode = false;          // loud moments quieter and quiet ones louder
     bool mute_unfocused = false;
     bool pause_on_disconnect = false;  // the settings menu opens (pausing) when a playing controller is unplugged
     bool pause_asleep = true;          // ... and when the computer has slept (sleep_watch.hpp)
@@ -207,7 +215,9 @@ struct Settings {
 
 Settings default_settings();
 void set_original_display(Settings& s, bool original);
-// The menu's presets: "low-end" (the console's resolution, shape and frame rate, nothing added: a weak
+// The picture's settings for the least delay between a press and the screen (it may tear).
+void least_delay(Settings& s);
+// The menu's presets: "balanced" (twice the console's resolution, 4x filtering and MSAA, the screen's shape), "low-end" (the console's resolution, shape and frame rate, nothing added: a weak
 // graphics card) or "desktop" (the screen's own resolution, shape and refresh, 16x filtering, 4x MSAA).
 // False: no such preset.
 bool apply_preset(Settings& s, const std::string& name);
