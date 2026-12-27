@@ -19,6 +19,7 @@
 namespace qilin::host {
 
 namespace {
+AudioShape unpack_shape(uint32_t bits) { return {(bits & 256) != 0, (bits & 512) != 0, int(bits & 255) - 100}; }
 // SDL counts its subsystems' users without a lock: the settings menu lists the devices (main thread)
 // while the sound thread may reopen its device, each starting and stopping SDL's audio.
 std::mutex g_audio_subsystem;
@@ -205,6 +206,9 @@ void AudioOut::adopt_shared_stream(SDL_AudioStream* stream) {
     pause_ramp_.jump(1.0f);
     pause_faded_.store(false, std::memory_order_relaxed);
     transitions_.set_rate(rate_);
+    shaper_.set_rate(rate_);
+    applied_shape_ = shape_.load(std::memory_order_relaxed);
+    shaper_.jump(unpack_shape(applied_shape_));
     gain_ramp_.set_rate(rate_);
     gain_ramp_.jump(gain_);  // (no callback yet: nothing sounding)
     discontinuity_ = false;
@@ -350,6 +354,10 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     const size_t frames = (static_cast<size_t>(bytes) + 3) / 4;
     feeding_.resize(frames * 2);
     callbacks_.fetch_add(1, std::memory_order_relaxed);
+    if (const uint32_t shape = shape_.load(std::memory_order_relaxed); shape != applied_shape_) {
+        applied_shape_ = shape;
+        shaper_.set(unpack_shape(shape));
+    }
     bool ran_dry;
     const size_t n = queue_.pull(feeding_.data(), frames, ran_dry);
     if (ran_dry) empty_.fetch_add(1, std::memory_order_relaxed), dry_total_.fetch_add(1, std::memory_order_relaxed);
@@ -358,6 +366,7 @@ void AudioOut::feed(SDL_AudioStream* stream, int bytes) {
     // runs on through the gap rather than keeping old sound for when it ends.
     transitions_.process(feeding_.data(), n, frames, discontinuity_);
     discontinuity_ = false;
+    shaper_.process(feeding_.data(), frames);
     gain_ramp_.process(feeding_.data(), frames);   // (the volume)
     pause_ramp_.process(feeding_.data(), frames);  // (a pause's or a close's fade)
     pause_faded_.store(pause_ramp_.now() == 0.0f, std::memory_order_relaxed);
@@ -466,6 +475,7 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
             queue_.resample(rate_, rate);
             rate_ = rate;
             transitions_.retime(rate_);
+            shaper_.set_rate(rate_);
             gain_ramp_.set_rate(rate_);
             pause_ramp_.set_rate(rate_);
             band_limit_.set(rate_, device_rate_);
@@ -495,6 +505,10 @@ void AudioOut::push(const int16_t* lr, size_t frames, unsigned rate) {
     pushes_.fetch_add(1, std::memory_order_relaxed);
     uint32_t m = max_us_.load(std::memory_order_relaxed);
     while (us > m && !max_us_.compare_exchange_weak(m, us, std::memory_order_relaxed)) {}
+}
+
+void AudioOut::set_shape(const AudioShape& s) {
+    shape_.store(uint32_t(std::clamp(s.balance, -100, 100) + 100) | (s.mono ? 256u : 0u) | (s.night ? 512u : 0u), std::memory_order_relaxed);
 }
 
 void AudioOut::set_volume(unsigned percent, bool muted) {
