@@ -24,6 +24,14 @@
 #include "priority.hpp"
 #include "profile.hpp"
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(_M_ARM64)
+#include <arm64_neon.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -794,6 +802,43 @@ void dff_after(const uint8_t* p, size_t n) {
     }
 }
 
+// `count` words of a load into XF memory: whether one of them changed.
+bool write_xf(uint32_t addr, const uint8_t* source, unsigned count) {
+    if (addr >= g_xf.size()) return false;
+    const size_t words = std::min<size_t>(count, g_xf.size() - addr);
+    uint32_t* dst = g_xf.data() + addr;
+    size_t i = 0;
+    bool different = false;
+    // (Four words at a time: most loads are matrices, by the dozen.)
+#if defined(__x86_64__) || defined(_M_X64)
+    __m128i differ = _mm_setzero_si128();
+    for (; i + 4 <= words; i += 4) {
+        const __m128i in = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source + 4 * i));
+        const __m128i halves = _mm_or_si128(_mm_slli_epi16(in, 8), _mm_srli_epi16(in, 8));  // (each half's bytes, then the halves)
+        const __m128i v = _mm_shufflehi_epi16(_mm_shufflelo_epi16(halves, _MM_SHUFFLE(2, 3, 0, 1)), _MM_SHUFFLE(2, 3, 0, 1));
+        auto* const to = reinterpret_cast<__m128i*>(dst + i);
+        differ = _mm_or_si128(differ, _mm_xor_si128(v, _mm_loadu_si128(to)));
+        _mm_storeu_si128(to, v);
+    }
+    different = _mm_movemask_epi8(_mm_cmpeq_epi8(differ, _mm_setzero_si128())) != 0xFFFF;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    uint32x4_t differ = vdupq_n_u32(0);
+    for (; i + 4 <= words; i += 4) {
+        const uint32x4_t v = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(source + 4 * i)));
+        differ = vorrq_u32(differ, veorq_u32(v, vld1q_u32(dst + i)));
+        vst1q_u32(dst + i, v);
+    }
+    different = vmaxvq_u32(differ) != 0;
+#endif
+    uint32_t changed = 0;
+    for (; i < words; ++i) {
+        const uint32_t word = be32(source + 4 * i);
+        changed |= dst[i] ^ word;
+        dst[i] = word;
+    }
+    return different || changed != 0;
+}
+
 // The command loop, one for the FIFO and one for display lists (kList), where most primitives are: a
 // list's loop has none of the FIFO's per-command work (the capture's bookkeeping after each command,
 // the matrix tags, the trace), and primitives, most of a list's commands, are tested for first.
@@ -871,18 +916,12 @@ void decode_commands(Cpu& c, const uint8_t* data, size_t size, size_t& used) {
             if (left < 5) return;
             const uint32_t h = be32(p + 1), count = ((h >> 16) & 0xF) + 1, addr = h & 0xFFFF;
             if (left < 5 + 4 * count) return;
-            bool changed = false;
-            for (uint32_t i = 0; i < count; ++i)
-                if (addr + i < g_xf.size()) {
-                    const uint32_t v = be32(p + 5 + 4 * i);
-                    changed |= g_xf[addr + i] != v;
-                    g_xf[addr + i] = v;
-                }
+            const bool changed = write_xf(addr, p + 5, count);
             // The matrix indices, XF's 0x1018 and 0x1019, are the CP's 0x30 and 0x40 as well: a vertex
             // without indices of its own takes the last written of either (as Dolphin's XF state has
             // it). Wii Sports' golf, for one, writes only XF's for its ground's shadows.
-            for (uint32_t i = 0; i < count; ++i)
-                if (addr + i == 0x1018 || addr + i == 0x1019) g_cpmem[addr + i == 0x1018 ? 0x30 : 0x40] = g_xf[addr + i], g_cp_unchanged = false;
+            if (addr <= 0x1018u && addr + count > 0x1018u) g_cpmem[0x30] = g_xf[0x1018], g_cp_unchanged = false;
+            if (addr <= 0x1019u && addr + count > 0x1019u) g_cpmem[0x40] = g_xf[0x1019], g_cp_unchanged = false;
             // (The same values again change nothing, except a position matrix's: a load replaces
             // what drew with the old one, for pictures between frames.)
             if (changed || addr < 120) gx::xf_changed(addr, count);
