@@ -214,7 +214,7 @@ void test_code(const std::filesystem::path& folder, const std::vector<std::files
     // stays English).
     const std::set<std::string_view> unseen = {
         "nand", "title", "save-exports", "Punch-Out save ", "screenshots", "Punch-Out ", "Beat the Beat ", "captures", "punchout.log", "/frame_",
-        "miis", "mii", "list", "pages", "bindings", "save-backups", "vkDeviceWaitIdle", "file://", "Punch-Out!! QilinRecomp ",
+        "miis", "mii", "list", "pages", "bindings", "balanced", "save-backups", "vkDeviceWaitIdle", "file://", "Punch-Out!! QilinRecomp ",
         "Beat the Beat: Rhythm Paradise QilinRecomp ", " QilinRecomp ", "graphics device: ", "internal resolution: ",
         "display: Original was ticked (the console's picture; punchout.ini holds the settings it set aside)\n",
         "display: Original was ticked (the console's picture; the .ini holds the settings it set aside)\n", "frames captured: ",
