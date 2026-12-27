@@ -126,6 +126,17 @@ void decode_indexed(const uint8_t* src, uint32_t w, uint32_t h, const uint8_t* t
     }
 }
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+constexpr auto kCmprRowOrder = [] {
+    std::array<std::array<uint8_t, 16>, 256> order{};
+    for (unsigned indices = 0; indices < order.size(); ++indices)
+        for (unsigned pixel = 0; pixel < 4; ++pixel)
+            for (unsigned channel = 0; channel < 4; ++channel)
+                order[indices][4 * pixel + channel] = uint8_t(4 * ((indices >> (6 - 2 * pixel)) & 3) + channel);
+    return order;
+}();
+#endif
+
 void decode_cmpr(const uint8_t* src, uint32_t w, uint32_t h, uint8_t* out) {
     static_assert(std::endian::native == std::endian::little);
     constexpr uint32_t kAlpha = 0xFF000000u;
@@ -158,13 +169,32 @@ void decode_cmpr(const uint8_t* src, uint32_t w, uint32_t h, uint8_t* out) {
                 }
 
                 const unsigned rows = std::min(h - by, 4u), columns = std::min(w - bx, 4u);
+#if defined(__aarch64__) || defined(_M_ARM64)
+                const uint8x16_t table = vld1q_u8(reinterpret_cast<const uint8_t*>(colors));
+#elif defined(__x86_64__) || defined(_M_X64)
+                // An index's two bits as masks choose by exclusive or: low takes colour 0 to 1, high 0 to 2, both on to 3.
+                const __m128i first = _mm_set1_epi32(int(colors[0])), low_turns = _mm_set1_epi32(int(colors[0] ^ colors[1])),
+                              high_turns = _mm_set1_epi32(int(colors[0] ^ colors[2])),
+                              both_turn = _mm_set1_epi32(int(colors[0] ^ colors[1] ^ colors[2] ^ colors[3]));
+                const __m128i low_bit = _mm_setr_epi32(0x40, 0x10, 0x04, 0x01), high_bit = _mm_setr_epi32(0x80, 0x20, 0x08, 0x02);
+#endif
                 for (unsigned y = 0; y < rows; ++y) {
                     uint8_t* dst = out + (size_t(by) + y) * pitch + size_t(bx) * 4;
                     const unsigned indices = block[4 + y];
                     if (columns == 4) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+                        vst1q_u8(dst, vqtbl1q_u8(table, vld1q_u8(kCmprRowOrder[indices].data())));
+#elif defined(__x86_64__) || defined(_M_X64)
+                        const __m128i v = _mm_set1_epi32(int(indices));
+                        const __m128i low = _mm_cmpeq_epi32(_mm_and_si128(v, low_bit), low_bit), high = _mm_cmpeq_epi32(_mm_and_si128(v, high_bit), high_bit);
+                        const __m128i turned = _mm_xor_si128(_mm_xor_si128(_mm_and_si128(low, low_turns), _mm_and_si128(high, high_turns)),
+                                                             _mm_and_si128(_mm_and_si128(low, high), both_turn));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_xor_si128(first, turned));
+#else
                         const uint32_t row[] = {colors[indices >> 6], colors[(indices >> 4) & 3],
                                                 colors[(indices >> 2) & 3], colors[indices & 3]};
                         std::memcpy(dst, row, sizeof row);
+#endif
                     } else {
                         for (unsigned x = 0; x < columns; ++x)
                             std::memcpy(dst + x * 4, &colors[(indices >> (6 - 2 * x)) & 3], 4);
@@ -243,6 +273,98 @@ void decode_rgb16_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
 }
 #endif
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+// These intensity formats share the three colour channels. Keep their
+// expansion and interleaving in registers until the destination row is written.
+uint8x8_t expand_nibbles(uint8x8_t v) { return vorr_u8(v, vshl_n_u8(v, 4)); }
+void store_intensity(uint8_t* dst, uint8x8_t intensity, uint8x8_t alpha) {
+    const uint8x8x4_t rgba{{intensity, intensity, intensity, alpha}};
+    vst4_u8(dst, rgba);
+}
+
+void decode_i4_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    for (unsigned y = 0; y < 8; y += 2) {
+        const uint8x8_t packed = vld1_u8(src + y * 4);
+        const uint8x8x2_t rows = vzip_u8(vshr_n_u8(packed, 4), vand_u8(packed, vdup_n_u8(15)));
+        for (unsigned r = 0; r < 2; ++r) {
+            const uint8x8_t v = expand_nibbles(rows.val[r]);
+            store_intensity(dst + (y + r) * pitch, v, v);
+        }
+    }
+}
+
+template<bool HasAlpha>
+void decode_i8_ia4_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    for (unsigned y = 0; y < 4; ++y) {
+        const uint8x8_t row = vld1_u8(src + y * 8);
+        if constexpr (HasAlpha) {
+            const uint8x8_t v = expand_nibbles(vand_u8(row, vdup_n_u8(15)));
+            const uint8x8_t a = expand_nibbles(vshr_n_u8(row, 4));
+            store_intensity(dst + y * pitch, v, a);
+        } else {
+            store_intensity(dst + y * pitch, row, row);
+        }
+    }
+}
+
+void decode_ia8_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    static constexpr uint8_t kOrder[] = {1, 1, 1, 0, 3, 3, 3, 2, 5, 5, 5, 4, 7, 7, 7, 6};
+    const uint8x16_t order = vld1q_u8(kOrder);
+    for (unsigned y = 0; y < 4; ++y) {
+        const uint8x8_t row = vld1_u8(src + y * 8);
+        const uint8x16_t input = vcombine_u8(row, row);
+        vst1q_u8(dst + y * pitch, vqtbl1q_u8(input, order));
+    }
+}
+#endif
+
+#if defined(__x86_64__) || defined(_M_X64)
+// The same with SSE2: sixteen intensities and alphas to four registers of pixels (i i i a).
+void store_intensities(uint8_t* first, uint8_t* second, __m128i intensity, __m128i alpha) {
+    const __m128i ii_low = _mm_unpacklo_epi8(intensity, intensity), ia_low = _mm_unpacklo_epi8(intensity, alpha);
+    const __m128i ii_high = _mm_unpackhi_epi8(intensity, intensity), ia_high = _mm_unpackhi_epi8(intensity, alpha);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(first), _mm_unpacklo_epi16(ii_low, ia_low));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(first + 16), _mm_unpackhi_epi16(ii_low, ia_low));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(second), _mm_unpacklo_epi16(ii_high, ia_high));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(second + 16), _mm_unpackhi_epi16(ii_high, ia_high));
+}
+// Nibbles in the low half of each byte to bytes (v * 17).
+__m128i expand_nibbles(__m128i v) { return _mm_or_si128(v, _mm_slli_epi16(v, 4)); }
+
+void decode_i4_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    const __m128i low = _mm_set1_epi8(15);
+    for (unsigned y = 0; y < 8; y += 4) {
+        const __m128i packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + y * 4));
+        const __m128i left = expand_nibbles(_mm_and_si128(_mm_srli_epi16(packed, 4), low)), right = expand_nibbles(_mm_and_si128(packed, low));
+        const __m128i a = _mm_unpacklo_epi8(left, right), b = _mm_unpackhi_epi8(left, right);
+        store_intensities(dst + y * pitch, dst + (y + 1) * pitch, a, a);
+        store_intensities(dst + (y + 2) * pitch, dst + (y + 3) * pitch, b, b);
+    }
+}
+
+template<bool HasAlpha>
+void decode_i8_ia4_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    const __m128i low = _mm_set1_epi8(15);
+    for (unsigned y = 0; y < 4; y += 2) {
+        const __m128i rows = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + y * 8));
+        if constexpr (HasAlpha)
+            store_intensities(dst + y * pitch, dst + (y + 1) * pitch, expand_nibbles(_mm_and_si128(rows, low)),
+                              expand_nibbles(_mm_and_si128(_mm_srli_epi16(rows, 4), low)));
+        else store_intensities(dst + y * pitch, dst + (y + 1) * pitch, rows, rows);
+    }
+}
+
+void decode_ia8_tile(const uint8_t* src, uint8_t* dst, size_t pitch) {
+    for (unsigned y = 0; y < 4; y += 2) {
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + y * 8));  // alpha, intensity
+        const __m128i i = _mm_srli_epi16(v, 8), ii = _mm_or_si128(i, _mm_slli_epi16(i, 8));
+        const __m128i ia = _mm_or_si128(i, _mm_slli_epi16(v, 8));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + y * pitch), _mm_unpacklo_epi16(ii, ia));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + (y + 1) * pitch), _mm_unpackhi_epi16(ii, ia));
+    }
+}
+#endif
+
 struct Layout {
     unsigned bw, bh, block;  // tile size in pixels, bytes per tile
 };
@@ -280,21 +402,45 @@ void decode_texture(unsigned format, const uint8_t* src, uint32_t w, uint32_t h,
             const uint32_t x0 = tx * l.bw, y0 = ty * l.bh;
             switch (format) {
                 case 0:  // I4
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+                    if (w - x0 >= 8 && h - y0 >= 8) {
+                        decode_i4_tile(src, px(x0, y0), size_t(w) * 4);
+                        break;
+                    }
+#endif
                     for (unsigned i = 0; i < 64; ++i) {
                         const unsigned v = (src[i / 2] >> ((i & 1) ? 0 : 4)) & 15;
                         put(px(x0 + i % 8, y0 + i / 8), c4(v), c4(v), c4(v), c4(v));
                     }
                     break;
                 case 1:  // I8
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+                    if (w - x0 >= 8 && h - y0 >= 4) {
+                        decode_i8_ia4_tile<false>(src, px(x0, y0), size_t(w) * 4);
+                        break;
+                    }
+#endif
                     for (unsigned i = 0; i < 32; ++i) put(px(x0 + i % 8, y0 + i / 8), src[i], src[i], src[i], src[i]);
                     break;
                 case 2:  // IA4: alpha in the high nibble
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+                    if (w - x0 >= 8 && h - y0 >= 4) {
+                        decode_i8_ia4_tile<true>(src, px(x0, y0), size_t(w) * 4);
+                        break;
+                    }
+#endif
                     for (unsigned i = 0; i < 32; ++i) {
                         const uint8_t a = c4(src[i] >> 4), v = c4(src[i] & 15);
                         put(px(x0 + i % 8, y0 + i / 8), v, v, v, a);
                     }
                     break;
                 case 3:  // IA8: alpha, then intensity
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+                    if (w - x0 >= 4 && h - y0 >= 4) {
+                        decode_ia8_tile(src, px(x0, y0), size_t(w) * 4);
+                        break;
+                    }
+#endif
                     for (unsigned i = 0; i < 16; ++i) ia8(px(x0 + i % 4, y0 + i / 4), src[2 * i], src[2 * i + 1]);
                     break;
                 case 4:  // RGB565
