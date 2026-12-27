@@ -113,6 +113,7 @@ public final class GameActivity extends SDLActivity {
             : getSharedPreferences("controls", MODE_PRIVATE).getBoolean("tapA", true);
         nativeConfigure(touch, tapA);
         controls = new TouchControls(this, touch, tapA, getIntent().getIntExtra(SIZE, 100), getIntent().getIntExtra(OPACITY, 100));
+        controls.setPlaces(getIntent().getStringExtra(ArrangeActivity.PLACES));
         if (mSurface!=null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) { askPictureRate(); }  // (a new one after each time away)
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height) {}

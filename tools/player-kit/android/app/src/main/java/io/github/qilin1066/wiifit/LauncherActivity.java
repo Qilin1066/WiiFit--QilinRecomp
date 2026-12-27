@@ -128,6 +128,11 @@ public final class LauncherActivity extends Activity {
         // (a phone's fill the screen already: TouchLayout keeps them inside it).
         percent(view, preferences, "Touch controls' size", "touch_size", SMALLEST, LARGEST);
         percent(view, preferences, "Touch controls' opacity", "touch_opacity", FAINTEST, CLEAREST);
+        Button arrange = new Button(this);
+        arrange.setText(R.string.arrange_touch_controls);
+        arrange.setAllCaps(false);
+        arrange.setOnClickListener(v -> startActivity(new Intent(this, ArrangeActivity.class)));
+        view.addView(arrange);
         Button help = new Button(this); help.setText(Say.it(this, "Controls & setup help")); help.setAllCaps(false); view.addView(help);
         help.setOnClickListener(v -> message("Playing " + title(),
             "Game folder: extract your own disc (USA: Wii Fit revision 1 or Wii Fit Plus revision 0) with Dolphin on your PC (right-click the game, Properties, "
@@ -436,6 +441,7 @@ public final class LauncherActivity extends Activity {
                 // The touch switch goes with the game: the game's process never reads this one's settings.
                 if (start) startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.GAME, game)
                     .putExtra(GameActivity.TOUCH, getSharedPreferences("controls", MODE_PRIVATE).getBoolean("touch", touchDefault()))
+                    .putExtra(ArrangeActivity.PLACES, getSharedPreferences("controls", MODE_PRIVATE).getString("touch-places", null))
                     .putExtra(GameActivity.SIZE, getSharedPreferences("controls", MODE_PRIVATE).getInt("touch_size", 100))
                     .putExtra(GameActivity.OPACITY, getSharedPreferences("controls", MODE_PRIVATE).getInt("touch_opacity", 100)));
                 else message("Could not start the game", "The last game is still closing. Try again in a moment.");
