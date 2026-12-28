@@ -263,6 +263,22 @@ int32_t look(const fs::path& p) {
     const fs::file_type type = fs::status(p, ec).type();
     return type == fs::file_type::not_found ? kNoExists : type == fs::file_type::none ? kAccess : kOk;
 }
+
+// Wii Fit Plus looks for Wii Fit's save under the original game's disc/channel title.
+// Both launcher entries have separate data folders, so expose the other title for reads.
+fs::path read_path(const std::string& guest) {
+    const fs::path local = host_path(guest);
+    const fs::path data = g_root.parent_path();
+    if (game().family != Family::wii_fit_plus || data.filename() != "wiifitplus") return local;
+    std::string source = absolute(guest);
+    if (source.starts_with("/title/00010004/52464e")) source.replace(7, 8, "00010000");
+    source = one_home(std::move(source));
+    constexpr std::string_view kWiiFit = "/title/00010000/52464e45";
+    if (source != kWiiFit && !source.starts_with("/title/00010000/52464e45/data/") &&
+        source != "/title/00010000/52464e45/data") return local;
+    if (look(local) != kNoExists) return local;
+    return (data.parent_path() / "wiifit" / "nand" / host_safe_name(source.substr(1))).make_preferred();
+}
 // A save the game couldn't read, as another program holds it, isn't written, replaced, moved or
 // deleted before the game has read it (qilin/host/held_save.hpp, as the other ports have it).
 bool refuses(const fs::path& p) {
@@ -632,7 +648,7 @@ int32_t do_open(const std::string& path, uint32_t info, uint32_t mode, bool safe
     if (mode > 1) note_change();
     const auto disk = take_disk();  // (a safe open copies the save)
     if (!info || mode < 1 || mode > 3 || odd_path(path)) return kInvalid;
-    const fs::path p = host_path(path);
+    const fs::path p = mode == 1 ? read_path(path) : host_path(path);
     std::error_code ec;
     if (const int32_t there = look(p); there != kOk) return there;
     if (!fs::is_regular_file(p, ec)) return kInvalid;
@@ -1095,7 +1111,7 @@ int32_t do_change_dir(const std::string& path) {
     std::error_code ec;
     // (Through host_path, as the folder was made: a name Windows can't hold is kept under its safe
     // spelling, and changing into it looked for the raw one and found nothing.)
-    if (!fs::is_directory(host_path(a), ec)) return kNoExists;
+    if (!fs::is_directory(read_path(a), ec)) return kNoExists;
     g_current = a;
     return kOk;
 }
@@ -1178,7 +1194,7 @@ void NANDChangeDir(Cpu& c) { reply(c, do_change_dir(guest_string(c.r[3]))); }
 void NANDChangeDirAsync(Cpu& c) { reply_async(c, do_change_dir(guest_string(c.r[3])), c.r[4], c.r[5]); }  // (path, cb, block)
 int32_t do_get_type(const std::string& path, uint32_t out) {  // (u8* type): 1 file, 2 directory
     if (odd_path(path) || !answer_fits(out, 1)) return kInvalid;
-    const fs::path p = host_path(path);
+    const fs::path p = read_path(path);
     std::error_code ec;
     if (const int32_t there = look(p); there != kOk) return there;
     rt::poke8(out, fs::is_directory(p, ec) ? 2 : 1);
@@ -1193,7 +1209,7 @@ void NANDPrivateGetTypeAsync(Cpu& c) { reply_async(c, do_get_type(guest_string(c
 // group and others read and write, no attribute, for one made before).
 int32_t do_get_status(const std::string& path, uint32_t out) {
     if (odd_path(path) || !answer_fits(out, 8)) return kInvalid;
-    if (const int32_t there = look(host_path(path)); there != kOk) return there;
+    if (const int32_t there = look(read_path(path)); there != kOk) return there;
     uint8_t perm = 0x3F, attr = 0;
     if (const auto it = g_made_with.find(absolute(path)); it != g_made_with.end()) perm = it->second.first, attr = it->second.second;
     rt::poke32(out, 0x1000u);

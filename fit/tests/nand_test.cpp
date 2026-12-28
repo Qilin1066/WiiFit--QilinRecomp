@@ -81,6 +81,9 @@ int main(int argc, char** argv) {
     // Or one very deep in others, named as the launcher names such a folder on Windows (\\?\C:\...).
     std::optional<deep::Folder> far_down;
     if (argc > 1 && std::strcmp(argv[1], "deep") == 0) folder = far_down.emplace("nand-test").path / u8"セーブ";
+    const bool plus = fit::game().family == fit::Family::wii_fit_plus;
+    const fs::path fixture = folder;
+    if (plus) folder = fixture / "wiifitplus";
     // The shared Mii database in the test's own folder (<FIT_SAVE_DIR>/miis), not beside it.
 #if defined(_WIN32)
     _wputenv_s(L"FIT_SAVE_DIR", folder.c_str());
@@ -124,6 +127,29 @@ int main(int argc, char** argv) {
     { std::ofstream(folder / "nand/tmp/banner.bin", std::ios::binary) << "left"; }
     check(call("NANDInit") == 0, "NAND starts in temporary tree");
     check(fs::is_directory(folder / "nand/tmp") && fs::is_empty(folder / "nand/tmp"), "and /tmp is emptied at the start");
+    if (plus) {
+        const auto wii_fit = fixture / "wiifit/nand/title/00010000/52464e45/data";
+        fs::create_directories(wii_fit);
+        const auto source = wii_fit / "RPHealth.dat";
+        std::ofstream(source, std::ios::binary) << "fit";
+        constexpr const char* file = "/title/00010004/52464e45/data/RPHealth.dat";
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), file);
+        check(call("NANDGetType", path, result) == 0 && *rt::guest_ptr(result) == 1, "Plus sees the Wii Fit channel save");
+        check(call("NANDGetStatus", path, result) == 0, "Plus can inspect the Wii Fit save");
+        check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 3) == 3 &&
+                  std::memcmp(rt::guest_ptr(buffer), "fit", 3) == 0 && call("NANDClose", info) == 0,
+              "Plus reads the original Wii Fit data");
+        check(call("NANDOpen", path, info, 3) == -12 && call("NANDDelete", path) == -12 && fs::exists(source),
+              "Plus cannot modify the other game's save");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010004/52464e45/data");
+        check(call("NANDChangeDir", path) == 0, "Plus can find the Wii Fit save directory");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "RPHealth.dat");
+        check(call("NANDOpen", path, info, 1) == 0 && call("NANDClose", info) == 0,
+              "Plus can read the Wii Fit file using a relative path");
+        std::error_code gone;
+        fs::remove_all(fixture, gone);
+        return failures != 0;
+    }
     // Whether a save would fit: by the disk's free space. One block fits; 0xFFFFFFFF blocks (64 TiB)
     // doesn't, and is said so (NAND_CHECK_SYS_INSSPACE) rather than "fits" (as it was, whatever the disk).
     rt::poke32(result, 0xEEEEEEEEu);
