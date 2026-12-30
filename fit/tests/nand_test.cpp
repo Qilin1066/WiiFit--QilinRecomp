@@ -146,6 +146,29 @@ int main(int argc, char** argv) {
         std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "RPHealth.dat");
         check(call("NANDOpen", path, info, 1) == 0 && call("NANDClose", info) == 0,
               "Plus can read the Wii Fit file using a relative path");
+        const auto bytes = [](const fs::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        // Another language's Wii Fit Plus looks under its own letter: the one Wii Fit there is answers.
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/title/00010004/52464e50/data/RPHealth.dat");
+        check(call("NANDGetType", path, result) == 0, "the European channel's path finds it too");
+        // Moved away, or written over with a safe write: refused, as it isn't Plus's.
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), file);
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(block)), "/tmp");
+        check(call("NANDMove", path, block) != 0 && bytes(source) == "fit", "Plus cannot move it away");
+        // A file of that name in Plus's own folder comes first, and writing it leaves Wii Fit's as it is.
+        const auto own = folder / "nand/title/00010000/52464e45/data";
+        fs::create_directories(own);
+        { std::ofstream(own / "RPHealth.dat", std::ios::binary) << "own"; }
+        check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 3) == 3 &&
+                  std::memcmp(rt::guest_ptr(buffer), "own", 3) == 0 && call("NANDClose", info) == 0,
+              "Plus's own copy is read before the other game's");
+        std::memcpy(rt::guest_ptr(buffer), "new", 3);
+        check(call("NANDOpen", path, info, 2) == 0 && call("NANDWrite", info, buffer, 3) == 3 && call("NANDClose", info) == 0,
+              "and may be written");
+        drain();
+        check(bytes(own / "RPHealth.dat") == "new" && bytes(source) == "fit", "which leaves Wii Fit's save as it was");
         std::error_code gone;
         fs::remove_all(fixture, gone);
         return failures != 0;
@@ -574,7 +597,15 @@ int main(int argc, char** argv) {
                   call("NANDWrite", info, buffer + 64, 8) == 8 && call("NANDSafeCloseAsync", info, 123, block) == 0,
               "a save as the program ends");
         check(fit::settle_saves(std::chrono::seconds(10)), "is finished first after a crash");
-        check(fit::finish_saves(), "and at the ordinary end");
+        // A save is under way for a while of the game's own time: with the game parked (a menu over it) it stays so, however long.
+    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/half.dat");
+    fit::now_ticks += fit::kTimerHz;
+    check(call("NANDCreate", path) == 0, "a file is made");
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    check(fit::save_under_way(std::chrono::milliseconds(500)), "a save half made stays under way while the game's clock stands still");
+    fit::now_ticks += fit::kTimerHz;
+    check(!fit::save_under_way(std::chrono::milliseconds(500)), "and is over half a second of the game's time after its last change");
+    check(fit::finish_saves(), "and at the ordinary end");
         std::ifstream in(folder / "nand/title/00010000/52464e45/data/last.dat", std::ios::binary);
         check(std::string(std::istreambuf_iterator<char>(in), {}) == "the last", "and whole");
     }

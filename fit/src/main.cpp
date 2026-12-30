@@ -385,9 +385,13 @@ static void watch_gpu_load(const fit::Settings& s, double display_hz, unsigned f
     if (option == "0" || !(window || option == "1") || s.frame_rate == fit::FrameRate::original) return;
     fit::GpuLoad::Second second;
     second.frames = frames, second.gpu_ms = gpu_ms, second.pictures = pictures, second.picture_ms = picture_ms;
-    // (Unlimited is as many as the card can draw: there is no telling how many it would be; taken as twice.)
+    // (Unlimited is as many as the card can draw, always at work: there is no telling how many it would be, so only a
+    // late game says that it is too much.)
+    if (s.frame_rate == fit::FrameRate::unlimited) second.pictures = 0;
+    // (With vsync, a number of the player's own above the display's rate shows the display's.)
+    const double own_hz = s.vsync && display_hz > 0 ? std::min(double(s.frame_rate_hz), display_hz) : double(s.frame_rate_hz);
     second.picture_hz = s.frame_rate == fit::FrameRate::display ? std::max(display_hz, 60.0)
-                        : s.frame_rate == fit::FrameRate::custom ? double(s.frame_rate_hz) : 120.0;
+                        : s.frame_rate == fit::FrameRate::custom ? own_hz : 120.0;
     second.between = !g_gpu_load.off() && !(s.fsr3_frame_generation && s.fsr3 != fit::Fsr3::off) && fit::interp::between_frames();
     const Change c = g_gpu_load.second(second);
     if (c == Change::none) return;
@@ -1122,6 +1126,19 @@ int main(int argc, char** argv) {
     };
     if (display) display->set_background_step(put_away_step);
     std::optional<std::chrono::steady_clock::time_point> power_deadline;  // (the power button pressed: see below)
+    // The program ended with the menu open over a game in the middle of a save (several calls, the game parked between
+    // them): the menu closes and the game runs on until it is done, `most` at the longest. Ended there, the save was
+    // left half made. False: nothing to wait for.
+    std::optional<std::chrono::steady_clock::time_point> save_deadline;
+    const auto finish_save_first = [&](std::chrono::milliseconds most) {
+        if (save_deadline || !menu || !menu->is_active() || (display && display->in_background()) ||
+            !fit::save_under_way(std::chrono::milliseconds(500)))
+            return false;
+        rt::log("closing while the game is saving: it finishes first");
+        menu->close_now();
+        save_deadline = std::chrono::steady_clock::now() + most;
+        return true;
+    };
     // A frame recorded before the device was lost, with the textures of then: it goes back undrawn.
     const auto of_lost_device = [](std::unique_ptr<fit::gx::Frame>& f) {
         if (f->textures_age == fit::gx::textures_age()) return false;
@@ -1248,6 +1265,7 @@ int main(int argc, char** argv) {
             if (waited == qilin::host::Display::CardWait::Closed) {
                 rt::log("closed, or asked to end, while waiting for the graphics driver");
                 follow_window();
+                (void)rt::wait_for_files(std::chrono::seconds(1));  // (an earlier save still queued isn't written over this one)
                 if (!fit::save_settings(data, settings)) rt::log("the settings can't be saved");
                 fit::before_exit();
                 rt::flush_log();
@@ -1351,12 +1369,16 @@ int main(int argc, char** argv) {
         if (!asked && closing && !power_deadline && !end_now && !(menu && menu->is_open()) && fit::press_power_button()) {
             rt::log("window closed: the game's power-off handler runs first (3 s at most)");
             power_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        } else if (asked || closing || power_timed_out) {
+        } else if ((asked || closing) && !end_now && finish_save_first(asked ? std::chrono::milliseconds(2500) : std::chrono::milliseconds(5000))) {
+            // (the game runs on; the passes below draw it)
+        } else if (save_deadline ? end_now || std::chrono::steady_clock::now() >= *save_deadline || !fit::save_under_way(std::chrono::milliseconds(500))
+                                 : asked || closing || power_timed_out) {
             keep_window();
+            // (The menu's changes were lost when the window closed over it. Before it is hidden, which ends full screen.)
+            if (menu) menu->save_if_open();
             put_window_away(display.get());
-            rt::log(asked ? "asked to end (Ctrl+C, the console or the session closing)" : power_timed_out ? "window closed (the game didn't power off in 3 s)" : "window closed");
+            rt::log(save_deadline ? "the game's save is done, or its time is up: closing" : asked ? "asked to end (Ctrl+C, the console or the session closing)" : power_timed_out ? "window closed (the game didn't power off in 3 s)" : "window closed");
             if (audio) audio->set_paused(true);  // (fades out rather than stopping in the middle of a waveform)
-            if (menu) menu->save_if_open();  // (the menu's changes were lost when the window closed over it)
             if (menu) menu->finish_pending_capture();
             fit::before_exit();
             rt::flush_log();
@@ -1453,7 +1475,7 @@ int main(int argc, char** argv) {
             // The open menu has every touch: the overlay hides, and holds nothing for the game.
             fit::android_touch::update_ui(menu->is_active(), menu->is_active());
 #endif
-            if (menu->quit_requested()) {
+            if (menu->quit_requested() && !save_deadline && !finish_save_first(std::chrono::milliseconds(5000))) {
                 keep_window();
                 put_window_away(display.get());
                 rt::log("quit from the settings menu");
