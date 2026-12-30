@@ -13,11 +13,12 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 
 ## [Unreleased]
 
-- Wii Fit Plus finds the save of the Wii Fit played on this computer and can import it, as on a console that has both. Wii Fit's own save is only read, never changed.
+- Wii Fit Plus takes over the save of the Wii Fit played on this computer when it makes its own save at its first start, as on a console that has both (docs/troubleshooting.md says how if you have started it already). Wii Fit's own save is only read, never changed.
 - A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
-- "Restore and restart", quitting and closing the window over the settings menu in the middle of a save let the game finish it first.
+- "Restore and restart", quitting and closing the window in the middle of a save let the game finish it first, also while the settings menu is open or the game is paused because another window has the focus.
 - Closing the window over the settings menu in full screen keeps full screen for the next start.
-- With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time.
+- With an unlimited frame rate, a graphics card at full work no longer loses its pictures between the game's frames while the game is on time, nor in a scene that runs at 30.
+- The notice that the game waits for its files comes back after another one took its place.
 - "Test the controllers": every button can be tried without the menu answering to it. Hold B for a second to end the test. A full battery on the cable no longer reads as charging.
 - Light, Balanced and Best leave vsync as you set it.
 - Android: a touch control can no longer be put under the Settings button, and that button is in your language.

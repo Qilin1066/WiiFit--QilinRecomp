@@ -387,7 +387,7 @@ static void watch_gpu_load(const fit::Settings& s, double display_hz, unsigned f
     second.frames = frames, second.gpu_ms = gpu_ms, second.pictures = pictures, second.picture_ms = picture_ms;
     // (Unlimited is as many as the card can draw, always at work: there is no telling how many it would be, so only a
     // late game says that it is too much.)
-    if (s.frame_rate == fit::FrameRate::unlimited) second.pictures = 0;
+    second.unlimited = s.frame_rate == fit::FrameRate::unlimited;
     // (With vsync, a number of the player's own above the display's rate shows the display's.)
     const double own_hz = s.vsync && display_hz > 0 ? std::min(double(s.frame_rate_hz), display_hz) : double(s.frame_rate_hz);
     second.picture_hz = s.frame_rate == fit::FrameRate::display ? std::max(display_hz, 60.0)
@@ -1126,16 +1126,14 @@ int main(int argc, char** argv) {
     };
     if (display) display->set_background_step(put_away_step);
     std::optional<std::chrono::steady_clock::time_point> power_deadline;  // (the power button pressed: see below)
-    // The program ended with the menu open over a game in the middle of a save (several calls, the game parked between
-    // them): the menu closes and the game runs on until it is done, `most` at the longest. Ended there, the save was
-    // left half made. False: nothing to wait for.
+    // The program ended over a game in the middle of a save (several calls; the game may be parked between them, by the
+    // menu or pause_unfocused): the menu closes and the game runs on until it is done, `most` at the longest. Ended
+    // there, the save was left half made. False: nothing to wait for.
     std::optional<std::chrono::steady_clock::time_point> save_deadline;
     const auto finish_save_first = [&](std::chrono::milliseconds most) {
-        if (save_deadline || !menu || !menu->is_active() || (display && display->in_background()) ||
-            !fit::save_under_way(std::chrono::milliseconds(500)))
-            return false;
+        if (save_deadline || (display && display->in_background()) || !fit::save_under_way(std::chrono::milliseconds(500))) return false;
         rt::log("closing while the game is saving: it finishes first");
-        menu->close_now();
+        if (menu && menu->is_active()) menu->close_now();
         save_deadline = std::chrono::steady_clock::now() + most;
         return true;
     };
@@ -1369,7 +1367,7 @@ int main(int argc, char** argv) {
         if (!asked && closing && !power_deadline && !end_now && !(menu && menu->is_open()) && fit::press_power_button()) {
             rt::log("window closed: the game's power-off handler runs first (3 s at most)");
             power_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        } else if ((asked || closing) && !end_now && finish_save_first(asked ? std::chrono::milliseconds(2500) : std::chrono::milliseconds(5000))) {
+        } else if ((asked || closing || power_timed_out) && !end_now && finish_save_first(asked ? std::chrono::milliseconds(2500) : std::chrono::milliseconds(5000))) {
             // (the game runs on; the passes below draw it)
         } else if (save_deadline ? end_now || std::chrono::steady_clock::now() >= *save_deadline || !fit::save_under_way(std::chrono::milliseconds(500))
                                  : asked || closing || power_timed_out) {
@@ -1466,8 +1464,9 @@ int main(int argc, char** argv) {
             menu->tick();
             // A save that couldn't be written (nand.cpp): on screen, with what to do about it.
             if (const std::string warning = fit::take_save_warning(); !warning.empty()) menu->notify(warning, 30000);
-            if (static bool away = false; fit::disc_folder_away() != away) {
-                away = !away;
+            // (Said again after a later notice took its place: nothing else tells why the game stands still.)
+            if (static bool away = false; fit::disc_folder_away() != away || (away && !menu->notice_up())) {
+                away = fit::disc_folder_away();
                 if (away) menu->notify("The game's files can't be reached (a drive or network that went away?). The game waits for them.", 24u * 3600 * 1000);
                 else menu->notify("The game's files are back.", 3000);
             }
@@ -1502,9 +1501,10 @@ int main(int argc, char** argv) {
 #if !defined(QILIN_IOS)  // (iPadOS: out of the front is the background, above)
         // [display] pause_unfocused: another window (Android: another app) has the focus, the game parks (its time stopped,
         // its sound paused) as for the menu, the last picture kept on screen; back when it has the
-        // focus again (the controls held then are let go first).
+        // focus again (the controls held then are let go first), or when the program ends (closed from the taskbar):
+        // parked, the game could neither finish its save nor power off.
         if (display && display->sdl_window()) {
-            const bool away = settings.pause_unfocused && !display->focused() && !fit::replay();
+            const bool away = settings.pause_unfocused && !display->focused() && !power_deadline && !save_deadline && !fit::replay();
             if (away != focus_paused) {
                 focus_paused = away;
                 fit::request_focus_pause(away);
