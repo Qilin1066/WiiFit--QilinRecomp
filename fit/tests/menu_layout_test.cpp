@@ -63,6 +63,7 @@ namespace fit {
 // The game behind the menu.
 void request_pause(bool) {}
 bool game_parked() { return true; }
+bool save_under_way(std::chrono::milliseconds) { return false; }
 [[noreturn]] void restart_program() { std::exit(1); }
 namespace interp {
 bool supported() { return true; }

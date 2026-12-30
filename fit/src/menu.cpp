@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "board.hpp"
+#include "boot.hpp"
 #include "enhance.hpp"
 #include "game.hpp"
 #include "input.hpp"
