@@ -340,7 +340,7 @@ void default_picture(Settings& s) {
     s.stick_threshold = now.stick_threshold, s.trigger_threshold = now.trigger_threshold, s.pointer_deadzone = now.pointer_deadzone;
     s.rumble_strength = now.rumble_strength, s.volume = now.volume, s.mute_unfocused = now.mute_unfocused;
     s.pause_on_disconnect = now.pause_on_disconnect, s.pause_asleep = now.pause_asleep;
-    s.sound_device = now.sound_device, s.sound_latency_ms = now.sound_latency_ms, s.rumble = now.rumble;
+    s.sound_device = now.sound_device, s.sound_latency_ms = now.sound_latency_ms, s.rumble = now.rumble, s.phone_rumble = now.phone_rumble;
     s.second_player = now.second_player, s.nunchuk = now.nunchuk, s.motion_controls = now.motion_controls, s.speaker = now.speaker;
     s.muted = now.muted, s.mono = now.mono, s.balance = now.balance, s.night_mode = now.night_mode;
     s.board = now.board, s.board_weight = now.board_weight, s.board_motion = now.board_motion, s.jog_pace = now.jog_pace;
@@ -790,6 +790,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (!number(s.sound_latency_ms, qilin::host::AudioOut::kLeastLatencyMs, qilin::host::AudioOut::kMostLatencyMs)) return false;
             return true;
         }
+        if (name == "phone_rumble") return boolean(s.phone_rumble);
         if (name == "rumble") {
             if (!boolean(s.rumble)) return false;
             return true;
@@ -1044,6 +1045,8 @@ std::string settings_text(const Settings& s) {
         "sound_latency = " + std::to_string(s.sound_latency_ms) + "\n"
         "# The Wii Remote's rumble, on the controller.\n"
         "rumble = " + b(s.rumble) + "\n"
+        "# phone_rumble (Android): the phone itself rumbles while you play by touch.\n"
+        "phone_rumble = " + b(s.phone_rumble) + "\n"
         "# The sounds the game plays on the Wii Remote's own speaker, from the PC's speakers.\n"
         "speaker = " + b(s.speaker) + "\n"
         "# A second player (Head-to-Head), with a controller as a second Wii Remote, by the same pad buttons:\n"
