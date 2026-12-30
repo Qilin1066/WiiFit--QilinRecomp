@@ -249,6 +249,7 @@ std::filesystem::path user_folder() {
             // (No folder of an earlier release to move: the Wii Fit games' started in qilin/<exe>.)
             p = base / "qilin" / g_folder;
         }
+        p = qilin::long_folder(p);  // (a long one on Windows: the saves' copies in it have longer names still)
         std::filesystem::create_directories(p, ec);
         if (ec) die("can't create %s: %s", utf8_path(p).c_str(), ec.message().c_str());
         return p;
