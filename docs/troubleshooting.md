@@ -37,6 +37,17 @@ Saves and settings aren't part of an update and stay as they are.
 - "The game's files can't be reached": the drive or network folder with the disc's files went away. Connect it again and the game goes on where it was.
 - **An earlier save:** **Previous saves** on the Game page lists the copies kept of each one.
 
+## A Wii Fit save in Wii Fit Plus
+
+Wii Fit Plus takes over Wii Fit's save when it makes its own, at its first start. Once it has a save, it doesn't look for the other again. If you have already started Wii Fit Plus here, this begins its save anew, so what you did in it since is not in the new one:
+
+1. Close both games.
+2. In Wii Fit Plus's data folder, open `nand/title/00010000/52465045/data` and move `FitPlus0.dat`, `FitPlus1.dat` and `FitPlus2.dat` to a folder of your own. Keep them: put back, they are your present save again.
+3. Wii Fit's save is `nand/title/00010000/52464e45/data/RPHealth.dat` in Wii Fit's data folder, beside the other (`wiifit` and `wiifitplus` in one folder). If you played it here, it is there already. The same file from a Wii's memory, not encrypted, goes there too.
+4. Start Wii Fit Plus.
+
+Wii Fit's save is only read. With `FIT_SAVE_DIR` set, the two games' folders aren't found from each other.
+
 ## Picture
 
 - **Slow:** F3 shows the frame times and what holds the rate back. If it is the graphics card, press **Light** on the menu's Display page.
