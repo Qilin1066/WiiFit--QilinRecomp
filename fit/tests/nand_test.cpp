@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
         std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(block)), "/tmp");
         check(call("NANDMove", path, block) != 0 && bytes(source) == "fit", "Plus cannot move it away");
         // A file of that name in Plus's own folder comes first, and writing it leaves Wii Fit's as it is.
-        const auto own = folder / "nand/title/00010000/52464e45/data";
+        const auto own = folder / "nand/title/00010004/52464e45/data";
         fs::create_directories(own);
         { std::ofstream(own / "RPHealth.dat", std::ios::binary) << "own"; }
         check(call("NANDOpen", path, info, 1) == 0 && call("NANDRead", info, buffer, 3) == 3 &&
@@ -598,14 +598,14 @@ int main(int argc, char** argv) {
               "a save as the program ends");
         check(fit::settle_saves(std::chrono::seconds(10)), "is finished first after a crash");
         // A save is under way for a while of the game's own time: with the game parked (a menu over it) it stays so, however long.
-    std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/half.dat");
-    fit::now_ticks += fit::kTimerHz;
-    check(call("NANDCreate", path) == 0, "a file is made");
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    check(fit::save_under_way(std::chrono::milliseconds(500)), "a save half made stays under way while the game's clock stands still");
-    fit::now_ticks += fit::kTimerHz;
-    check(!fit::save_under_way(std::chrono::milliseconds(500)), "and is over half a second of the game's time after its last change");
-    check(fit::finish_saves(), "and at the ordinary end");
+        std::strcpy(reinterpret_cast<char*>(rt::guest_ptr(path)), "/tmp/half.dat");
+        fit::now_ticks += fit::kTimerHz;
+        check(call("NANDCreate", path) == 0, "a file is made");
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        check(fit::save_under_way(std::chrono::milliseconds(500)), "a save half made stays under way while the game's clock stands still");
+        fit::now_ticks += fit::kTimerHz;
+        check(!fit::save_under_way(std::chrono::milliseconds(500)), "and is over half a second of the game's time after its last change");
+        check(fit::finish_saves(), "and at the ordinary end");
         std::ifstream in(folder / "nand/title/00010000/52464e45/data/last.dat", std::ios::binary);
         check(std::string(std::istreambuf_iterator<char>(in), {}) == "the last", "and whole");
     }
