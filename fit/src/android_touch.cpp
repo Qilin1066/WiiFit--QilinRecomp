@@ -5,6 +5,7 @@
 #include <cstdint>
 #if defined(QILIN_ANDROID)
 #include <jni.h>
+#include "qilin/host/display.hpp"
 
 #include "phone.hpp"
 #endif
@@ -77,6 +78,7 @@ JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_TouchControls_nativeTouch
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeConfigure(JNIEnv*, jclass, jboolean touch, jboolean tap_a) {
     fit::android_touch::configure(touch, tap_a);
 }
+JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeSurface(JNIEnv*, jclass) { qilin::host::Display::surface_renewed(); }
 JNIEXPORT void JNICALL Java_io_github_qilin1066_wiifit_GameActivity_nativeResumed(JNIEnv*, jclass, jboolean resumed) {
     fit::android_touch::set_resumed(resumed);
 }

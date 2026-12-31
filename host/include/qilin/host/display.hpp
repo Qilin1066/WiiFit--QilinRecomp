@@ -32,7 +32,7 @@ public:
         const char* title = "Wii Fit";
         uint32_t width = 1280, height = 720;  // the window's, or the headless target's, size
         bool headless = false;
-        bool never_shown = false;             // tests: a window that stays hidden
+        bool never_shown = false;             // tests: a window that stays hidden, and is presented to all the same
         bool fullscreen = false;              // borderless, at the desktop's mode
         std::string monitor;                  // the display's name; empty or missing: the main one
         // Where the window was last left (its top left corner on the desktop), kept if a display still
@@ -94,6 +94,10 @@ public:
     void set_background_step(std::function<void()> step);
     // Whether the system has said that it is short of memory since the last call.
     bool take_low_memory();
+    // Android: the window has another surface; the next picture goes to it. From any thread, as the window itself is told.
+    // (SDL's events don't say it for sure: a pause and its end between two polls cancel each other out.)
+    static void surface_renewed();
+    unsigned surfaces_made() const;  // how often another was made in the first one's place (tests)
     void set_input_thresholds(unsigned stick, unsigned trigger, unsigned pointer);
     void set_rumble_strength(unsigned percent);
     // Every controller shaken for half a second at that strength, now: the menu's "Try it".
