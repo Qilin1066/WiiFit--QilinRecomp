@@ -1138,7 +1138,7 @@ add_test(NAME fit_ax_test COMMAND fit_ax_test)
 
 # The Wii Remote's emulated sensors against KPAD's and KMPLS's math (motion.hpp).
 add_executable(fit_motion_test fit/tests/motion_test.cpp fit/src/motion.cpp)
-target_include_directories(fit_motion_test PRIVATE fit/src)
+target_include_directories(fit_motion_test PRIVATE fit/src host/include)
 target_link_libraries(fit_motion_test PRIVATE qilin_warnings)
 qilin_tool(fit_motion_test)
 add_test(NAME fit_motion_test COMMAND fit_motion_test)
