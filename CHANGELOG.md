@@ -43,7 +43,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A little less work for the graphics card where the game copies its picture; the picture is the same.
 - Texture packs: PNG files are read by a faster way. Screenshots and dumped textures no longer hold up the game.
 - A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
-- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb).
+- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb, and leave to open the controller, which the `steam-devices` rules give).
 - Recomp Launcher: Wii Fit says that the Korean disc is right too.
 - Choosing to install the Wii Fit Channel no longer ends the game: it says in its own words that there is no room for a channel, and you go on. "Return to the Data Management screen" starts the game again.
 - Broken data from the game (a stale address of a texture, a shape or a picture) is left out of the picture and named in the log; it ended the game.
