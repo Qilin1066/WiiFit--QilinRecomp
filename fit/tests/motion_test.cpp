@@ -367,7 +367,7 @@ void test_packing() {
 // ---- a real remote: from the bytes its camera sends to the game's pointer
 // The infrared part of the remote's report 0x37 for two lights (the camera's columns and rows; 1023 for
 // none). It counts its rows from the bottom of its picture up: the game's own WPAD, which this runtime
-// stands in for, takes each from 767 (Wii Fit 80156458, Wii Fit Plus 80164490).
+// stands in for, takes each from 767 (Wii Fit 801565DC, Wii Fit Plus 80164238).
 std::array<Dot, 4> received(const unsigned (&l)[2][2], bool second_half) {
     unsigned char bytes[10];
     std::fill(std::begin(bytes), std::end(bytes), static_cast<unsigned char>(0xFF));
