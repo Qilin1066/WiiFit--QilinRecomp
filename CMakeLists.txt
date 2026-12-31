@@ -879,6 +879,13 @@ if(QILIN_HOST)
         add_test(NAME fit_gpu_test_call_past_memory COMMAND fit_gpu_test --call-past-memory)
         set_tests_properties(fit_gpu_test_call_past_memory PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "GX display list at 10000000 \\(1879048192 bytes\\) is outside MEM1 and MEM2")
+        # The same with Wii Fit Plus's description (the 2009 SDK).
+        add_executable(fit_gpu_test_plus fit/tests/gpu_test.cpp fit/games/select.cpp)
+        target_include_directories(fit_gpu_test_plus PRIVATE fit/src runtime/include)
+        target_compile_definitions(fit_gpu_test_plus PRIVATE FIT_GAME=wii_fit_plus)
+        target_link_libraries(fit_gpu_test_plus PRIVATE fit_runtime qilin_warnings)
+        add_test(NAME fit_gpu_test_plus COMMAND fit_gpu_test_plus)
+        set_tests_properties(fit_gpu_test_plus PROPERTIES TIMEOUT 120)
         add_executable(fit_wpad_test fit/tests/wpad_test.cpp fit/games/select.cpp)
         target_compile_definitions(fit_wpad_test PRIVATE FIT_GAME=wii_fit_plus)
         target_link_libraries(fit_wpad_test PRIVATE fit_runtime qilin_warnings)
