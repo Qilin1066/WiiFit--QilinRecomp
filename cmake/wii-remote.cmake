@@ -7,6 +7,8 @@
 # (cmake/wii-balance-board.cmake adds its own, then writes it).
 set(wii_driver "${sdl3_SOURCE_DIR}/src/joystick/hidapi/SDL_hidapi_wii.c")
 set(wii_copy "${CMAKE_CURRENT_BINARY_DIR}/wii-remote/SDL_hidapi_wii.c")
+# (A source given from elsewhere may change: the copy is made again then.)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wii_driver}")
 file(READ "${wii_driver}" wii_source)
 if(wii_source MATCHES "Qilin Wii")
     # A build from before the copy changed SDL's file in place, maybe with earlier changes than these: the pinned
