@@ -1571,6 +1571,12 @@ int main(int argc, char** argv) {
         // The players' Wii Remotes (without a display, --headless: the scripted presses and pointer alone).
         if (!fit::replay()) controls.update(settings, display.get(), fit::frame_count() / 60.0);  // (game time: see the top)
         if (!renderer) {  // headless: nothing shows the frames, so they're only waited for, not converted
+            if (replay_ended.load(std::memory_order_acquire)) {  // FIT_REPLAY_RETRACES: nothing left to show, so out (it went on for ever)
+                fit::before_exit();
+                rt::flush_log();
+                std::fflush(nullptr);
+                std::_Exit(0);
+            }
             if (audio) report_timing(nullptr, nullptr, audio.get());  // (FIT_AUDIO: the sound queue's numbers)
             uint32_t xfb, w, h;
             fit::take_xfb(&sequence, 10, xfb, w, h);
