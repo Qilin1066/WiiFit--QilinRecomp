@@ -31,6 +31,7 @@
 #include "mii_editor.hpp"
 #include "os.hpp"
 #include "save_history.hpp"
+#include "save_import.hpp"
 #include "sc.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/capture.hpp"
@@ -400,7 +401,7 @@ void Menu::toggle() {
         close();
         return;
     }
-    history_loaded_ = false;
+    history_loaded_ = wii_fit_looked_ = wii_fit_asked_ = false;
     sound_devices_loaded_ = false;  // (a headset connected since is listed)
     opening_ = true;
     request_pause(true);  // the game parks at its next retrace; tick() opens then
@@ -1614,9 +1615,10 @@ void Menu::restore_now(const std::filesystem::path& backup) {
     // (It refused the restore when they couldn't be saved, contrary to the above.)
     (void)qilin::rt::wait_for_files();  // (an earlier save still queued isn't written over this one)
     const bool settings_saved = !s_.save_allowed || save_settings(folder_, s_);
-    if (request_save_restore(folder_, backup, restore_note_)) {
+    const bool wii_fit = backup.empty();
+    if (wii_fit ? request_wii_fit_import(folder_, restore_note_) : request_save_restore(folder_, backup, restore_note_)) {
         if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
-        restore_pending_ = true;
+        restore_pending_ = !wii_fit;
         restart_program();
     }
 }
@@ -1642,6 +1644,19 @@ void Menu::game_page() {
         ImGui::TextUnformatted("A save restore is queued for the next start.");
         if (ImGui::Button("Cancel queued restore") && cancel_save_restore(folder_, restore_note_))
             restore_pending_ = false;
+    }
+    if (game().family == Family::wii_fit_plus) {
+        if (!wii_fit_looked_) {
+            wii_fit_looked_ = true;
+            wii_fit_found_ = plus_has_save(folder_) && !wii_fit_save(folder_).empty();
+        }
+        if (wii_fit_found_ && !wii_fit_asked_ && ImGui::Button("Start again with Wii Fit's save")) wii_fit_asked_ = true;
+        if (wii_fit_found_ && wii_fit_asked_) {
+            ImGui::TextWrapped("Wii Fit Plus begins a new save with your profiles and records from Wii Fit. What you did in Wii Fit Plus so far isn't in it: that save is put aside in the data folder.");
+            if (ImGui::Button("Start again and restart")) restore_and_restart({});
+            ImGui::SameLine();
+            if (ImGui::Button("Keep the current save")) wii_fit_asked_ = false;
+        }
     }
     if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
 #if defined(QILIN_MENU_HANDHELD)  // (F12 without a keyboard)

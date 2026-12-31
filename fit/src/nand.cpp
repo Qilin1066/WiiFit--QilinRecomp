@@ -277,7 +277,14 @@ fs::path read_path(const std::string& guest) {
     if (source != kWiiFit && !source.starts_with("/title/00010000/52464e45/data/") &&
         source != "/title/00010000/52464e45/data") return local;
     if (look(local) != kNoExists) return local;
-    return (data.parent_path() / "wiifit" / "nand" / host_safe_name(source.substr(1))).make_preferred();
+    fs::path other = (data.parent_path() / "wiifit" / "nand" / host_safe_name(source.substr(1))).make_preferred();
+    // (Once: a report of a save that wasn't taken over shows whether the game found it.)
+    static bool told = false;
+    if (!told && source.ends_with("/RPHealth.dat") && look(other) == kOk) {
+        told = true;
+        rt::log("saves: the game looks at Wii Fit's save, %s", qilin::utf8_path(other).c_str());
+    }
+    return other;
 }
 // A save the game couldn't read, as another program holds it, isn't written, replaced, moved or
 // deleted before the game has read it (qilin/host/held_save.hpp, as the other ports have it).

@@ -39,12 +39,11 @@ Saves and settings aren't part of an update and stay as they are.
 
 ## A Wii Fit save in Wii Fit Plus
 
-Wii Fit Plus takes over Wii Fit's save when it makes its own, at its first start. Once it has a save, it doesn't look for the other again. If you have already started Wii Fit Plus here, this begins its save anew, so what you did in it since is not in the new one:
+Wii Fit Plus takes over Wii Fit's save when it makes its own, at its first start. Once it has a save, it doesn't look for the other again. If you have already started Wii Fit Plus here, open its settings menu, **Game** page, and press **Start again with Wii Fit's save**. The game restarts and begins its save anew, so what you did in it since is not in the new one. The save it had is kept in the data folder, in `save-before-wii-fit-` and a number.
 
-1. Close both games.
-2. In Wii Fit Plus's data folder, open `nand/title/00010000/52465045/data` and move `FitPlus0.dat`, `FitPlus1.dat` and `FitPlus2.dat` to a folder of your own. Keep them: put back, they are your present save again.
-3. Wii Fit's save is `nand/title/00010000/52464e45/data/RPHealth.dat` in Wii Fit's data folder, beside the other (`wiifit` and `wiifitplus` in one folder). If you played it here, it is there already. The same file from a Wii's memory, not encrypted, goes there too.
-4. Start Wii Fit Plus.
+The button is there when Wii Fit's save is found: `nand/title/00010000/52464e45/data/RPHealth.dat` in Wii Fit's data folder, beside Wii Fit Plus's (`wiifit` and `wiifitplus` in one folder). If you played Wii Fit here, it is there already. The same file from a Wii's memory, not encrypted, goes there too, or to the same place in Wii Fit Plus's own data folder (on an iPad, where the two apps can't see each other).
+
+To go back to the save you had: close the game, move the files now in `nand/title/00010000/52465045/data` of Wii Fit Plus's data folder away, and put those of `save-before-wii-fit-...` there.
 
 Wii Fit's save is only read. With `FIT_SAVE_DIR` set, the two games' folders aren't found from each other.
 

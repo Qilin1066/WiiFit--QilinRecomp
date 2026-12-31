@@ -441,6 +441,9 @@ if(QILIN_HOST)
     target_link_libraries(qilin_padtest PRIVATE qilin_host SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_padtest COMMAND qilin_padtest)
     set_tests_properties(qilin_padtest PROPERTIES SKIP_RETURN_CODE 77)
+    # What the system tells the app (background, foreground, memory short) reaches the game: a window never shown.
+    add_test(NAME qilin_app_events_test COMMAND qilin_padtest --app-events)
+    set_tests_properties(qilin_app_events_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     # The game's renderer end to end, without the game: GX register writes through
     # the recorder and renderer, the frame read back (skipped without Vulkan 1.3).
     add_executable(fit_render_test fit/tests/render_test.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/texture.cpp
@@ -698,7 +701,7 @@ if(TARGET qilin_host AND NOT QILIN_IOS AND NOT ANDROID)
     qilin_tool(fit_menu_text_test)
     add_test(NAME fit_menu_text_test COMMAND fit_menu_text_test ${CMAKE_SOURCE_DIR}/fit/src ${CMAKE_SOURCE_DIR}/host ${CMAKE_SOURCE_DIR}/runtime)
     foreach(test fit_menu_layout_test fit_menu_layout_phone_test)
-        add_executable(${test} fit/tests/menu_layout_test.cpp fit/src/settings.cpp fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/board.cpp)
+        add_executable(${test} fit/tests/menu_layout_test.cpp fit/src/settings.cpp fit/src/save_history.cpp fit/src/save_import.cpp fit/src/mii_db.cpp fit/src/board.cpp)
         target_include_directories(${test} PRIVATE fit/src)
         target_link_libraries(${test} PRIVATE qilin_host qilin_imgui qilin_dol qilin_rt SDL3::SDL3-static qilin_warnings)
         qilin_tool(${test})
@@ -812,7 +815,7 @@ endif()
 # every game's description (fit/games/<id>.cpp, game.hpp). Each game's program
 # links it with its own lifted code and fit_game_<exe>, the one small file
 # that says which game it is (fit/games/select.cpp, -DFIT_GAME=<name>).
-set(fit_runtime_sources fit/src/save_history.cpp fit/src/mii_db.cpp fit/src/main.cpp fit/src/boot.cpp fit/src/os.cpp fit/src/nwc24.cpp fit/src/dvd.cpp fit/src/vi.cpp
+set(fit_runtime_sources fit/src/save_history.cpp fit/src/save_import.cpp fit/src/mii_db.cpp fit/src/main.cpp fit/src/boot.cpp fit/src/os.cpp fit/src/nwc24.cpp fit/src/dvd.cpp fit/src/vi.cpp
     fit/src/threads.cpp fit/src/sc.cpp fit/src/remote_settings.cpp fit/src/pack_names.cpp fit/src/gpu.cpp fit/src/video.cpp fit/src/wpad.cpp fit/src/nand.cpp fit/src/hw.cpp fit/src/dsp.cpp
     fit/src/ax.cpp fit/src/recorder.cpp fit/src/hud.cpp fit/src/enhance.cpp fit/src/interp.cpp fit/src/mtxtag.cpp fit/src/phone.cpp fit/src/texture.cpp
     fit/src/renderer.cpp fit/src/settings.cpp fit/src/restart.cpp fit/src/profile.cpp fit/src/menu.cpp fit/src/mii_editor.cpp fit/src/priority.cpp host/src/thread_priority.cpp
@@ -1035,6 +1038,11 @@ target_include_directories(fit_save_history_test PRIVATE fit/src)
 target_link_libraries(fit_save_history_test PRIVATE qilin_rt qilin_warnings)
 qilin_tool(fit_save_history_test)
 add_test(NAME fit_save_history_test COMMAND fit_save_history_test)
+add_executable(fit_save_import_test fit/tests/save_import_test.cpp fit/src/save_import.cpp)
+target_include_directories(fit_save_import_test PRIVATE fit/src)
+target_link_libraries(fit_save_import_test PRIVATE qilin_rt qilin_warnings)
+qilin_tool(fit_save_import_test)
+add_test(NAME fit_save_import_test COMMAND fit_save_import_test)
 
 # The GPU command stream's scan (the display lists copied as called): in pieces as a byte at a time.
 add_executable(fit_command_scan_test fit/tests/command_scan_test.cpp)
@@ -1044,6 +1052,11 @@ qilin_tool(fit_command_scan_test)
 add_test(NAME fit_command_scan_test COMMAND fit_command_scan_test)
 set_tests_properties(fit_command_scan_test PROPERTIES TIMEOUT 60)
 
+add_executable(fit_sdk_fit_test fit/tests/sdk_fit_test.cpp fit/src/sdk_fit.cpp)
+target_include_directories(fit_sdk_fit_test PRIVATE fit/src host/include)
+target_link_libraries(fit_sdk_fit_test PRIVATE fit_test_game qilin_rt qilin_warnings)
+qilin_tool(fit_sdk_fit_test)
+add_test(NAME fit_sdk_fit_test COMMAND fit_sdk_fit_test)
 add_executable(fit_nand_test fit/tests/nand_test.cpp fit/src/nand.cpp fit/src/mii_db.cpp fit/src/save_history.cpp)
 target_include_directories(fit_nand_test PRIVATE fit/src host/include)
 target_link_libraries(fit_nand_test PRIVATE fit_test_game qilin_rt qilin_warnings)

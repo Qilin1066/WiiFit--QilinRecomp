@@ -32,6 +32,7 @@ public:
         const char* title = "Wii Fit";
         uint32_t width = 1280, height = 720;  // the window's, or the headless target's, size
         bool headless = false;
+        bool never_shown = false;             // tests: a window that stays hidden
         bool fullscreen = false;              // borderless, at the desktop's mode
         std::string monitor;                  // the display's name; empty or missing: the main one
         // Where the window was last left (its top left corner on the desktop), kept if a display still
@@ -91,6 +92,8 @@ public:
     // Run as the app leaves the front, or the system ends it, before the system may stop it (which it does without another
     // word): what is only in memory is written there. Inside poll().
     void set_background_step(std::function<void()> step);
+    // Whether the system has said that it is short of memory since the last call.
+    bool take_low_memory();
     void set_input_thresholds(unsigned stick, unsigned trigger, unsigned pointer);
     void set_rumble_strength(unsigned percent);
     // Every controller shaken for half a second at that strength, now: the menu's "Try it".

@@ -63,6 +63,7 @@
 #include "settings.hpp"
 #include "mii_db.hpp"
 #include "save_history.hpp"
+#include "save_import.hpp"
 #include "sdk_fit.hpp"
 #include "speaker.hpp"
 #include "game.hpp"
@@ -107,6 +108,7 @@
 #include "qilin/rt/memory.hpp"
 #endif
 #if defined(QILIN_ANDROID)
+#include <malloc.h>  // (mallopt)
 // Android: SDL's Java activity (tools/player-kit/android, GameActivity) loads
 // the game's library and calls this file's main (renamed SDL_main) on a
 // thread of its own, with the extracted disc's folder as its argument.
@@ -819,6 +821,16 @@ int main(int argc, char** argv) {
             std::filesystem::equivalent(restored_file, fit::mii::database_file(qilin::host::user_folder() / "nand"), same_error))
             fit::mii::restored_from_history();
     }
+    if (fit::game().family == fit::Family::wii_fit_plus) {
+        std::filesystem::path aside;
+        std::string why;
+        if (!fit::apply_wii_fit_import(qilin::host::user_folder(), aside, why)) {
+            rt::log("saves: Wii Fit's save isn't taken over: %s; the game starts with its own", why.c_str());
+            if (restore_error.empty()) restore_error = "Wii Fit's save couldn't be taken over (" + why + "). The game goes on with the current save.";
+        } else if (!aside.empty()) {
+            rt::log("saves: the save so far is kept in %s; the game begins a new one with Wii Fit's", qilin::utf8_path(aside).c_str());
+        }
+    }
     // The disc's folder as given, its DATA partition's inside it, or the disc around its sys folder;
     // else what is wrong with it and what to do, before any file of it is opened (disc_folder.hpp).
     const fit::DiscFolder disc = fit::find_disc_folder(qilin::native_path(folder));
@@ -1184,6 +1196,7 @@ int main(int argc, char** argv) {
     qilin::host::SleepWatch sleep_watch;
     if (!headless && !offscreen) qilin::host::watch_screen_dark();
 #endif
+    [[maybe_unused]] bool picture_shown = false;  // one has been on the screen since the start
     [[maybe_unused]] bool focus_paused = false;  // pause_unfocused: the game parked while the window hasn't the focus
     int joined_pads = 0;        // the controllers that have played (Display::joined_pads), as of the last pass
     // The window as it's left (its size, place and whether maximized), for the next start (and one made
@@ -1358,6 +1371,16 @@ int main(int argc, char** argv) {
         bool closing = display && !display->poll();
         if (lost_while_held) throw qilin::host::DeviceLost{lost_while_held};
 #if defined(QILIN_IOS) || defined(QILIN_ANDROID)
+        // The system is short of memory (Android asks at each way into the background too), and ends the apps that
+        // hold the most: what is only kept for later goes back to it.
+        if (display && display->take_low_memory()) {
+            if (renderer) renderer->give_back_memory();
+#if defined(QILIN_ANDROID)
+            (void)mallopt(M_PURGE, 0);  // (what the game's own allocations left free)
+#endif
+        }
+#endif
+#if defined(QILIN_IOS) || defined(QILIN_ANDROID)
         // Swiped away while it is in the background (Android gives it some five seconds then): a save under way is let
         // finish, and the program ends (end_now, below).
         if (closing && display->in_background()) closing_away = true, closing = false;
@@ -1504,11 +1527,18 @@ int main(int argc, char** argv) {
         // focus again (the controls held then are let go first), or when the program ends (closed from the taskbar):
         // parked, the game could neither finish its save nor power off.
         if (display && display->sdl_window()) {
-            const bool away = settings.pause_unfocused && !display->focused() && !power_deadline && !save_deadline && !fit::replay();
+            // (Not before the first picture: it would stand on a black screen, with nothing to say why.)
+            const bool away = settings.pause_unfocused && !display->focused() && !power_deadline && !save_deadline && !fit::replay() &&
+                              (focus_paused || picture_shown);
             if (away != focus_paused) {
                 focus_paused = away;
                 fit::request_focus_pause(away);
                 if (audio) audio->set_paused(away);
+#if defined(QILIN_ANDROID)
+                if (menu) menu->notify(away ? "Paused: another app is in front. Touch the picture to go on." : "", away ? uint64_t{1} << 40 : 0);
+#else
+                if (menu) menu->notify(away ? "Paused: another window is in front." : "", away ? uint64_t{1} << 40 : 0);
+#endif
                 rt::log(away ? "the window lost the focus: the game is paused (pause_unfocused)" : "the window has the focus: the game goes on");
             }
             if (focus_paused) {
@@ -1753,6 +1783,7 @@ int main(int argc, char** argv) {
             }
         }
         main_doing("between two pictures");
+        if (presented) picture_shown = true;
         if (presented && !dump.empty() && ++shown % every == 0) {
             const auto write = [&](const char* name, const std::vector<uint8_t>& px, double phase) {
                 const auto path = dump / name;

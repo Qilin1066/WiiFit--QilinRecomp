@@ -163,6 +163,7 @@ private:
     bool restore_pending_ = false;
     std::string restore_note_;   // said under Previous saves (why a restore wasn't queued)
     bool history_loaded_ = false;
+    bool wii_fit_looked_ = false, wii_fit_found_ = false, wii_fit_asked_ = false;  // Wii Fit's save for a Wii Fit Plus that has its own
     std::vector<std::string> sound_devices_;  // the playback devices, asked once when the page is first shown
     bool sound_devices_loaded_ = false;
     std::vector<SaveBackup> save_history_;
@@ -170,7 +171,7 @@ private:
     uint64_t test_b_since_ = 0;                        // B held there since (SDL_GetTicks; 0: not)
     void restart_when_saved();
     void restore_now(const std::filesystem::path& backup);
-    std::filesystem::path restore_after_save_;  // the copy to restore once the game's save is done
+    std::filesystem::path restore_after_save_;  // the copy to restore once the game's save is done (empty: Wii Fit's save instead)
     bool restart_parking_ = false;              // ... and the game is being parked for it
     uint64_t restart_by_ = 0;                   // ... or this time has come (SDL_GetTicks; 0: none waits)
     unsigned running_scale_ = 1;

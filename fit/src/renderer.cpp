@@ -774,9 +774,9 @@ struct Renderer::Impl {
         return Image::create(gpu, w, h, kColor, usage, levels, VK_SAMPLE_COUNT_1_BIT, true);  // (stops the program if there still isn't)
     }
     // The spare images given back to the driver, but for the one shown.
-    void give_back_spares() {
+    size_t give_back_spares() {
         std::lock_guard lock(image_lock);
-        std::erase_if(spares, [this](Spare& sp) {
+        return std::erase_if(spares, [this](Spare& sp) {
             if (sp.image.image == shown) return false;
             sp.image.destroy(gpu);
             return true;
@@ -3925,6 +3925,10 @@ Renderer::Renderer(host::Gpu& gpu, unsigned scale, unsigned anisotropy, unsigned
     }
 }
 void Renderer::set_anisotropy(unsigned level) { impl_->set_anisotropy(level); }
+void Renderer::give_back_memory() {
+    host::check(vkDeviceWaitIdle(impl_->gpu.device), "vkDeviceWaitIdle before memory is given back");
+    rt::log("render: the system is short of memory: %zu spare images given back", impl_->give_back_spares());
+}
 void Renderer::set_lod_bias(float bias) { impl_->set_lod_bias(bias); }
 void Renderer::set_true_color(bool on) { impl_->true_color = on; }
 void Renderer::set_msaa(unsigned samples) { impl_->wanted_samples = impl_->supported_samples(samples); }
