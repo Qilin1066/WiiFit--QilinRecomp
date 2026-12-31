@@ -82,6 +82,8 @@ public:
     bool take_reload_textures();
     // Said in the hint's place for a while, and in the menu (the settings file's mistakes at start).
     void notify(const std::string& text, uint64_t ms = 20000);
+    // Why the game stands still, beside such a notice and until the next call; "": it goes on.
+    void pause_note(const std::string& why) { pause_note_ = why; }
     bool notice_up() const;  // one is on screen still
     // The internal resolution the game runs at (a change waits for the next start).
     void set_running_scale(unsigned scale) { running_scale_ = scale; }
@@ -154,6 +156,7 @@ private:
     bool no_controls_ = false;   // iPadOS: neither a controller nor a keyboard is connected (said in the hint's place)
     std::string banner_;         // said in the hint's place for a while (notify)
     uint64_t banner_until_ = 0;
+    std::string pause_note_;     // (pause_note)
     // Setting a control by pressing it.
     int capture_ = -1;          // the Control being set, or -1
     uint64_t capture_until_ = 0;

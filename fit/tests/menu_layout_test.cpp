@@ -177,6 +177,16 @@ struct MenuLayoutTest {
         page("the hint", {}, true);
         menu.notify("The settings couldn't be saved: they last until the game closes. Check that the data folder can be\nwritten (not read-only, nor held by a sync or backup program, with some disk space free):\nC:/Users/Player/Saved Games/Game", 60000);
         page("a notice", {}, true);
+        const auto said = [&](bool ok, const char* what) { if (!ok) std::printf("FAIL %s\n", what), ++failures; };
+        // Why the game stands still, beside a notice: neither takes the other away.
+        menu.notify("Sound on.", 60'000);
+        menu.pause_note("Paused: another window is in front.");
+        said(menu.banner_ == "Sound on." && SDL_GetTicks() < menu.banner_until_ && !menu.pause_note_.empty(), "a pause leaves the notice there is");
+        menu.notify("Sound off.", 60'000);
+        said(menu.pause_note_ == "Paused: another window is in front.", "a notice leaves the pause's reason");
+        page("a notice and a pause", {}, true);
+        menu.pause_note("");
+        said(menu.banner_ == "Sound off." && SDL_GetTicks() < menu.banner_until_ && menu.pause_note_.empty(), "the game going on leaves the notice");
         page("Controls", {});
         s.second_player = 2;
         page("Controls, two players", {});

@@ -47,9 +47,10 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Recomp Launcher: Wii Fit says that the Korean disc is right too.
 - Choosing to install the Wii Fit Channel no longer ends the game: it says in its own words that there is no room for a channel, and you go on. "Return to the Data Management screen" starts the game again.
 - Broken data from the game (a stale address of a texture, a shape or a picture) is left out of the picture and named in the log; it ended the game.
-- Android: with another window in front (a handheld's floating panel, a game sidebar, a chat bubble, split screen), touching the picture or pressing a button goes on with the game; it stood still until that window was closed. While the game waits, the picture says why, on a computer too.
+- Android: with another window in front (a handheld's floating panel, a game sidebar, a chat bubble, split screen), a touch on the picture goes on with the game; it stood still until that window was closed. While the game waits, the picture says why, on a computer too.
 - Android: after a quick switch to another app and back, the picture goes to the window's new surface at once.
 - Android: the phone's status and navigation bars no longer lie over the game.
+- The note that the game paused because the screen was off is in the menu's language.
 - Phones and tablets short of memory get back what the game only keeps for later, so the system is less quick to end it.
 - When the graphics driver stops, the log says what the driver reports of it, where it can.
 

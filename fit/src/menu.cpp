@@ -540,7 +540,7 @@ void Menu::tick() {
         return;
     }
     if (hint_ && SDL_GetTicks() >= hint_until_) hint_ = false;
-    const bool banner = SDL_GetTicks() < banner_until_;
+    const bool banner = SDL_GetTicks() < banner_until_ || !pause_note_.empty();
 #if defined(QILIN_IOS)
     no_controls_ = display_.controllers().empty() && !SDL_HasKeyboard();
 #endif
@@ -743,12 +743,11 @@ void Menu::draw_hint() {
 #else
     const char* idle = kHint;
 #endif
-    if (SDL_GetTicks() < banner_until_) {
-        ImGui::TextUnformatted(banner_.c_str());
-        ImGui::TextDisabled("%s", idle);
-    } else {
-        ImGui::TextUnformatted(idle);
-    }
+    const bool notice = SDL_GetTicks() < banner_until_;
+    if (notice) ImGui::TextUnformatted(banner_.c_str());
+    if (!pause_note_.empty()) ImGui::TextUnformatted(pause_note_.c_str());
+    if (notice || !pause_note_.empty()) ImGui::TextDisabled("%s", idle);
+    else ImGui::TextUnformatted(idle);
     ImGui::PopTextWrapPos();
     ImGui::End();
 }
