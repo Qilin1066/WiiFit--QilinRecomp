@@ -64,6 +64,9 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - "This download is incomplete" is said only when a file is gone. A file that an antivirus holds for a moment is waited for.
 - The launcher starts faster from FAT and exFAT drives (many USB sticks and cards): the game's files are no longer read whole each time.
 - Files that Finder or Explorer leave in the download's folder no longer have the game built again.
+- Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
+- Steam Deck: in game mode the full screen box in the menu is the desktop's setting only, F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
+- The notices that a save couldn't be restored or exchanged are in the menu's language too. They were in English only.
 
 ## [0.4.0] - 2026-12-27
 

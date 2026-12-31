@@ -667,7 +667,7 @@ set_tests_properties(fit_threads_test_cancel_main PROPERTIES TIMEOUT 300 ENVIRON
                      PASS_REGULAR_EXPRESSION "the game chose to power off: closing")
 add_test(NAME fit_threads_test_restart COMMAND fit_threads_test)
 set_tests_properties(fit_threads_test_restart PROPERTIES TIMEOUT 300 ENVIRONMENT THREADS_TEST_LEAVE=restart
-                     PASS_REGULAR_EXPRESSION "OSRestart started the program again(.|\n)*all passed")
+                     PASS_REGULAR_EXPRESSION "all passed after OSRestart started the program again" FAIL_REGULAR_EXPRESSION "FAIL")
 # The same with the 2009 OS (Wii Fit Plus, as Wii Sports Resort), which replaces OSDisableScheduler too.
 add_executable(fit_threads_test_plus fit/tests/threads_test.cpp fit/src/threads.cpp fit/src/os.cpp fit/src/restart.cpp
                fit/src/priority.cpp host/src/thread_priority.cpp fit/src/rom_font.cpp)

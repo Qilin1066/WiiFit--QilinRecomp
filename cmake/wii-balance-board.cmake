@@ -8,12 +8,6 @@
 # extension bytes: the four sensors, the temperature and the battery need
 # 11), and each report's sensors go to the host through the joystick's
 # properties (qilin/host/wii_board.h), so the device is opened once.
-set(wii_driver "${sdl3_SOURCE_DIR}/src/joystick/hidapi/SDL_hidapi_wii.c")
-file(READ "${wii_driver}" wii_source)
-if(wii_source MATCHES "Qilin Wii Balance Board support")
-    return()
-endif()
-
 function(board_replace before after)
     string(FIND "${wii_source}" "${before}" found)
     if(found EQUAL -1)
@@ -180,5 +174,23 @@ board_replace([=[
     }
     if (now >= (ctx->m_ulLastInput + INPUT_WAIT_TIMEOUT_MS)) {]=])
 
-file(WRITE "${wii_driver}" "${wii_source}")
-file(WRITE "${qilin_wii_stamp}" "${qilin_wii_patches}")  # (wii-remote.cmake's: which patches it holds)
+# Written only where it changed, so that configuring again compiles nothing again.
+set(wii_before "")
+if(EXISTS "${wii_copy}")
+    file(READ "${wii_copy}" wii_before)
+endif()
+if(NOT wii_before STREQUAL wii_source)
+    file(WRITE "${wii_copy}" "${wii_source}")
+endif()
+
+# The copy in the place of SDL's own file. (Without HIDAPI, on iPadOS, SDL compiles neither.)
+get_target_property(wii_sources SDL3-static SOURCES)
+string(REGEX REPLACE "[^;]*/joystick/hidapi/SDL_hidapi_wii\\.c" "${wii_copy}" wii_with_copy "${wii_sources}")
+if(NOT wii_with_copy STREQUAL wii_sources)
+    set_property(TARGET SDL3-static PROPERTY SOURCES "${wii_with_copy}")
+    # (It names SDL's headers from where the original lies.)
+    set_property(SOURCE "${wii_copy}" TARGET_DIRECTORY SDL3-static
+                 PROPERTY INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/src/joystick/hidapi")
+elseif(SDL_HIDAPI)
+    message(FATAL_ERROR "SDL no longer compiles SDL_hidapi_wii.c: review the IR camera and Balance Board patches")
+endif()
