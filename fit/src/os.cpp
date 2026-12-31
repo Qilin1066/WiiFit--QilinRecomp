@@ -554,7 +554,12 @@ uint32_t reset_code_at_start() {
 }
 [[maybe_unused]] const uint32_t g_reset_code_read = reset_code_at_start();  // at start-up, before any thread
 void OSGetResetCode(Cpu& c) { c.r[3] = reset_code_at_start(); }
-void OSReturnToDataManager(Cpu&) { leave("Data Management"); }
+// (Wii Fit's offer to make room for its channel there: closing the program looked like a crash.)
+void OSReturnToDataManager(Cpu&) {
+    rt::log("the game goes to the console's Data Management screen, which isn't here: it starts again instead");
+    std::fflush(nullptr);
+    restart_program();
+}
 void OSShutdownSystem(Cpu&) { leave("to power off"); }
 void OSRestart(Cpu& c) {  // (reset code): the game starts again
     rt::log("the game chose to reset (code %08X): starting again", c.r[3]);

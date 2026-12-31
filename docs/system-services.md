@@ -25,8 +25,8 @@ supported build, its length and a 64-bit hash of its code with the same fields
 masked out, and for one whose shape isn't unique (a one-instruction stub, a
 function linked twice), its distance from the nearest unique ones before and
 after it; lengths, hashes and distances only, no code. The Wii Fit games' own
-SDK calls (`sdk_fit.cpp`: the Wii Fit Channel's content open, title launch and
-data read, and the room check before a save) are four more rows,
+SDK calls (`sdk_fit.cpp`: NAND's error log, and the Wii Fit Channel's title launch,
+data read and room check) are four more rows,
 `fit_sdk.*`, from each description's `fit_sdk`. `qilin lift` (and `qilin sdk
 <main.dol>`, which prints the result) finds each in the main.dol by them, the
 game's own builds' first: a shape found exactly once is that function; one

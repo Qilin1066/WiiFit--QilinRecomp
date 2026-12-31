@@ -29,11 +29,15 @@ from each build and listed in that script's READ table with their addresses.
   so the runtime puts the FST in guest memory as the apploader does
   (`fit/src/dvd.cpp`, `place_fst`).
 - **The Wii Fit Channel.** The games can install a channel and read its
-  data; a start from the disc checks the free space (answered: room enough,
-  Wii Fit `8013E8EC`, Wii Fit Plus `8014FF60`), and opening, launching or
-  reading the channel's content (`801302B4`/`801418A0`,
-  `80135E1C`/`80147750`, `8013F564`/`80150C10`) stops the run with its name
-  (`fit/src/sdk_fit.cpp`): none has been reached.
+  data. There is no Wii Menu to install it on, so the check for its room
+  (Wii Fit `8013E8EC`, Wii Fit Plus `8014FF60`) answers with the game's own
+  bit for it (4: message `0x403`, "There are not enough available Channel
+  slots on your Wii Menu."), after which the player goes back to the game;
+  its data (`8013F564`/`80150C10`) reads as missing, as on a Wii without the
+  channel. Should the game start the channel all the same
+  (`80135E1C`/`80147750`) or go to the console's Data Management screen, it
+  starts again. `801302B4`/`801418A0` is NAND's error log, whose lines go to
+  this program's log (`fit/src/sdk_fit.cpp`, `fit_sdk_fit_test`).
 - **The Balance Board** on WPAD channel 3: [balance-board.md](balance-board.md).
 - **The remote's first connection** comes after RP's controller manager is
   made: the runtime connects remotes 1.5 s after `WPADInit` (Wii Fit's connect

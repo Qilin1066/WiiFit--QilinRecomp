@@ -65,21 +65,26 @@ bool take_frame(uint64_t* sequence, unsigned timeout_ms, std::vector<uint8_t>& r
         width = g_width;
         height = g_height;
     }
-    if (xfb == 0 || width == 0 || height == 0 || width % 2) {  // black
+    const uint32_t va = (xfb & 0x3FFFFFFFu) | 0x80000000u;  // physical or uncached: the cached view
+    // (The size is the game's render mode's, up to 65535 each way: read only inside MEM1 or MEM2.)
+    // Its lines are the width rounded up to 16 pixels apart, as VIConfigure sets the frame buffer's stride
+    // (a width that isn't a multiple, 704 say, was read as packed lines: the picture slanted).
+    const uint32_t stride = (width + 15) & ~15u;
+    const uint64_t end = uint64_t{va} + uint64_t{stride} * (height ? height - 1 : 0) * 2 + uint64_t{width} * 2;
+    const bool in_memory = end <= 0x81800000u || (va >= 0x90000000u && end <= 0x94000000u);
+    if (xfb && width && height && !(width % 2) && !in_memory) {
+        // (A frame buffer past the end of memory: shown black and said once, where it stopped the game.)
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true))
+            rt::log("VI shows a %ux%u frame buffer at %08X: it runs past the end of the console's memory (shown black)", width, height, xfb);
+    }
+    if (xfb == 0 || width == 0 || height == 0 || width % 2 || !in_memory) {  // black
         width = width ? width : 640;
         height = height ? height : 480;
         rgba.assign(size_t{width} * height * 4, 0);
         for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
         return true;
     }
-    const uint32_t va = (xfb & 0x3FFFFFFFu) | 0x80000000u;  // physical or uncached: the cached view
-    // (The size is the game's render mode's, up to 65535 each way: read only inside MEM1 or MEM2.)
-    // Its lines are the width rounded up to 16 pixels apart, as VIConfigure sets the frame buffer's stride
-    // (a width that isn't a multiple, 704 say, was read as packed lines: the picture slanted).
-    const uint32_t stride = (width + 15) & ~15u;
-    const uint64_t end = uint64_t{va} + uint64_t{stride} * (height - 1) * 2 + uint64_t{width} * 2;
-    if (!(end <= 0x81800000u || (va >= 0x90000000u && end <= 0x94000000u)))
-        rt::fatal(nullptr, "VI shows a %ux%u frame buffer at %08X: it runs past the end of the console's memory", width, height, xfb);
     rgba.resize(size_t{width} * height * 4);
     uint8_t* out = rgba.data();
     for (uint32_t line = 0; line < height; ++line) {

@@ -49,8 +49,8 @@ constexpr Program kPrograms[] = {
         // GX_POS_MTX_ARRAY, GX_NRM_MTX_ARRAY and GX_TEX_MTX_ARRAY), under the camera the tagged sites read.
         .g3d_arrays = {.setter = 0x80044380u, .state = 0x805F2D70u, .gx_set_array = 0x8011EEC8u, .cameras = 0x805F65F4u,
                        .camera_index = 0x805F65C2u},
-        // sdk_fit.cpp's: the channel's content open (from CNT 8010EC8C), the title launch (with "_FIT"
-        // from 80286218), the room check before a save (from 802862D8) and the channel's data read
+        // sdk_fit.cpp's: NAND's error log (.nand_content_open), the title launch (with "_FIT"
+        // from 80286218), the room check for the Wii Fit Channel (from 802862D8) and the channel's data read
         // (from 80286480 and 80286534).
         .fit_sdk = {.nand_content_open = 0x801302B4u, .title_launch = 0x80135E1Cu, .save_space_check = 0x8013E8ECu,
                     .channel_data = 0x8013F564u},

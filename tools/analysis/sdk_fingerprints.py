@@ -14,8 +14,8 @@ the nearest unique functions before and after it. No code is copied: only
 lengths, hashes and distances.
 
 Beside the table's rows, the SDK calls only the Wii Fit games' builds have
-(fit/src/sdk_fit.cpp: the Wii Fit Channel's content open, title launch and
-data read, and the check for room before a save) are rows too, named
+(fit/src/sdk_fit.cpp: NAND's error log, and the Wii Fit Channel's title
+launch, data read and check for room) are rows too, named
 "fit_sdk.<field>": their addresses are each supported build's description's
 (Program::fit_sdk in fit/games/<id>.cpp), so another build of a game gets its
 own.

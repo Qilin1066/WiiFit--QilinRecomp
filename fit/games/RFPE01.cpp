@@ -48,8 +48,8 @@ constexpr Program kPrograms[] = {
         // GX_POS_MTX_ARRAY, GX_NRM_MTX_ARRAY and GX_TEX_MTX_ARRAY), under the camera the tagged sites read.
         .g3d_arrays = {.setter = 0x80049170u, .state = 0x80771DB0u, .gx_set_array = 0x8012E9B0u, .cameras = 0x80775628u,
                        .camera_index = 0x807755F6u},
-        // sdk_fit.cpp's: the channel's content open (from CNT 8011E2F0), the title launch, the room
-        // check before a save (from 802ECFB8) and the channel's data read.
+        // sdk_fit.cpp's: NAND's error log (.nand_content_open), the title launch, the room check
+        // for the Wii Fit Channel (from 802ECFB8) and the channel's data read.
         .fit_sdk = {.nand_content_open = 0x801418A0u, .title_launch = 0x80147750u, .save_space_check = 0x8014FF60u,
                     .channel_data = 0x80150C10u},
         // The scene manager (its instance pointer in small data; seen in memory: 0x15 in the Training menu,

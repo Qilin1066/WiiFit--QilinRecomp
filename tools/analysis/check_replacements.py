@@ -88,8 +88,8 @@ def main() -> int:
     # So do g3d's matrix-array setter (.g3d_arrays's .setter), the draw distance's Camera::SetPerspective
     # and sdk_fit.cpp's four (.fit_sdk's): they were reported as replaced with nothing.
     for field, name in (("gx_load_pos_mtx_imm", "GXLoadPosMtxImm"), ("setter", "G3DState's matrix-array setter"),
-                        ("camera_set_perspective", "Camera::SetPerspective"), ("nand_content_open", "NAND content open"),
-                        ("title_launch", "OS title launch"), ("save_space_check", "save space check"),
+                        ("camera_set_perspective", "Camera::SetPerspective"), ("nand_content_open", "NAND error log"),
+                        ("title_launch", "OS title launch"), ("save_space_check", "channel space check"),
                         ("channel_data", "channel data read")):
         for loader in re.findall(r"\." + field + r"\s*=\s*0x([0-9A-Fa-f]+)", description):
             address = int(loader, 16)

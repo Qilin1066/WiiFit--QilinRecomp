@@ -64,13 +64,13 @@ struct BootAddresses {
 
 // The SDK calls only the Wii Fit games' builds have, which the plan replaces
 // (sdk_fit.cpp), in one build: the Wii Fit Channel's side of the console and
-// the check for room before a save. Found again at lift time by their shape
+// NAND's error log. Found again at lift time by their shape
 // (the lift's fit_sdk.* rows, sdk_fingerprints.py), so another build of a game
 // gets its own; 0: not known, and the call is left to the lifted code.
 struct FitSdkAddresses {
-    uint32_t nand_content_open = 0;  // an open of the channel's content through a printf-made path on the NAND
+    uint32_t nand_content_open = 0;  // NAND's error log (callback, printf format, ...); the name is the fingerprints' row's
     uint32_t title_launch = 0;       // the launch of another title (the channel)
-    uint32_t save_space_check = 0;   // NANDCheckAsync's caller: room for the save before it is made
+    uint32_t save_space_check = 0;   // NANDCheckAsync's caller: room for the channel before it is installed
     uint32_t channel_data = 0;       // the read of the channel's data when a profile begins
 };
 

@@ -62,7 +62,7 @@ std::string merge(Program& p, const LiftedBuildView& lifted) {
     take(problem, b.os_init, l.os_init, "OSInit");
     FitSdkAddresses& f = p.fit_sdk;
     const FitSdkAddresses& lf = lifted.fit_sdk;
-    take(problem, f.nand_content_open, lf.nand_content_open, "the channel's content open");
+    take(problem, f.nand_content_open, lf.nand_content_open, "NAND's error log");
     take(problem, f.title_launch, lf.title_launch, "the title launch");
     take(problem, f.save_space_check, lf.save_space_check, "the save's room check");
     take(problem, f.channel_data, lf.channel_data, "the channel's data read");

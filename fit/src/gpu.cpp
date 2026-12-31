@@ -938,8 +938,13 @@ void decode_commands(Cpu& c, const uint8_t* data, size_t size, size_t& used) {
             const uint32_t v = be32(p + 1), index = v >> 16, words = ((v >> 12) & 15) + 1, addr = v & 0xFFF;
             const unsigned array = 12 + (op - 0x20) / 8;
             const uint32_t src = (g_cpmem[0xA0 + array] + index * g_cpmem[0xB0 + array]) & 0x1FFFFFFFu;
-            if (!((src < 0x01800000u && src + 4 * words <= 0x01800000u) || (src >= 0x10000000u && src + 4 * words <= 0x14000000u)))
-                rt::fatal(reported(c), "GX indexed load from %08X is outside MEM1 and MEM2", src);
+            if (!((src < 0x01800000u && src + 4 * words <= 0x01800000u) || (src >= 0x10000000u && src + 4 * words <= 0x14000000u))) {
+                // A stale array base (a scene changing over): the GPU reads whatever is there and goes on;
+                // here the matrices keep what they held. It stopped the game.
+                skipped(2, "an indexed load from %08X is outside MEM1 and MEM2", src);
+                used += 5;
+                continue;
+            }
             if (g_dff_recording) gx::dff_use_memory(src, 4 * words);
             const uint8_t* m = rt::guest_ptr(0x80000000u | src);
             bool changed = false;
@@ -1470,8 +1475,22 @@ uint32_t peek_z_read(Cpu& c, uint32_t a, unsigned size) {
     catch_up_gpu_now();
     return gx::peek_depth(x, y);
 }
-void peek_z_write(Cpu& c, uint32_t a, uint32_t v, unsigned size) {
-    rt::fatal(&c, "a %u-byte write (%08X) to the EFB's depth at %08X: pokes aren't modelled", size, v, a);
+// A poke (GXPokeZ, GXPokeARGB) changes the renderer's EFB, which isn't the CPU's to reach: left
+// undone and said once, where it stopped the game.
+void peek_z_write(Cpu&, uint32_t a, uint32_t v, unsigned size) {
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game writes the EFB's depth (%u bytes, %08X at %08X): not modelled, left as drawn", size, v, a);
+}
+// CPU reads of the EFB's colour (GXPeekARGB: 0xC8000000 | y << 12 | x << 2): the renderer's EFB is a
+// frame or two behind, so the answer is opaque black (said once). It stopped the game ("nothing is there").
+uint32_t peek_color_read(Cpu&, uint32_t a, unsigned) {
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game reads the EFB's colour (first at %u,%u): black", (a >> 2) & 0x3FFu, (a >> 12) & 0x3FFu);
+    return 0xFF000000u;
+}
+void peek_color_write(Cpu&, uint32_t a, uint32_t v, unsigned size) {
+    static bool said = false;
+    if (!said) said = true, rt::log("gpu: the game writes the EFB's colour (%u bytes, %08X at %08X): not modelled, left as drawn", size, v, a);
 }
 }  // namespace
 
@@ -1484,6 +1503,7 @@ void init_gpu() {
     map_mmio({0xCC001000u, 0xCC001080u, "the pixel engine", read_reg, write_reg});
     map_mmio({0xCC003000u, 0xCC003100u, "the processor interface", read_reg, write_reg});
     map_mmio({0xCC008000u, 0xCC008020u, "the write-gather pipe", read_reg, write_reg});
+    map_mmio({0xC8000000u, 0xC8400000u, "the EFB's colour (GXPeekARGB)", peek_color_read, peek_color_write});
     map_mmio({0xC8400000u, 0xC8800000u, "the EFB's depth (GXPeekZ)", peek_z_read, peek_z_write});
     rt::g_pipe_write = pipe_write, rt::g_pipe_send = send_bursts;  // the stores' direct route (cpu.hpp)
     add_timer_source(poll_pe, pe_deadline);
