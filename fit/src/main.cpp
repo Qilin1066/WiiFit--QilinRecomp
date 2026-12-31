@@ -824,9 +824,12 @@ int main(int argc, char** argv) {
     if (fit::game().family == fit::Family::wii_fit_plus) {
         std::filesystem::path aside;
         std::string why;
-        if (!fit::apply_wii_fit_import(qilin::host::user_folder(), aside, why)) {
-            rt::log("saves: Wii Fit's save isn't taken over: %s; the game starts with its own", why.c_str());
-            if (restore_error.empty()) restore_error = "Wii Fit's save couldn't be taken over (" + why + "). The game goes on with the current save.";
+        bool put_back = false;
+        if (!fit::apply_wii_fit_import(qilin::host::user_folder(), aside, why, &put_back)) {
+            rt::log("saves: the save isn't exchanged as asked in the menu: %s; the game starts with its own", why.c_str());
+            if (restore_error.empty()) restore_error = "The save couldn't be exchanged (" + why + "). The game goes on with the current save.";
+        } else if (put_back) {
+            rt::log("saves: the save put aside is back in its place; the one so far is kept in %s", aside.empty() ? "no folder: there was none" : qilin::utf8_path(aside).c_str());
         } else if (!aside.empty()) {
             rt::log("saves: the save so far is kept in %s; the game begins a new one with Wii Fit's", qilin::utf8_path(aside).c_str());
         }

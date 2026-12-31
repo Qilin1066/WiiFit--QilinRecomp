@@ -51,7 +51,8 @@ void nand_content_open(Cpu& c) {
         if (ch == 0) break;
         text += static_cast<unsigned char>(ch) >= 0x20 ? ch : ' ';
     }
-    rt::log("the game's NAND library reports: %s", text.c_str());
+    static int said = 0;  // (a call tried again at every retrace would fill the log)
+    if (said < 20 && ++said) rt::log("the game's NAND library reports: %s%s", text.c_str(), said == 20 ? " (the last one written)" : "");
     if (cb) post_interrupt([cb](Cpu& cc) { guest_callback(cc, cb, 1, 0); });
     c.r[3] = 1;
 }

@@ -56,7 +56,8 @@ void restart_program() {
     // restored then (its request is written already: apply_save_restore, at
     // the start). Said before the app closes.
     std::error_code ec;
-    const bool restoring = std::filesystem::exists(qilin::host::user_folder() / "restore-save.txt", ec);
+    const bool restoring = std::filesystem::exists(qilin::host::user_folder() / "restore-save.txt", ec) ||
+                           std::filesystem::exists(qilin::host::user_folder() / "import-wii-fit.txt", ec);
     qilin::host::ios::tell(game().title, restoring ? "The save you chose is restored when the game starts again. It closes now: open it "
                                                       "again from the Home Screen."
                                                     : "The game asked to start again. It closes now: open it again from the Home Screen.");
@@ -68,7 +69,8 @@ void restart_program() {
     // and the player is back on the app's screen, where Play starts it afresh
     // (a save chosen in the menu is restored then).
     std::error_code ec;
-    const bool restoring = std::filesystem::exists(qilin::host::user_folder() / "restore-save.txt", ec);
+    const bool restoring = std::filesystem::exists(qilin::host::user_folder() / "restore-save.txt", ec) ||
+                           std::filesystem::exists(qilin::host::user_folder() / "import-wii-fit.txt", ec);
     qilin::rt::log("reset: the game closes; started again (Play), it starts afresh");
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, game().title,
                              restoring ? "The save you chose is restored when the game starts again. It closes now: tap Play "

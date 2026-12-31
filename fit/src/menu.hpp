@@ -34,6 +34,7 @@
 #include "qilin/host/display.hpp"
 #include "settings.hpp"
 #include "save_history.hpp"
+#include "save_import.hpp"
 
 // A phone or tablet: the menu without what only a computer has (a window, screens to choose, F keys).
 // Defined by hand too, to draw that menu in a test (menu_layout_test.cpp).
@@ -167,6 +168,8 @@ private:
     std::string restore_note_;   // said under Previous saves (why a restore wasn't queued)
     bool history_loaded_ = false;
     bool wii_fit_looked_ = false, wii_fit_found_ = false, wii_fit_asked_ = false;  // Wii Fit's save for a Wii Fit Plus that has its own
+    std::vector<SaveAside> saves_aside_;  // and Plus's own saves that made way for it
+    std::string save_back_;               // the one to put back (empty: Wii Fit's save instead)
     std::vector<std::string> sound_devices_;  // the playback devices, asked once when the page is first shown
     bool sound_devices_loaded_ = false;
     std::vector<SaveBackup> save_history_;
@@ -174,7 +177,7 @@ private:
     uint64_t test_b_since_ = 0;                        // B held there since (SDL_GetTicks; 0: not)
     void restart_when_saved();
     void restore_now(const std::filesystem::path& backup);
-    std::filesystem::path restore_after_save_;  // the copy to restore once the game's save is done (empty: Wii Fit's save instead)
+    std::filesystem::path restore_after_save_;  // the copy to restore once the game's save is done (empty: save_back_'s, or Wii Fit's)
     bool restart_parking_ = false;              // ... and the game is being parked for it
     uint64_t restart_by_ = 0;                   // ... or this time has come (SDL_GetTicks; 0: none waits)
     unsigned running_scale_ = 1;

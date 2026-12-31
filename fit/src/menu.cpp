@@ -1615,7 +1615,8 @@ void Menu::restore_now(const std::filesystem::path& backup) {
     (void)qilin::rt::wait_for_files();  // (an earlier save still queued isn't written over this one)
     const bool settings_saved = !s_.save_allowed || save_settings(folder_, s_);
     const bool wii_fit = backup.empty();
-    if (wii_fit ? request_wii_fit_import(folder_, restore_note_) : request_save_restore(folder_, backup, restore_note_)) {
+    if (!wii_fit ? request_save_restore(folder_, backup, restore_note_)
+        : save_back_.empty() ? request_wii_fit_import(folder_, restore_note_) : request_save_back(folder_, save_back_, restore_note_)) {
         if (!settings_saved) qilin::rt::log("settings: not saved before the save restore's restart");
         restore_pending_ = !wii_fit;
         restart_program();
@@ -1648,13 +1649,25 @@ void Menu::game_page() {
         if (!wii_fit_looked_) {
             wii_fit_looked_ = true;
             wii_fit_found_ = plus_has_save(folder_) && !wii_fit_save(folder_).empty();
+            saves_aside_ = saves_aside(folder_);
         }
         if (wii_fit_found_ && !wii_fit_asked_ && ImGui::Button("Start again with Wii Fit's save")) wii_fit_asked_ = true;
         if (wii_fit_found_ && wii_fit_asked_) {
             ImGui::TextWrapped("Wii Fit Plus begins a new save with your profiles and records from Wii Fit. What you did in Wii Fit Plus so far isn't in it: that save is put aside in the data folder.");
-            if (ImGui::Button("Start again and restart")) restore_and_restart({});
+            if (ImGui::Button("Start again and restart")) save_back_.clear(), restore_and_restart({});
             ImGui::SameLine();
             if (ImGui::Button("Keep the current save")) wii_fit_asked_ = false;
+        }
+        // The way back, on a phone too, where the data folder can't be reached.
+        if (!saves_aside_.empty() && ImGui::TreeNode("Saves put aside")) {
+            ImGui::TextWrapped("The game restarts with the save you put back; the current one is put aside in its place.");
+            for (size_t i = 0; i < saves_aside_.size(); ++i) {
+                ImGui::PushID(int(i));
+                ImGui::TextWrapped("Put aside on %s", saves_aside_[i].when.c_str());
+                if (ImGui::Button("Put back and restart")) save_back_ = saves_aside_[i].name, restore_and_restart({});
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
         }
     }
     if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());

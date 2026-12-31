@@ -14,7 +14,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 ## [Unreleased]
 
 - This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
-- Wii Fit Plus takes over the save of the Wii Fit played on this computer when it makes its own save at its first start, as on a console that has both (#2). If you have started Wii Fit Plus already: "Start again with Wii Fit's save" on the settings menu's Game page; the save it had is kept in the data folder. Wii Fit's own save is only read, never changed.
+- Wii Fit Plus takes over the save of the Wii Fit played on this computer when it makes its own save at its first start, as on a console that has both (#2). If you have started Wii Fit Plus already: "Start again with Wii Fit's save" on the settings menu's Game page; the save it had is kept, and "Saves put aside" there puts it back. Wii Fit's own save is only read, never changed.
 - A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
 - "Restore and restart", quitting and closing the window in the middle of a save let the game finish it first, also while the settings menu is open or the game is paused because another window has the focus.
 - Android: uninstalling the app offers to keep your saves.

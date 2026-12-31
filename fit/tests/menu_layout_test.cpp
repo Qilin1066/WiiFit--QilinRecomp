@@ -4,8 +4,10 @@
 // fit_menu_layout_phone_test has QILIN_MENU_HANDHELD, a phone's or tablet's pages.
 #include "../src/menu.cpp"
 #include "../src/mii_editor.cpp"
+#include "qilin/rt/file.hpp"
 
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <memory>
 
@@ -64,7 +66,12 @@ namespace fit {
 void request_pause(bool) {}
 bool game_parked() { return true; }
 bool save_under_way(std::chrono::milliseconds) { return false; }
-[[noreturn]] void restart_program() { std::exit(1); }
+struct Restarted {};
+bool g_may_restart = false;
+[[noreturn]] void restart_program() {
+    if (g_may_restart) throw Restarted{};
+    std::exit(1);
+}
 namespace interp {
 bool supported() { return true; }
 }  // namespace interp
@@ -81,7 +88,7 @@ const Game& game() {
     static const Game shown = [] {
         static constexpr uint8_t kCodes[] = {1, 3, 4};
         Game g{};
-        g.id = "RZTE01", g.exe = "game", g.title = "Wii Fit Plus", g.languages = kCodes;
+        g.id = "RZTE01", g.exe = "game", g.title = "Wii Fit Plus", g.languages = kCodes, g.family = Family::wii_fit_plus;
         return g;
     }();
     return shown;
@@ -199,11 +206,58 @@ struct MenuLayoutTest {
         page("Display, a television", {});
         page("Game", tab(2));
         page("Game, previous saves", press_on(2, "Previous saves"));
+        menu.wii_fit_looked_ = menu.wii_fit_found_ = true;
+        menu.saves_aside_ = {{"save-before-wii-fit-1798700000", "2026-12-31 07:33:20"}, {"save-before-wii-fit-1798600000", "2026-12-30 03:46:40"}};
+        page("Game, start again with Wii Fit's save", press_on(2, "Start again with Wii Fit's save"));
+        said(menu.wii_fit_asked_, "Start again asks first");
+        page("Game, saves put aside", press_on(2, "Saves put aside"));
         page("Quit?", press("Quit the game"));
         asked("quit");
         page("Miis", tab(3));
         miis.select(0);
         page("Miis, the first", {});
+        // Pressed for real, on a data folder of the test's own: the request is written, then the game restarts.
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path root = fs::temp_directory_path() / ("fit-menu-" + std::to_string(SDL_GetPerformanceCounter()));
+        menu.folder_ = root / "wiifitplus";
+        // (`label` beside the save put aside at `index`, in the opened list on the Game page.)
+        const auto press_aside = [](int index, const char* label) {
+            auto& bars = ::ImGui::GetCurrentContext()->TabBars;
+            for (int b = 0; b < bars.GetMapSize(); ++b)
+                if (auto* bar = bars.TryGetMapData(b); bar && bar->Tabs.Size > 2) {
+                    const ImGuiID list = ImHashStr(qilin::widgets::named("Saves put aside").c_str(), 0, bar->Tabs[2].ID);
+                    ::ImGui::ActivateItemByID(ImHashStr(qilin::widgets::named(label).c_str(), 0, ImHashData(&index, sizeof index, list)));
+                }
+        };
+        const auto pressed = [&](int index, const char* label) {
+            g_may_restart = true;
+            bool restarted = false;
+            for (int frame = 0; frame < 3 && !restarted; ++frame) {
+                ::ImGui::NewFrame();
+                if (frame == 0) press_aside(index, label);
+                try {
+                    menu.draw_menu();
+                    ::ImGui::Render();
+                } catch (const Restarted&) {
+                    restarted = true;
+                }
+            }
+            g_may_restart = false;
+            std::string text;
+            (void)qilin::rt::read_file(menu.folder_ / "import-wii-fit.txt", text);
+            return restarted ? text : std::string();
+        };
+        if (language == 1) {
+            s.save_allowed = false;
+            const fs::path aside = menu.folder_ / menu.saves_aside_[1].name;
+            fs::create_directories(aside, ec);
+            { std::ofstream(aside / "FitPlus0.dat") << "mine"; }
+            page("Game", tab(2));
+            const std::string text = pressed(1, "Put back and restart");
+            said(text.ends_with(menu.saves_aside_[1].name + "\n"), "Put back asks for the save beside it, and restarts");
+        }
+        fs::remove_all(root, ec);
         ::ImGui::DestroyContext();
     }
 };
