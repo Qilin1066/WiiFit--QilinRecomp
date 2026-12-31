@@ -478,6 +478,12 @@ if(QILIN_HOST)
     # What reads the depth and the constant alpha, as on a GPU without dual-source blending (many phones).
     add_test(NAME fit_no_dual_source_test COMMAND fit_render_test --no-dual-source-test)
     set_tests_properties(fit_no_dual_source_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 ENVIRONMENT "FIT_MSAA=4")
+    # Their renderer keeps compiled pipelines in the data folder: a folder of each test's own, not the player's.
+    foreach(t fit_render_test fit_render_test_scaled_copy fit_render_test_lost_device fit_render_test_fsr3
+              fit_render_test_ubershader fit_render_test_specialized fit_render_test_full_vertices
+              fit_render_test_msaa fit_no_dual_source_test)
+        set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "FIT_SAVE_DIR=${CMAKE_CURRENT_BINARY_DIR}/test-data/${t}")
+    endforeach()
     add_test(NAME fit_pack_test COMMAND fit_render_test --pack-test)  # (texture packs: names, PNG files, dumps, replacements; no GPU)
     set_tests_properties(fit_pack_test PROPERTIES TIMEOUT 300)  # (24 large PNG dumps and 200 1 MB textures: 80 s on a loaded machine)
 
