@@ -67,6 +67,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
 - Steam Deck: in game mode the full screen box in the menu is the desktop's setting only, F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
 - The notices that a save couldn't be restored or exchanged are in the menu's language too. They were in English only.
+- The first press of Enter, or of a controller's A, does what the menu's highlighted button says, in its questions too, and a key held since the game answers nothing. The first press only did nothing where a mouse or the program itself had opened the question.
 
 ## [0.4.0] - 2026-12-27
 
