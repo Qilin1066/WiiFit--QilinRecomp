@@ -14,7 +14,7 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 ## [Unreleased]
 
 - This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
-- Wii Fit Plus takes over the save of the Wii Fit played on this computer when it makes its own save at its first start, as on a console that has both (docs/troubleshooting.md says how if you have started it already). Wii Fit's own save is only read, never changed.
+- Wii Fit Plus takes over the save of the Wii Fit played on this computer when it makes its own save at its first start, as on a console that has both (#2). If you have started Wii Fit Plus already: "Start again with Wii Fit's save" on the settings menu's Game page; the save it had is kept in the data folder. Wii Fit's own save is only read, never changed.
 - A data folder deep in others on Windows (some 150 characters and more) no longer keeps every save after the first from being written.
 - "Restore and restart", quitting and closing the window in the middle of a save let the game finish it first, also while the settings menu is open or the game is paused because another window has the focus.
 - Android: uninstalling the app offers to keep your saves.
@@ -43,6 +43,14 @@ This project started from the QilinRecomp Wii runtime (WiiSports-WiiPlay--QilinR
 - A little less work for the graphics card where the game copies its picture; the picture is the same.
 - Texture packs: PNG files are read by a faster way. Screenshots and dumped textures no longer hold up the game.
 - A troubleshooting page (docs/troubleshooting.md): what the launcher's and the game's messages mean and what helps.
+- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb).
+- Recomp Launcher: Wii Fit says that the Korean disc is right too.
+- Choosing to install the Wii Fit Channel no longer ends the game: it says in its own words that there is no room for a channel, and you go on. "Return to the Data Management screen" starts the game again.
+- Broken data from the game (a stale address of a texture, a shape or a picture) is left out of the picture and named in the log; it ended the game.
+- Android: with another window in front (a handheld's floating panel, a game sidebar, a chat bubble, split screen), touching the picture or pressing a button goes on with the game; it stood still until that window was closed. While the game waits, the picture says why, on a computer too.
+- Android: the phone's status and navigation bars no longer lie over the game.
+- Phones and tablets short of memory get back what the game only keeps for later, so the system is less quick to end it.
+- When the graphics driver stops, the log says what the driver reports of it, where it can.
 
 ## [0.4.0] - 2026-12-27
 
