@@ -143,7 +143,6 @@ struct Flat {
     bool follows;
     bool clip;             // its scissor clips a pane: squeezed with it
     bool broad;            // nine tenths of its view or more, short of an edge: filling it, but not with a cursor there
-    bool in_whole;         // under a copy of the whole picture (whole_picture): placed with a cursor there, else not
     bool read_back;        // in something's work area (a texture copy reads it back): not placed
 };
 
@@ -335,7 +334,8 @@ uint32_t scene_from(const gx::Frame& f, float width, float height) {
     return UINT32_MAX;
 }
 // A texture copy of nearly the whole picture: with the scene in it already it takes the picture itself (a blur, the
-// next screen's background), and what is under it is no work area.
+// next screen's background), and what is under it is no work area. Wii Fit takes one after a menu's boxes and buttons:
+// left out until a hand was known, they were stretched at first and changed shape when the pointer came.
 bool whole_picture(const gx::Copy& c, float width, float height) {
     return float(c.src[2]) >= 0.85f * width && float(c.src[3]) >= 0.9f * height;
 }
@@ -430,9 +430,9 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         while (next_copy < copy_packets.size() && copy_packets[next_copy] <= pi) ++next_copy;
         for (size_t i = next_copy; i < copy_packets.size() && !fl.read_back; ++i) {
             const gx::Copy& c = f.copies[f.packets[copy_packets[i]].index];
+            if (copy_packets[i] > scene && whole_picture(c, fw, fh)) continue;
             fl.read_back = float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 && float(c.src[1]) < fl.y1 &&
                            float(c.src[1] + c.src[3]) > fl.y0;
-            if (fl.read_back && copy_packets[i] > scene && whole_picture(c, fw, fh)) fl.in_whole = true, fl.read_back = false;
         }
     };
     for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
@@ -466,7 +466,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
             fl.broad = fl.x1 - fl.x0 >= kFills * (fl.right - fl.left);
             // (A model drawn for a texture copy, one read back later in the frame, is a work area: left.)
             read_back(fl, pi);
-            fl.follows = !fl.read_back && !fl.in_whole && follows && follows(f, d);
+            fl.follows = !fl.read_back && follows && follows(f, d);
             flats.push_back(fl);
             continue;
         }
@@ -504,7 +504,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         fl.broad = std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * (fl.right - fl.left);
         // Read back by a texture copy later in the frame: something's work area.
         read_back(fl, pi);
-        fl.follows = !fl.read_back && !fl.in_whole && follows && follows(f, d);
+        fl.follows = !fl.read_back && follows && follows(f, d);
         flats.push_back(fl);
     }
     if (flats.empty()) return;
@@ -720,7 +720,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
     // (With the HUD stretched as well: the 3D is narrowed all the same, and a sight left stretched over it missed what it
     // was on.)
     const bool pointed = w > 1.001f && pointed_into(Pointed::placed);
-    std::erase_if(flats, [&](const Flat& fl) { return fl.read_back || ((fl.broad || fl.in_whole) && !pointed); });
+    std::erase_if(flats, [&](const Flat& fl) { return fl.read_back || (fl.broad && !pointed); });
 
     // Lines: a part is the draws that sit side by side in one view.
     thread_local std::vector<uint32_t> part;

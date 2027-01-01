@@ -618,7 +618,15 @@ void test_hud() {
         scene("another screen, no pointer in it", hud::Place::edges, w, [&](Gx& g) { screen(g, 41, false); }, {{0, 0, "a score at the left"}}, 4);
         check(hud::shown_widening() == w, "... where the aim is as the picture's widening has it");
         scene("... with the HUD stretched", hud::Place::stretched, w, [&](Gx& g) { screen(g, 41, false); }, {{0, kLeave, "a score at the left"}}, 4);
-        scene("its picture taken", hud::Place::edges, w, [&](Gx& g) { page_taken(g, 41, false); }, {{1, kLeave, "a score at the left"}}, 5);
+        // (Its picture taken, the scene in it: no work area, so its parts keep the HUD's rule, hand or not. A smaller copy's is one,
+        // and so is that of a copy made before the scene.)
+        scene("its picture taken", hud::Place::edges, w, [&](Gx& g) { page_taken(g, 41, false), g.quad(0, 0, 640, 480); },
+              {{1, 0, "a score at the left"}, {5, kLeave, "the picture drawn back"}}, 6);
+        scene("... with the HUD stretched", hud::Place::stretched, w, [&](Gx& g) { page_taken(g, 41, false); }, {{1, kLeave, "a score at the left"}}, 5);
+        scene("... and a part of it read back as well", hud::Place::edges, w, [&](Gx& g) { page_taken(g, 41, false), g.copy_texture(0, 0, 320, 480); },
+              {{1, kLeave, "a score at the left"}}, 5);
+        scene("a picture taken before the scene", hud::Place::edges, w,
+              [&](Gx& g) { screen(g, 41, false), g.copy_texture(0, 0, 640, 456), g.scene_3d(); }, {{0, kLeave, "a part in it"}}, 5);
         scene("a broad panel there", hud::Place::edges, w, [&](Gx& g) { screen(g, 41, false), g.quad(24, 60, 620, 300); }, {{4, kLeave, "a panel nine tenths across"}}, 5);
         // (A button and its label under the pointer, drawn last: looked at, and left to the HUD's rule.)
         aim_at(50, 440), rest();
