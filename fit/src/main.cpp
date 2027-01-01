@@ -45,6 +45,7 @@
 #include "boot.hpp"
 #include "audio.hpp"
 #include "enhance.hpp"
+#include "hud.hpp"
 #include "interp.hpp"
 #include "between_clock.hpp"
 #include "gpu_load.hpp"
@@ -878,6 +879,8 @@ int main(int argc, char** argv) {
     fit::enhance::set_aspect(fit::aspect_ratio(settings, console_shape), console_shape, settings.hud);
     fit::enhance::set_draw_distance(settings.draw_distance);
     fit::enhance::set_hud_insets(settings);
+    // The picture shown: its frame's widening for the pointer (hud.hpp).
+    const auto now_shown = [&](float aspect) { fit::hud::set_shown(console_shape > 0 ? aspect / console_shape : 1.0f); };
     std::unordered_map<uint32_t, float> xfb_widening;
     const auto aspect_for = [&](uint32_t xfb) {
         const auto it = xfb_widening.find(xfb & 0x1FFFFFFFu);
@@ -1187,8 +1190,10 @@ int main(int argc, char** argv) {
             if (const qilin::host::Image* live_image = vi_xfb ? renderer->xfb(vi_xfb) : nullptr) {
                 renderer->set_shown(live_image);
                 if (display->present_image(live_image->image, live_image->view, live_image->width, live_image->height, aspect_for(vi_xfb),
-                                           vi_h ? vi_h : live_image->height / renderer_scale))
+                                           vi_h ? vi_h : live_image->height / renderer_scale)) {
                     shown_image = live_image;
+                    now_shown(aspect_for(vi_xfb));
+                }
             }
         } catch (const qilin::host::DeviceLost& lost) {
             lost_while_held = lost.call;
@@ -1756,6 +1761,7 @@ int main(int argc, char** argv) {
             if (!x) continue;  // (no picture of it yet)
             renderer->set_shown(x);  // (kept for the menu: renderer.hpp)
             presented = display->present_image(x->image, x->view, x->width, x->height, picture_aspect, vi_h ? vi_h : x->height / renderer_scale);
+            if (presented) now_shown(picture_aspect);
             if (presented && std::exchange(starting, false)) {
                 std::error_code ec;
                 std::filesystem::remove(starting_file, ec);
@@ -1772,6 +1778,7 @@ int main(int argc, char** argv) {
             if (const qilin::host::Image* x = xfb ? renderer->xfb(xfb) : nullptr) {
                 renderer->set_shown(x);  // (kept for the menu: renderer.hpp)
                 presented = display->present_image(x->image, x->view, x->width, x->height, aspect_for(xfb), h);
+                if (presented) now_shown(aspect_for(xfb));
                 if (presented && std::exchange(starting, false)) {
                     std::error_code ec;
                     std::filesystem::remove(starting_file, ec);
@@ -1786,6 +1793,7 @@ int main(int argc, char** argv) {
                 if (fit::take_frame(&s2, 0, rgba, w, h)) {
                     if (renderer) renderer->set_shown(nullptr);
                     presented = display->present(w, h, rgba.data(), console_shape, h);
+                    if (presented) now_shown(console_shape);
                     shown_image = nullptr, shown_w = w, shown_h = h;
                     if (menu && presented) menu->frame_shown();  // (F9: a capture takes it)
                 }

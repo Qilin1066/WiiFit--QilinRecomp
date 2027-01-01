@@ -42,7 +42,9 @@
 #include "kept_geometry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -58,6 +60,35 @@ std::atomic<float> g_inset_x{0.0f}, g_inset_y{0.0f};  // set_insets: fractions o
 // recording thread at each frame's end: atomic.
 std::atomic<float (*)()> g_widening{nullptr};
 std::atomic<bool (*)(const gx::Frame&, const gx::Draw&)> g_follows{nullptr};
+// set_aim: each remote's aim in the game's picture (-1 to 1), written on the main thread and read
+// on the recording thread at a frame's end. Packed in one word each (two 16-bit fixed-point halves,
+// and a flag), so a reader never sees one remote's x with another moment's y.
+constexpr unsigned kAims = 4;
+std::atomic<uint32_t> g_aims[kAims] = {};
+// Where each aim has been lately: a time (ms) above the packed aim, one about every kTrailStep. The
+// cursor in a frame is drawn where the remote pointed when the game read it, a few frames before
+// the aim now.
+constexpr unsigned kTrail = 10, kTrailStep = 12, kTrailMs = 120;
+std::atomic<uint64_t> g_trail[kAims][kTrail] = {};
+uint32_t now_ms() {
+    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+// Whether the screen shown is one the pointer's cursor points into, and whether the cursor is placed there or lies
+// in a layer that isn't (squeeze). Kept while that screen's flat parts are drawn, seen or not: with the HUD put
+// back half a second after the cursor was last found, a menu's buttons jumped out to the sides whenever the
+// pointer left the picture or the game hid its hand, and in again when it was back. Written on the recording thread.
+enum class Pointed : uint8_t { no, placed, layered };
+std::atomic<Pointed> g_pointed{Pointed::no};
+bool pointed_into(Pointed how) { return g_pointed.load(std::memory_order_relaxed) == how; }
+constexpr uint32_t kCursorStays = 2000;  // ms after it was last found that another screen still counts as pointed into
+                                          // (a menu's next page, whose hand comes when its parts have slid in)
+std::atomic<uint64_t (*)(int32_t)> g_picture{nullptr};  // set_picture_source
+std::atomic<float> g_shown{1.0f};  // set_shown: the widening of the frame on screen
+uint32_t pack_aim(float x, float y) {
+    const auto half = [](float v) { return uint32_t(std::lround(std::clamp(v, -3.9f, 3.9f) * 8000.0f) + 32768) & 0xFFFFu; };
+    return half(x) << 16 | half(y);
+}
+float unpack_half(uint32_t h) { return (float(int32_t(h & 0xFFFFu) - 32768)) / 8000.0f; }
 // Drawn flat: an orthographic projection.
 bool flat(const gx::Frame& f, uint32_t state) {  // (the one float: the frame keeps its states as blocks)
     float w;
@@ -66,6 +97,7 @@ bool flat(const gx::Frame& f, uint32_t state) {  // (the one float: the frame ke
 }
 
 constexpr float kFills = 0.9f;     // of the view's width: not a part of the HUD
+constexpr float kCursor = 0.2f;     // of the view, both ways: a flat draw no larger than this at an aim can be its cursor
 constexpr float kLineGap = 0.03f;  // of the view's width: pieces of one line
 constexpr float kReaches = 0.05f;  // of the view's width: a part this near the middle reaches it
 constexpr float kPort = 0.45f;     // of the viewport, both ways: a scissor this large bounds a view
@@ -110,6 +142,9 @@ struct Flat {
     float sign;            // the vertex shader's flip of x (the viewport's width negative)
     bool follows;
     bool clip;             // its scissor clips a pane: squeezed with it
+    bool broad;            // nine tenths of its view or more, short of an edge: filling it, but not with a cursor there
+    bool in_whole;         // under a copy of the whole picture (whole_picture): placed with a cursor there, else not
+    bool read_back;        // in something's work area (a texture copy reads it back): not placed
 };
 
 // The extent of a draw's vertices as the vertex shader places them.
@@ -132,10 +167,34 @@ void extent(const gx::Draw& d, const gx::State& s, const V* v, const uint32_t* i
             lo[a] = std::min(lo[a], c), hi[a] = std::max(hi[a], c);
         }
     };
-    if (d.direct)
-        for (uint32_t i = 0; i < d.index_count; ++i) one(v[d.first_index + i]);
-    else
-        for (uint32_t i = 0; i < d.index_count; ++i) one(v[indices[d.first_index + i]]);
+    // A triangle whose corners are one point draws nothing (the unused pieces of Wii Sports' hand, left at its
+    // origin): no part of the size.
+    const auto at_one = [](const V& p, const V& q) {
+        return p.pos[0] == q.pos[0] && p.pos[1] == q.pos[1] && p.pos[2] == q.pos[2] && p.matrices[0] == q.matrices[0];
+    };
+    const bool triangles = d.pipeline.topology == 0;
+    if (d.direct) {
+        v += d.first_index;
+        uint32_t i = 0;
+        for (; triangles && i + 3 <= d.index_count; i += 3)
+            if (!at_one(v[i], v[i + 1]) || !at_one(v[i], v[i + 2])) one(v[i]), one(v[i + 1]), one(v[i + 2]);
+        for (; i < d.index_count; ++i) one(v[i]);
+    } else {
+        indices += d.first_index;
+        uint32_t i = 0;
+        // Quads are emitted as a pair of indexed triangles sharing their diagonal.
+        while (d.index_count - i >= 6 && indices[i] == indices[i + 3] && indices[i + 2] == indices[i + 4]) {
+            const V &a = v[indices[i]], &b = v[indices[i + 1]], &c = v[indices[i + 2]], &e = v[indices[i + 5]];
+            i += 6;
+            if (triangles && at_one(a, b) && at_one(a, c) && at_one(a, e)) continue;
+            one(a), one(b), one(c), one(e);
+        }
+        for (; triangles && i + 3 <= d.index_count; i += 3) {
+            const V &a = v[indices[i]], &b = v[indices[i + 1]], &c = v[indices[i + 2]];
+            if (!at_one(a, b) || !at_one(a, c)) one(a), one(b), one(c);
+        }
+        for (; i < d.index_count; ++i) one(v[indices[i]]);
+    }
 }
 void extent(const gx::Frame& f, const gx::Draw& d, const gx::State& s, float lo[2], float hi[2], float* depth = nullptr) {
     if (d.kept) extent(d, s, gx::kept_geometry().small(), gx::kept_geometry().indices(), lo, hi, depth);
@@ -169,14 +228,46 @@ bool inset_of(float left, float right, float top, float bottom, float x0, float 
 }
 void set_widening_source(float (*source)()) { g_widening.store(source, std::memory_order_relaxed); }
 void set_follows_world(bool (*source)(const gx::Frame&, const gx::Draw&)) { g_follows.store(source, std::memory_order_relaxed); }
+void set_picture_source(uint64_t (*source)(int32_t)) { g_picture.store(source, std::memory_order_relaxed); }
+void set_aim(unsigned remote, float x, float y, bool on) {
+    if (remote >= kAims) return;
+    const bool usable = on && std::isfinite(x) && std::isfinite(y);
+    const uint32_t aim = usable ? pack_aim(x, y) : 0u;
+    // (0 is "off": a packed aim is never 0, as each half of one at -3.9 is still above 0.)
+    const uint32_t before = g_aims[remote].exchange(aim, std::memory_order_relaxed);
+    static unsigned next[kAims] = {};
+    static uint32_t last[kAims] = {};
+    if (const uint32_t now = now_ms(); before && before != aim && now - last[remote] >= kTrailStep) {
+        g_trail[remote][next[remote]++ % kTrail].store(uint64_t{now} << 32 | before, std::memory_order_relaxed);
+        last[remote] = now;
+    }
+}
+
+bool aim_of(unsigned remote, float& x, float& y) {
+    const uint32_t v = remote < kAims ? g_aims[remote].load(std::memory_order_relaxed) : 0u;
+    if (v) x = unpack_half(v >> 16), y = unpack_half(v);
+    return v != 0;
+}
+
+void set_shown(float widening) {
+    g_shown.store(std::isfinite(widening) && widening >= 1.0f ? widening : 1.0f, std::memory_order_relaxed);
+}
+float shown_widening() { return pointed_into(Pointed::layered) ? 1.0f : g_shown.load(std::memory_order_relaxed); }
+void picture_to_guest(float x, float y, float& gx, float& gy) {
+    gx = x * shown_widening();
+    gy = y;
+}
 
 bool anchor_of(Place p, float left, float right, float x0, float x1, bool follows_world, float& anchor) {
     const float width = right - left;
-    if (p == Place::stretched || !(width > 0)) return false;
+    // (The stretched HUD is left as drawn, but not what follows the scene: it goes with the 3D.)
+    if (!(width > 0) || (p == Place::stretched && !follows_world)) return false;
     if (std::min(x1, right) - std::max(x0, left) >= kFills * width) return false;
     const float centre = 0.5f * (x0 + x1), middle = 0.5f * (left + right), reach = kReaches * width;
-    if (follows_world) anchor = centre;
-    else if (p == Place::middle) anchor = middle;
+    // Following something in the scene (a mark over a player, the pointer's cursor): placed as the
+    // widened 3D is, about the view's middle, so its centre lands over what it follows. About its own
+    // centre it kept its stretched place while the 3D under it moved w times nearer the middle.
+    if (follows_world || p == Place::middle) anchor = middle;
     // Mostly at a side but reaching the view's middle (Mario Kart's countdown: speed lines trail its number
     // from the left to the middle): about the middle, so the inner end stays where it was drawn and
     // what it leads to keeps it. Pulled to the edge, the lines were left as stray bands across the view.
@@ -234,6 +325,44 @@ bool has_scene(const gx::Frame& f) {
     return false;
 }
 
+// The frame's first draw of the scene, by its packet.
+uint32_t scene_from(const gx::Frame& f, float width, float height) {
+    for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
+        if (f.packets[pi].kind != gx::Packet::kDraw) continue;
+        const gx::Draw& d = f.draws[f.packets[pi].index];
+        if (scene_view(d, width, height) && !flat(f, d.state) && !screen_effect(f, d)) return pi;
+    }
+    return UINT32_MAX;
+}
+// A texture copy of nearly the whole picture: with the scene in it already it takes the picture itself (a blur, the
+// next screen's background), and what is under it is no work area.
+bool whole_picture(const gx::Copy& c, float width, float height) {
+    return float(c.src[2]) >= 0.85f * width && float(c.src[3]) >= 0.9f * height;
+}
+
+// On a screen the cursor points into, in pixels: a part of the view [left, right] spanning [x0, x1] goes about the
+// view's middle by `k`, but the view's edges stay where they are. In the outer kEdgeBand the one runs into the other,
+// so a panel slid in or out moves steadily all the way: with what begins at an edge held there and the rest moved in
+// whole, its outer end jumped as it cleared the edge. Both ends that show go by that, and what is between and past
+// them with them; a part wholly out of the view stays out. (Games keep what rests on a screen farther from its edges
+// than the band: televisions cut them off.) x goes to at + (x - at) k + dx.
+struct Held {
+    float at, k, dx;
+};
+constexpr float kEdgeBand = 0.03f;  // of the view's width
+Held held_at_edges(float left, float right, float x0, float x1, float k) {
+    const float middle = 0.5f * (left + right), band = kEdgeBand * (right - left);
+    const auto placed = [&](float x) {
+        const float in = std::min(x - left, right - x), whole = middle + (x - middle) * k;
+        if (in >= band) return whole;
+        const float edge = x < middle ? left : right, inner = x < middle ? left + band : right - band;
+        return edge + (middle + (inner - middle) * k - edge) * (in / band);
+    };
+    const float a = std::max(x0, left), b = std::min(x1, right);  // what shows of it
+    if (b - a > 0.01f) return {a, (placed(b) - placed(a)) / (b - a), placed(a) - a};
+    return {x1 <= left + 0.01f ? left : x0 >= right - 0.01f ? right : middle, k, 0.0f};
+}
+
 // A frame shown wide: each camera's view of the scene widened (a copy of its state with the
 // projection's first row times 1 / w).
 void widen(gx::Frame& f, float w) {
@@ -266,12 +395,23 @@ void widen(gx::Frame& f, float w) {
 }
 
 void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
-    float frame_w, frame_h;
-    frame_size(f, frame_w, frame_h);
     // The frame's views: what any draw's scissor bounds when it covers most of its viewport.
     thread_local std::vector<Box> ports;
     ports.clear();
-    for (const gx::Packet& pk : f.packets) {
+    float fw, fh;
+    frame_size(f, fw, fh);
+    const uint32_t scene = scene_from(f, fw, fh);
+    // Only color copies to textures can exclude a later-tested HUD draw.
+    thread_local std::vector<uint32_t> copy_packets;
+    copy_packets.clear();
+    size_t next_copy = 0;
+    for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
+        const gx::Packet& pk = f.packets[pi];
+        if (pk.kind == gx::Packet::kCopy) {
+            const gx::Copy& c = f.copies[pk.index];
+            if (!c.to_xfb && !c.from_depth) copy_packets.push_back(pi);
+            continue;
+        }
         if (pk.kind != gx::Packet::kDraw) continue;
         const gx::Draw& d = f.draws[pk.index];
         if (!is_port(d)) continue;
@@ -286,6 +426,15 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
     const auto follows = g_follows.load(std::memory_order_relaxed);
     thread_local gx::State s;  // the draw's state (the frame keeps them as blocks), resolved once for a run of draws
     uint32_t s_at = ~0u;
+    const auto read_back = [&](Flat& fl, uint32_t pi) {
+        while (next_copy < copy_packets.size() && copy_packets[next_copy] <= pi) ++next_copy;
+        for (size_t i = next_copy; i < copy_packets.size() && !fl.read_back; ++i) {
+            const gx::Copy& c = f.copies[f.packets[copy_packets[i]].index];
+            fl.read_back = float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 && float(c.src[1]) < fl.y1 &&
+                           float(c.src[1] + c.src[3]) > fl.y0;
+            if (fl.read_back && copy_packets[i] > scene && whole_picture(c, fw, fh)) fl.in_whole = true, fl.read_back = false;
+        }
+    };
     for (uint32_t pi = 0; pi < f.packets.size(); ++pi) {
         if (f.packets[pi].kind != gx::Packet::kDraw) continue;
         const gx::Draw& d = f.draws[f.packets[pi].index];
@@ -294,7 +443,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         // small viewport, a 3D icon or a Mii in a box among the HUD, is a part of the HUD: its viewport is
         // its extent, squeezed and moved as the flat parts are (it was neither, so it stretched).
         const bool perspective = !flat(f, d.state);
-        if (perspective && (scene_view(d, frame_w, frame_h) || screen_effect(f, d))) continue;
+        if (perspective && (scene_view(d, fw, fh) || screen_effect(f, d))) continue;
         if (d.state != s_at) f.states.resolve(d.state, s), s_at = d.state;
         if (perspective) {
             const Box box = cut(viewport_of(d), d);
@@ -303,9 +452,9 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
             fl.draw = f.packets[pi].index;
             fl.sign = s.pixel_center[0] < 0 ? -1.0f : 1.0f;
             fl.x0 = box.x0, fl.x1 = box.x1, fl.y0 = box.y0, fl.y1 = box.y1;
-            fl.clip = float(d.scissor[2]) < kFills * frame_w;  // (a scissor around it goes with it; the screen's stays)
+            fl.clip = float(d.scissor[2]) < kFills * fw;  // (a scissor around it goes with it; the screen's stays)
             // Its view: the smallest port holding its centre and larger than it, else the frame.
-            Box view{0, 0, frame_w, frame_h};
+            Box view{0, 0, fw, fh};
             const float cx = 0.5f * (box.x0 + box.x1), cy = 0.5f * (box.y0 + box.y1);
             float area = 1e30f;
             for (const Box& q : ports)
@@ -313,23 +462,17 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
                     (q.x1 - q.x0) * (q.y1 - q.y0) < area)
                     view = q, area = (q.x1 - q.x0) * (q.y1 - q.y0);
             fl.left = view.x0, fl.right = view.x1, fl.top = view.y0, fl.bottom = view.y1;
-            if (!(fl.right > fl.left) || fl.x1 - fl.x0 >= kFills * (fl.right - fl.left)) continue;
+            if (!(fl.right > fl.left) || (fl.x0 <= fl.left + 1 && fl.x1 >= fl.right - 1)) continue;
+            fl.broad = fl.x1 - fl.x0 >= kFills * (fl.right - fl.left);
             // (A model drawn for a texture copy, one read back later in the frame, is a work area: left.)
-            bool copied = false;
-            for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
-                if (f.packets[pj].kind != gx::Packet::kCopy) continue;
-                const gx::Copy& c = f.copies[f.packets[pj].index];
-                copied = !c.to_xfb && !c.from_depth && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
-                         float(c.src[1]) < fl.y1 && float(c.src[1] + c.src[3]) > fl.y0;
-            }
-            if (copied) continue;
-            fl.follows = follows && follows(f, d);
+            read_back(fl, pi);
+            fl.follows = !fl.read_back && !fl.in_whole && follows && follows(f, d);
             flats.push_back(fl);
             continue;
         }
         float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
         extent(f, d, s, lo, hi);
-        if (!std::isfinite(lo[0]) || !std::isfinite(hi[0])) continue;
+        if (!std::isfinite(lo[0]) || !std::isfinite(hi[0]) || lo[0] > hi[0]) continue;  // (or nothing of it is drawn)
         Flat fl{};
         fl.draw = f.packets[pi].index;
         fl.sign = s.pixel_center[0] < 0 ? -1.0f : 1.0f;
@@ -357,20 +500,227 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         }
         fl.left = view.x0, fl.right = view.x1, fl.top = view.y0, fl.bottom = view.y1;
         if (!(fl.right > fl.left)) continue;
-        if (std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * (fl.right - fl.left)) continue;
+        if (fl.x0 <= fl.left + 1 && fl.x1 >= fl.right - 1) continue;
+        fl.broad = std::min(fl.x1, fl.right) - std::max(fl.x0, fl.left) >= kFills * (fl.right - fl.left);
         // Read back by a texture copy later in the frame: something's work area.
-        bool copied = false;
-        for (uint32_t pj = pi + 1; pj < f.packets.size() && !copied; ++pj) {
-            if (f.packets[pj].kind != gx::Packet::kCopy) continue;
-            const gx::Copy& c = f.copies[f.packets[pj].index];
-            copied = !c.to_xfb && !c.from_depth && float(c.src[0]) < fl.x1 && float(c.src[0] + c.src[2]) > fl.x0 &&
-                     float(c.src[1]) < fl.y1 && float(c.src[1] + c.src[3]) > fl.y0;
-        }
-        if (copied) continue;
-        fl.follows = follows && follows(f, d);
+        read_back(fl, pi);
+        fl.follows = !fl.read_back && !fl.in_whole && follows && follows(f, d);
         flats.push_back(fl);
     }
     if (flats.empty()) return;
+
+    // The pointer's cursor: the last flat draws of the frame (a hand, its shadow, one for each
+    // player), each small and holding a remote's aim, follow the aim as a mark follows the world.
+    // Squeezed towards an edge with the HUD, a cursor in the outer thirds was drawn up to a sixth of
+    // the screen away from where the remote pointed; moved in by the insets, the same.
+    {
+        bool placed = false, layered = false;
+        // The aims now, and after them those of the last moments: a hand moved quickly is drawn where the
+        // remote pointed a few frames ago, away from the aim now, and was placed with the HUD for those
+        // pictures and under the aim for the rest: it flickered between two places. By an earlier aim only
+        // what has the picture of a cursor found at an aim is taken (a draw with none can't be told), not a
+        // part the pointer has just left.
+        float aim_x[kAims * (1 + kTrail)], aim_y[kAims * (1 + kTrail)];
+        unsigned aims = 0;
+        const auto add_aim = [&](uint32_t v) {
+            aim_x[aims] = (unpack_half(v >> 16) + 1.0f) * 0.5f * fw;
+            aim_y[aims] = (1.0f - unpack_half(v)) * 0.5f * fh;
+            ++aims;
+        };
+        for (const auto& a : g_aims)
+            if (const uint32_t v = a.load(std::memory_order_relaxed)) add_aim(v);
+        const unsigned aims_now = aims;
+        const uint32_t now = now_ms();
+        for (const auto& trail : g_trail)
+            for (const auto& a : trail)
+                if (const uint64_t v = a.load(std::memory_order_relaxed); v && now - uint32_t(v >> 32) <= kTrailMs) add_aim(uint32_t(v));
+        // The remotes whose aim rests: no more than a hand's tremble away from it in those moments.
+        bool rests[kAims];
+        for (unsigned k = 0; k < kAims; ++k) {
+            const uint32_t at = g_aims[k].load(std::memory_order_relaxed);
+            rests[k] = at != 0;
+            for (const auto& a : g_trail[k])
+                if (const uint64_t v = a.load(std::memory_order_relaxed); v && now - uint32_t(v >> 32) <= kTrailMs)
+                    rests[k] &= std::fabs(unpack_half(uint32_t(v) >> 16) - unpack_half(at >> 16)) < 0.02f &&
+                                std::fabs(unpack_half(uint32_t(v)) - unpack_half(at)) < 0.02f;
+        }
+        // The pictures found at an aim: where, how far from it, and whether at another place since, as far from the
+        // aim there (both at rest). A cursor goes with the aim; a score the pointer rests on doesn't move, and the
+        // letters of one button and another lie otherwise under it.
+        struct Cursor {
+            int32_t shows = -1;
+            uint64_t picture = 0;  // what it shows, whatever its id (set_picture_source; 0: not known)
+            float x = 0, y = 0, off_x = 0, off_y = 0;
+            bool moves = false;
+        };
+        static thread_local std::array<Cursor, 2 * kAims> cursors;
+        const auto cursor_of = [&](int32_t shows) -> Cursor* {
+            const auto at = std::find_if(cursors.begin(), cursors.end(), [&](const Cursor& c) { return shows >= 0 && c.shows == shows; });
+            return at == cursors.end() ? nullptr : &*at;
+        };
+        static thread_local unsigned next_cursor = 0;
+        // One met for the first time. The same picture under another id (loaded again for another scene) is known for
+        // what it was: found out anew in each scene, the HUD moved in there when the hand first did. A known cursor's
+        // place is taken last.
+        const auto add_cursor = [&](int32_t shows) {
+            Cursor made;
+            made.shows = shows, made.x = -1e6f;  // (no place yet)
+            if (const auto picture = g_picture.load(std::memory_order_relaxed)) made.picture = picture(shows);
+            made.moves = made.picture && std::any_of(cursors.begin(), cursors.end(), [&](const Cursor& c) { return c.moves && c.picture == made.picture; });
+            for (size_t n = 0; n < cursors.size() && cursors[next_cursor % cursors.size()].moves; ++n) ++next_cursor;
+            Cursor& c = cursors[next_cursor++ % cursors.size()];
+            c = made;
+            return &c;
+        };
+        // (Other players' hands can be drawn after it, out of sight or elsewhere: Wii Party's menu draws all four,
+        // those without a remote unseen in the middle; Wii Sports Resort's far above the picture. Small draws after
+        // the cursor are stepped over where the cursor shows one of their pictures, and what lies out of the view.)
+        const auto unseen = [](const Flat& fl) {
+            return fl.broad || fl.y1 <= fl.top || fl.y0 >= fl.bottom || fl.x1 <= fl.left || fl.x0 >= fl.right;
+        };
+        // Where small parts are that were drawn there with no aim on them, and haven't moved since: the HUD's. With a
+        // mouse resting on a score, the score was taken for a cursor and drawn nearer the middle while it did.
+        static thread_local std::vector<std::pair<float, float>> stood, standing;
+        const auto stands = [&](const Flat& fl) {
+            const float x = 0.5f * (fl.x0 + fl.x1), y = 0.5f * (fl.y0 + fl.y1);
+            return std::any_of(stood.begin(), stood.end(), [&](const auto& at) { return std::fabs(at.first - x) < 1 && std::fabs(at.second - y) < 1; });
+        };
+        standing.clear();
+        for (const Flat& fl : flats) {
+            const float width = fl.right - fl.left, margin = 0.03f * width;
+            if (unseen(fl) || fl.x1 - fl.x0 > kCursor * width || fl.y1 - fl.y0 > kCursor * (fl.bottom - fl.top)) continue;
+            bool at_aim = false;
+            for (unsigned k = 0; k < aims && !at_aim; ++k)
+                at_aim = aim_x[k] >= fl.x0 - margin && aim_x[k] <= fl.x1 + margin && aim_y[k] >= fl.y0 - margin && aim_y[k] <= fl.y1 + margin;
+            if (!at_aim || stands(fl)) standing.emplace_back(0.5f * (fl.x0 + fl.x1), 0.5f * (fl.y0 + fl.y1));
+        }
+        size_t first = flats.size(), last = flats.size();  // the cursor's draws: [first, last)
+        bool found_now = false;
+        for (size_t i = flats.size(); aims && i-- > 0;) {
+            const Flat& fl = flats[i];
+            const float width = fl.right - fl.left, height = fl.bottom - fl.top;
+            const float margin = 0.03f * width;
+            if (unseen(fl)) continue;
+            const int32_t shows = f.draws[fl.draw].textures[0];
+            const bool known = cursor_of(shows) != nullptr;
+            if (!(fl.x1 - fl.x0 <= kCursor * width && fl.y1 - fl.y0 <= kCursor * height)) break;
+            bool at_aim = false;
+            for (unsigned k = 0; k < (known ? aims : aims_now) && !at_aim; ++k) {
+                at_aim = aim_x[k] >= fl.x0 - margin && aim_x[k] <= fl.x1 + margin && aim_y[k] >= fl.y0 - margin &&
+                         aim_y[k] <= fl.y1 + margin;
+                found_now |= at_aim && k < aims_now;
+            }
+            if (at_aim) {
+                if (first == flats.size()) last = i + 1;
+                first = i;
+            } else if (first != flats.size()) {
+                // Another player's hand between two (its aim past the edge the game holds it at), or under the
+                // cursor the HUD, which keeps its rule.
+                const Cursor* c = cursor_of(shows);
+                if (!c || !c->moves) break;
+            }
+        }
+        // What is drawn right after the hand and touches it is the hand's too (Resort's player dots, a battery).
+        const size_t hand_end = last;
+        bool touched = false;
+        for (Box h{1e30f, 1e30f, -1e30f, -1e30f}; first < hand_end && last < flats.size(); ++last) {
+            for (size_t i = last == hand_end ? first : last - 1; i < last; ++i)
+                if (const Flat& fl = flats[i]; !unseen(fl)) h = {std::min(h.x0, fl.x0), std::min(h.y0, fl.y0), std::max(h.x1, fl.x1), std::max(h.y1, fl.y1)};
+            const Flat& fl = flats[last];
+            if (unseen(fl)) continue;
+            if (!(fl.x0 < h.x1 && fl.x1 > h.x0 && fl.y0 < h.y1 && fl.y1 > h.y0)) break;
+            touched = true;
+        }
+        const auto shown_by_hand = [&](int32_t shows) {
+            return shows >= 0 && std::any_of(flats.begin() + ptrdiff_t(first), flats.begin() + ptrdiff_t(last),
+                                             [&](const Flat& fl) { return f.draws[fl.draw].textures[0] == shows; });
+        };
+        bool rest_hands = false, rest_none = true;
+        for (size_t i = last; i < flats.size(); ++i)
+            if (const int32_t shows = f.draws[flats[i].draw].textures[0]; !unseen(flats[i]) && shows >= 0) rest_none = false, rest_hands |= shown_by_hand(shows);
+        const bool found = first != flats.size() && (rest_none || rest_hands);
+        // With such parts after it, it is looked at but not placed until it is known for a cursor: under the pointer,
+        // a button and its label are drawn like that.
+        const bool sure = !touched || std::any_of(flats.begin() + ptrdiff_t(first), flats.begin() + ptrdiff_t(last), [&](const Flat& fl) {
+            const Cursor* c = unseen(fl) ? nullptr : cursor_of(f.draws[fl.draw].textures[0]);
+            return c && c->moves;
+        });
+        for (size_t i = last; found && i-- > first;) {
+            Flat& fl = flats[i];
+            if (unseen(fl)) continue;
+            if (const Cursor* c = cursor_of(f.draws[fl.draw].textures[0]); !(c && c->moves) && stands(fl)) continue;
+            // (In a layer that isn't placed it stays as drawn with what it points at, and so does the aim:
+            // shown_widening.)
+            const bool layer = fl.read_back;
+            if (!layer && sure) fl.follows = true;
+            const int32_t shows = f.draws[fl.draw].textures[0];
+            const float x = 0.5f * (fl.x0 + fl.x1), y = 0.5f * (fl.y0 + fl.y1);
+            Cursor* c = cursor_of(shows);
+            if (!c && found_now && shows >= 0) {
+                c = add_cursor(shows);
+            }
+            if (!c) continue;
+            const float near_by = 0.01f * (fl.right - fl.left);
+            for (unsigned k = 0; k < kAims && !c->moves; ++k) {
+                if (!rests[k]) continue;
+                const uint32_t v = g_aims[k].load(std::memory_order_relaxed);
+                const float off_x = x - (unpack_half(v >> 16) + 1.0f) * 0.5f * fw, off_y = y - (1.0f - unpack_half(v)) * 0.5f * fh;
+                if (std::fabs(off_x) > kCursor * fw || std::fabs(off_y) > kCursor * fh) continue;  // (another's)
+                const bool same = std::fabs(off_x - c->off_x) <= near_by && std::fabs(off_y - c->off_y) <= near_by;
+                if (c->x < 0 || !same) c->x = x, c->y = y, c->off_x = off_x, c->off_y = off_y;
+                else c->moves = std::fabs(x - c->x) + std::fabs(y - c->y) > 5 * near_by;
+            }
+            if (c->moves) (layer ? layered : placed) = true;
+        }
+        // A picture known for a cursor is one wherever it is drawn (a sight, and the scores after it).
+        for (Flat& fl : flats) {
+            const Cursor* c = unseen(fl) ? nullptr : cursor_of(f.draws[fl.draw].textures[0]);
+            if (!c || !c->moves || fl.x1 - fl.x0 > kCursor * (fl.right - fl.left) || fl.y1 - fl.y0 > kCursor * (fl.bottom - fl.top)) continue;
+            const float margin = 0.03f * (fl.right - fl.left);
+            bool at_aim = false;
+            for (unsigned k = 0; k < aims && !at_aim; ++k)
+                at_aim = aim_x[k] >= fl.x0 - margin && aim_x[k] <= fl.x1 + margin && aim_y[k] >= fl.y0 - margin && aim_y[k] <= fl.y1 + margin;
+            if (!at_aim) continue;
+            if (!fl.read_back) fl.follows = true;
+            (fl.read_back ? layered : placed) = true;
+        }
+        std::swap(stood, standing);
+        // The screen, by the pictures of its flat parts (the cursors' aside): another once fewer than a third of
+        // those of this frame and the last are in both. A frame with none (all hidden for a moment) tells nothing.
+        static thread_local std::vector<int32_t> screen, parts;
+        static thread_local uint32_t found_at = 0;
+        parts.clear();
+        for (const Flat& fl : flats) {
+            const int32_t shows = f.draws[fl.draw].textures[0];
+            const Cursor* c = cursor_of(shows);
+            if (shows >= 0 && !fl.broad && !(c && c->moves)) parts.push_back(shows);
+        }
+        std::sort(parts.begin(), parts.end());
+        parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
+        bool another = false;
+        if (!parts.empty()) {
+            size_t both = 0;
+            for (const int32_t shows : parts) both += std::binary_search(screen.begin(), screen.end(), shows);
+            another = 3 * both < parts.size() + screen.size() - both;
+            std::swap(screen, parts);
+        }
+        if (placed || layered) {
+            g_pointed.store(placed ? Pointed::placed : Pointed::layered, std::memory_order_relaxed);
+            found_at = now;
+        } else if (another && now - found_at > kCursorStays) {
+            g_pointed.store(Pointed::no, std::memory_order_relaxed);
+        }
+    }
+    // The game's own picture is what a cursor points into: with one there, every flat part goes about the view's
+    // middle, as the 3D and the cursor do, so what it is over is what the game finds under it. Pulled to its edge, a
+    // button at a side was drawn away from where the game has it. (Each by itself: a menu whose panels make one line
+    // nearly across the view was taken for something that fills it, and left, and so was a panel nine tenths across.
+    // What reaches both edges does fill it. What begins at an edge or past it, a header's tab, a band's piece, still
+    // does, its inner end about the middle as the rest: moved in whole, it left a gap there. held_at_edges.)
+    // (With the HUD stretched as well: the 3D is narrowed all the same, and a sight left stretched over it missed what it
+    // was on.)
+    const bool pointed = w > 1.001f && pointed_into(Pointed::placed);
+    std::erase_if(flats, [&](const Flat& fl) { return fl.read_back || ((fl.broad || fl.in_whole) && !pointed); });
 
     // Lines: a part is the draws that sit side by side in one view.
     thread_local std::vector<uint32_t> part;
@@ -401,7 +751,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
 
     struct Made {
         uint32_t from, to;
-        float anchor, tx, ty;
+        float anchor, k, tx, ty;
     };
     thread_local std::vector<Made> made;  // states already copied for an anchor and a move, this frame
     made.clear();
@@ -409,10 +759,17 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         const Flat& fl = flats[i];
         const uint32_t r = root(i);
         float at = 0, dx = 0, dy = 0;
-        const bool squeezed = w > 1.001f && anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at);
-        const bool moved = !fl.follows && inset_of(fl.left, fl.right, fl.top, fl.bottom, x0[r], x1[r], y0[r], y1[r], ix, iy, dx, dy);
+        const bool squeezed = w > 1.001f && (pointed || anchor_of(p, fl.left, fl.right, x0[r], x1[r], fl.follows, at));
+        float k = squeezed ? 1.0f / w : 1.0f;
+        if (pointed) {
+            at = 0.5f * (fl.left + fl.right);
+            if (!fl.follows && !fl.clip) {
+                const Held held = held_at_edges(fl.left, fl.right, fl.x0, fl.x1, k);
+                at = held.at, k = held.k, dx = held.dx;
+            }
+        }
+        const bool moved = !fl.follows && !pointed && inset_of(fl.left, fl.right, fl.top, fl.bottom, x0[r], x1[r], y0[r], y1[r], ix, iy, dx, dy);
         if (!squeezed && !moved) continue;
-        const float k = squeezed ? 1.0f / w : 1.0f;
         gx::Draw& d = f.draws[fl.draw];
         if (fl.clip) {  // the pane's clip goes with it (to whole EFB pixels, the scissor's unit)
             const int sl = int(std::lround(at + (float(d.scissor[0]) - at) * k + dx));
@@ -435,7 +792,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         const float flip = from.pixel_center[1] < 0 ? 1.0f : -1.0f;
         const float tx = fl.sign * 2 * dx / d.viewport[2], ty = -flip * 2 * dy / d.viewport[3];
         const auto same = std::find_if(made.begin(), made.end(),
-                                       [&](const Made& m) { return m.from == d.state && m.anchor == anchor && m.tx == tx && m.ty == ty; });
+                                       [&](const Made& m) { return m.from == d.state && m.anchor == anchor && m.k == k && m.tx == tx && m.ty == ty; });
         if (same != made.end()) {
             d.state = same->to;
             continue;
@@ -447,7 +804,7 @@ void squeeze(gx::Frame& f, float w, Place p, float ix, float iy) {
         const float* wrow = placed.projection[3];
         for (unsigned c = 0; c < 4; ++c) row[c] = row[c] * k + wrow[c] * (anchor * (1 - k) + tx), row1[c] += wrow[c] * ty;
         const uint32_t to = push_like(f, placed, d.state);
-        made.push_back({d.state, to, anchor, tx, ty});
+        made.push_back({d.state, to, anchor, k, tx, ty});
         d.state = to;
     }
 }
@@ -466,7 +823,13 @@ float place(gx::Frame& f) {
             shown = w;
             widen(f, w);
         }
-        if (inset || (shown > 1.001f && p != Place::stretched)) squeeze(f, shown, p, ix, iy);
+        // (Stretched, only what follows the scene or an aim is placed.)
+        bool aimed = false;
+        for (const auto& a : g_aims) aimed |= a.load(std::memory_order_relaxed) != 0;
+        for (const auto& trail : g_trail)
+            for (const auto& a : trail) aimed |= a.load(std::memory_order_relaxed) != 0;
+        const bool followers = aimed || g_follows.load(std::memory_order_relaxed) != nullptr;
+        if (inset || (shown > 1.001f && (p != Place::stretched || followers))) squeeze(f, shown, p, ix, iy);
     }
     f.widening = shown;  // presentation uses this frame's own shape
     return shown;

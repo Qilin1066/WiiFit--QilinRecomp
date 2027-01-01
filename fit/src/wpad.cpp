@@ -34,6 +34,7 @@
 #include "board.hpp"
 #include "boot.hpp"
 #include "game.hpp"
+#include "hud.hpp"
 #include "input.hpp"
 #include "motion.hpp"
 #include "os.hpp"
@@ -75,6 +76,12 @@ double sensor_height(uint32_t ch) {
     return console_settings().sensor_bar_top ? -0.2 : 0.2;
 }
 
+}  // namespace
+
+double kpad_sensor_height(unsigned remote) { return sensor_height(remote & 3); }
+
+namespace {
+
 struct Channel {
     uint32_t connect_cb = 0, extension_cb = 0, sampling_cb = 0;
     bool connected = false;      // once its connect callback has run
@@ -91,6 +98,8 @@ struct Channel {
     uint64_t next_sample = 0;
     uint64_t pending_samples = 0, sample_epoch = 0;
     m::Body remote, nunchuk_body;
+    m::LightPair lights;   // a real remote's, for widen_dots
+    m::LightPair aimed;    // ... and those the game is given, for its pointer (hud.hpp's set_aim)
     m::Quat rotation;
     uint32_t recentre_seq = 0;
     uint32_t seen_strike[2] = {0, 0};
@@ -247,6 +256,8 @@ void disconnect(uint32_t ch) {
         p.sample = {};
         p.remote = {};
         p.nunchuk_body = {};
+        p.lights = p.aimed = {};
+        hud::set_aim(ch, 0, 0, false);
         p.held[0] = p.held[1] = 0;
         p.last_real = kStillRemote;
         p.motion_instance = 0;
@@ -334,6 +345,16 @@ void make_sample(Cpu& c, uint32_t ch) {
     if (in.real || in.recentre_seq != p.recentre_seq) p.rotation = {};
     p.recentre_seq = in.recentre_seq;
     p.rotation = (p.rotation * m::Quat::exp(in.turn * (1 / m::kSampleHz))).normalized();
+    // The pointer is where the player points on the picture as it is shown (the mouse, a touch, a
+    // motion controller's turns); the remote is aimed at that place in the game's own picture,
+    // which a widened frame shows w times narrower about the middle (hud.hpp's picture_to_guest).
+    // Aimed at the picture's place itself, a widened scene had the game's pointer (and what it
+    // picks or hits) w times nearer the middle than the mouse.
+    {
+        float gx = in.point_x, gy = in.point_y;
+        hud::picture_to_guest(in.point_x, in.point_y, gx, gy);
+        in.point_x = gx, in.point_y = gy;
+    }
     m::Pose target = m::hold(in.point_x, -in.point_y, in.twist, in.tilt, sensor_height(ch), in.sideways);
     target.q = (target.q * p.rotation).normalized();
     m::Body::Real real;
@@ -355,7 +376,19 @@ void make_sample(Cpu& c, uint32_t ch) {
     }
     m::accelerometer_body(force, m::kAccOneG, s.acc);
     // (A virtual remote's lights are the console's sensor bar: none while the game has it powered off.)
-    s.dots = in.native && !in.native_idle ? in.dots : in.pointer_on && g_sensor_bar_on ? m::camera(pose) : std::array<m::Dot, 4>{};
+    // A real remote's camera sees the sensor bar by the physical screen: in a widened frame its
+    // dots are moved as if the game's own picture filled the screen (motion.hpp's widen_dots).
+    s.dots = in.native && !in.native_idle ? m::widen_dots(in.dots, hud::shown_widening(), &p.lights)
+             : in.pointer_on && g_sensor_bar_on ? m::camera(pose)
+             : std::array<m::Dot, 4>{};
+    if (!in.native || in.native_idle) p.lights = {};  // (picked up again, it starts from what it sees then)
+    // Where the game's pointer is, for the hand it draws there: from the dots it is given, so a mouse, a
+    // pad's stick (which turns the remote here) and a real remote alike. Its camera off, there is none.
+    {
+        double x = 0, y = 0;
+        const bool on = p.dpd != 0 && m::dots_pointer(s.dots, sensor_height(ch), x, y, p.remote.force_g(), &p.aimed);
+        hud::set_aim(ch, static_cast<float>(x), static_cast<float>(-y), on);  // (KPAD's y is down)
+    }
     m::gyroscope(p.remote.rate(), s.gyro, s.gyro_slow);
     // The Nunchuk: in the other hand, pointing ahead (level unless the player tilts or twists it).
     p.nunchuk_body.step(m::nunchuk_hold(in.nunchuk_twist, in.nunchuk_tilt), {});
